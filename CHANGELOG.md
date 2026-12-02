@@ -27,6 +27,12 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Enrollment and unenrollment behavior flags are accepted on Birthright.
   Changing a published profile to `--type birthright` returns `400 "turn off
   requests before changing the profile type to Birthright"`.
+- `docs endpoint <path> --method get|post|put|patch|delete` (case-insensitive)
+  scopes the printed schema to one HTTP method instead of every method the
+  path defines, keeping path-level parameters and metadata. An unknown value is
+  a usage error listing the accepted methods; a supported method the path
+  doesn't define is a usage error listing the methods it does define. Default
+  behavior (every method) is unchanged when `--method` is omitted.
 
 ### Fixed
 

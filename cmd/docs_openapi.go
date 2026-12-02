@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -80,7 +81,7 @@ resources. Pass a returned path to "docs endpoint" for its full schema.`,
 		var endpoints []endpoint
 		for path, methods := range spec.Paths {
 			for method, op := range methods {
-				if method == "parameters" {
+				if !slices.Contains(docsPathOperationKeys, method) {
 					continue
 				}
 				e := endpoint{
@@ -123,6 +124,14 @@ resources. Pass a returned path to "docs endpoint" for its full schema.`,
 	},
 }
 
+var docsEndpointHTTPMethods = []string{"get", "post", "put", "patch", "delete"}
+
+// docsPathOperationKeys are every OpenAPI path-item key that holds an
+// operation. docsEndpointHTTPMethods is the subset --method accepts; this
+// wider list is what the "it defines:" message reports and what filtering
+// drops, so path-level metadata (parameters, summary, servers, x-*) survives.
+var docsPathOperationKeys = []string{"get", "put", "post", "delete", "options", "head", "patch", "trace"}
+
 var docsEndpointCmd = &cobra.Command{
 	Use:   "endpoint <path>",
 	Short: "Show full request/response schema for an API endpoint (no auth required)",
@@ -130,9 +139,16 @@ var docsEndpointCmd = &cobra.Command{
 endpoint. The path is one of the values returned by 'c1i docs endpoints'
 (no auth required for either command).
 
+--method get|post|put|patch|delete (case-insensitive) scopes the output to
+one HTTP method instead of every method the path defines, keeping the path's
+shared parameters and other path-level metadata. An unknown value exits 2 and
+lists the accepted methods; a supported method the path doesn't define exits 2
+and lists the methods the path does define.
+
 Examples:
   c1i docs endpoint /api/v1/users/{id}
-  c1i docs endpoint /api/v1/search/tasks
+  c1i docs endpoint /api/v1/users/{id} --method get
+  c1i docs endpoint /api/v1/search/tasks --method post
   c1i docs endpoint /api/v1/auth/introspect`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -158,7 +174,21 @@ Examples:
 			return &usageError{fmt.Errorf("endpoint %s not found", target)}
 		}
 
-		resolved := resolveRefs(pathObj, spec, 0, nil)
+		// Resolve first: a path item may be just {"$ref": "..."}, and
+		// resolveRefs expands every method, so the filtered output matches
+		// the default output's selected method exactly.
+		resolved, ok := resolveRefs(pathObj, spec, 0, nil).(map[string]any)
+		if !ok {
+			return fmt.Errorf("endpoint %s did not resolve to an object", target)
+		}
+
+		if method, _ := cmd.Flags().GetString("method"); method != "" {
+			filtered, err := filterEndpointByMethod(target, resolved, method)
+			if err != nil {
+				return err
+			}
+			resolved = filtered
+		}
 
 		out, err := json.Marshal(resolved)
 		if err != nil {
@@ -168,8 +198,52 @@ Examples:
 	},
 }
 
+// filterEndpointByMethod narrows a resolved path item to the single named HTTP
+// method, keeping its path-level metadata. method is matched case-insensitively
+// against docsEndpointHTTPMethods; an unrecognized method, or one target
+// doesn't define, is a usage error that lists the methods target actually
+// defines, so the caller sees valid choices immediately instead of re-running
+// without --method.
+func filterEndpointByMethod(target string, pathObj map[string]any, method string) (map[string]any, error) {
+	normalized := strings.ToLower(strings.TrimSpace(method))
+	if !slices.Contains(docsEndpointHTTPMethods, normalized) {
+		return nil, &usageError{fmt.Errorf("--method %q is not one of %s", method, strings.Join(docsEndpointHTTPMethods, ", "))}
+	}
+
+	if _, ok := pathObj[normalized]; !ok {
+		defined := definedEndpointMethods(pathObj)
+		if len(defined) == 0 {
+			return nil, &usageError{fmt.Errorf("endpoint %s does not define any of %s", target, strings.Join(docsEndpointHTTPMethods, ", "))}
+		}
+		return nil, &usageError{fmt.Errorf("endpoint %s has no %s method; it defines: %s", target, strings.ToUpper(normalized), strings.Join(defined, ", "))}
+	}
+
+	filtered := make(map[string]any, len(pathObj))
+	for key, value := range pathObj {
+		if slices.Contains(docsPathOperationKeys, key) && key != normalized {
+			continue
+		}
+		filtered[key] = value
+	}
+	return filtered, nil
+}
+
+// definedEndpointMethods lists the operations present in pathObj, sorted, so a
+// path-level summary or $ref is never reported as an HTTP method.
+func definedEndpointMethods(pathObj map[string]any) []string {
+	defined := make([]string, 0, len(docsEndpointHTTPMethods))
+	for _, m := range docsEndpointHTTPMethods {
+		if _, ok := pathObj[m]; ok {
+			defined = append(defined, strings.ToUpper(m))
+		}
+	}
+	sort.Strings(defined)
+	return defined
+}
+
 func init() {
 	docsEndpointsCmd.Flags().String("filter", "", "Filter endpoints by pattern (matches path, summary, operation ID, description)")
+	docsEndpointCmd.Flags().String("method", "", "Scope output to one HTTP method: get, post, put, patch, or delete (case-insensitive)")
 	docsCmd.AddCommand(docsOpenapiCmd)
 	docsCmd.AddCommand(docsEndpointsCmd)
 	docsCmd.AddCommand(docsEndpointCmd)
