@@ -37,9 +37,9 @@ Prints the new decoy as pretty JSON, unwrapped like "decoys get" (jq -er
 decoy, .material.accessToken.accessToken for an access-token decoy, or
 .material.workloadFederation.workloadFederationTrustId for a
 workload-federation decoy (no server-vended secret there; bind the trust on
-the IdP side). This is the only response that carries it — the server
-cannot return it again; run "decoys rotate" for a fresh one. Honors
---dry-run.`,
+the IdP side). This is the only response that carries a secret — the server
+cannot return it again; run "decoys rotate" for a fresh one on a rotatable
+kind. Honors --dry-run.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		body, err := buildDecoyCreateBody(cmd)
 		if err != nil {
