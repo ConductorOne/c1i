@@ -173,6 +173,11 @@ Two families need a workflow entry point rather than id lookup alone:
 `findings` (13 verbs) mutates through `--body-file` JSON; its `bulk-state` and
 `bulk-create-tasks` are asynchronous and print a `bulkActionId` c1i cannot read
 back, and `create-task --policy-id` looks the policy up first (unknown exits 4).
+`routing-rules create` and `transformation-rules create` accept `--insert-at N`
+to shift every rule at or after N down one before creating; N is 1-999 (the
+server's order range, so a rule at 999 blocks a shift), the shift is
+multi-request and is not rolled back, and a failure names the rules already
+moved.
 `role-mining config update --body-file` REPLACES the whole config, and
 `role-mining access-profiles create --body-file` is a multi-operation write;
 read the current config/profile and verify afterwards. `decoys create|rotate`
@@ -303,7 +308,11 @@ authenticating. Which one depends on what you are after:
   empty result means nothing matched, not "the search gave up" — then `docs
   endpoint <path>` prints that route's full request/response schema (its
   top-level keys are HTTP methods; `--fields` projects it, e.g.
-  `--fields get.summary`).
+  `--fields get.summary`). `--method get|post|put|patch|delete`
+  (case-insensitive) scopes the schema to one method instead, keeping
+  path-level parameters and metadata; an unknown value exits 2 listing the
+  accepted methods, and a supported method the path doesn't define exits 2
+  listing the methods it does define.
 - **A step-by-step runbook**: `docs guide` lists the embedded guides with a
   one-line purpose, and `docs guide <name>` prints one. These are static
   content, no network call. The complete workflow index is:
@@ -539,16 +548,19 @@ Two things are irreversible in ways their `--help` doesn't make obvious:
 A blank `--display-name` (empty, whitespace or invisible-only, such as a lone
 U+200B) exits 2 on every create and update, before any request is sent.
 
-One command sends more than one write: `entitlements create` POSTs a resource
-type, a resource, then the entitlement, skipping the steps whose id you supply
-via `--resource-type-id`/`--resource-id`. Its `--dry-run` previews all three in
+More than one command sends multiple writes. `entitlements create` POSTs a
+resource type, a resource, then the entitlement, skipping the steps whose id
+you supply via `--resource-type-id`/`--resource-id`. Its `--dry-run` previews all three in
 `requests[]`, with `NEW_APP_RESOURCE_TYPE_ID`/`NEW_APP_RESOURCE_ID` literal in
 the url and body. It prints the entitlement unwrapped (`jq -er .id`); on a
 failure `applied` is `true` once any step was written, and `steps` lists them.
 There is no rollback, so a failure part-way through leaves the earlier objects
 behind; the error names them, the flags that reuse them, and the create-only
 flags the retry has to drop, and re-running without those flags creates
-duplicates. Only a `CUSTOM` resource type can repeat on one app: a second
+duplicates. `findings routing-rules|transformation-rules create --insert-at N`
+also sends a list read, one shift write per rule at or after N, then the create;
+its `--dry-run` previews every write but still performs the authenticated list
+read, and a failure names the rules already shifted. Only a `CUSTOM` resource type can repeat on one app: a second
 `--resource-type` of any other kind fails with a 500 (exit `6`, though
 retrying never helps) saying `app resource type already exists` -- reuse the
 existing type with `--resource-type-id` and drop both `--resource-type` and
@@ -1009,6 +1021,24 @@ resource with `--resource-id` likewise means you drop
   `--enrollment-behavior unspecified` resets to the server default (measured:
   ENFORCE becomes BYPASS); `--unenrollment-behavior unspecified` resets to
   LEAVE_ACCESS_AS_IS, and the third flag's reset value was not measured.
+- `access-profiles create` and `update` accept `--type birthright|catalog|hybrid`
+  (tenant feature required). `birthright` (alias `role`) maps to
+  `REQUEST_CATALOG_TYPE_BUNDLE`; `catalog` to `REQUEST_CATALOG_TYPE_CATALOG`;
+  `hybrid` to `REQUEST_CATALOG_TYPE_CATALOG_AND_BUNDLE`; `unspecified` is
+  create-only. Birthright profiles do not support entitlement requests or profile
+  membership requests: a true `--published` and a true `--request-bundle` are
+  rejected client-side (exit 2) when `--type birthright` is set — the server
+  returns `400 "access profile type Birthright does not support entitlement
+  request settings"` and `400 "access profile type Birthright does not support
+  profile membership requests"` respectively. A true `--request-bundle` also
+  requires a hybrid profile; the server refuses it on catalog profiles too.
+  Enrollment and unenrollment behavior flags are accepted on Birthright.
+  Changing a published profile to `--type birthright` returns `400 "turn off
+  requests before changing the profile type to Birthright"`; unpublish it before
+  the update. A profile with profile membership requests enabled
+  (`requestBundle`) must have `--request-bundle=false` applied in a separate
+  update first; the server returns `400 "turn off profile membership requests
+  before changing the profile type"`.
 - `access-profiles delete <access-profile-id>` is a soft delete: the catalog
   leaves `access-profiles list`, while `access-profiles get` still returns it at
   exit `0` with `deletedAt` set. So a `deleted_at` in an `access-profiles list`

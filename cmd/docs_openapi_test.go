@@ -44,7 +44,11 @@ func primeOpenAPICacheWith(t *testing.T, spec string) {
 func runDocsEndpoints(t *testing.T, filter string) (stdout, stderr string) {
 	t.Helper()
 	primeOpenAPICache(t)
+	return runDocsEndpointsCached(t, filter)
+}
 
+func runDocsEndpointsCached(t *testing.T, filter string) (stdout, stderr string) {
+	t.Helper()
 	cmd := docsEndpointsCmd
 	outBuf := &bytes.Buffer{}
 	errBuf := &bytes.Buffer{}
@@ -166,5 +170,226 @@ func TestDocsEndpointProjectsFields(t *testing.T) {
 	got := out.String()
 	if !strings.Contains(got, `"summary": "Get User"`) || strings.Contains(got, "operationId") {
 		t.Errorf("projected output = %s, want only summary", got)
+	}
+}
+
+// stubMultiMethodSpec has a path with two methods, so --method has something
+// real to narrow and something real to list as "not defined".
+const stubMultiMethodSpec = `
+paths:
+  /api/v1/things:
+    get:
+      summary: List Things
+      operationId: c1.api.thing.v1.Things.List
+    post:
+      summary: Create Thing
+      operationId: c1.api.thing.v1.Things.Create
+`
+
+func runDocsEndpoint(t *testing.T, path, method string) (stdout string, err error) {
+	t.Helper()
+	var out bytes.Buffer
+	restoreCmdWriters(t)
+	resetCmdFlags(t, docsEndpointCmd)
+	docsEndpointCmd.SetOut(&out)
+	docsEndpointCmd.SetErr(&bytes.Buffer{})
+	if method != "" {
+		if setErr := docsEndpointCmd.Flags().Set("method", method); setErr != nil {
+			t.Fatalf("failed to set --method: %v", setErr)
+		}
+	}
+	err = docsEndpointCmd.RunE(docsEndpointCmd, []string{path})
+	return out.String(), err
+}
+
+// --method narrows the output to just that method's operation.
+func TestDocsEndpointMethodFiltersToOneMethod(t *testing.T) {
+	primeOpenAPICacheWith(t, stubMultiMethodSpec)
+
+	got, err := runDocsEndpoint(t, "/api/v1/things", "post")
+	if err != nil {
+		t.Fatalf("RunE: %v", err)
+	}
+	if !strings.Contains(got, "Create Thing") || strings.Contains(got, "List Things") {
+		t.Errorf("output = %s, want only the post operation", got)
+	}
+}
+
+// --method matches case-insensitively.
+func TestDocsEndpointMethodCaseInsensitive(t *testing.T) {
+	primeOpenAPICacheWith(t, stubMultiMethodSpec)
+
+	got, err := runDocsEndpoint(t, "/api/v1/things", "POST")
+	if err != nil {
+		t.Fatalf("RunE: %v", err)
+	}
+	if !strings.Contains(got, "Create Thing") || strings.Contains(got, "List Things") {
+		t.Errorf("output = %s, want only the post operation", got)
+	}
+}
+
+// Omitting --method keeps every method, unchanged from before the flag existed.
+func TestDocsEndpointNoMethodKeepsEveryMethod(t *testing.T) {
+	primeOpenAPICacheWith(t, stubMultiMethodSpec)
+
+	got, err := runDocsEndpoint(t, "/api/v1/things", "")
+	if err != nil {
+		t.Fatalf("RunE: %v", err)
+	}
+	if !strings.Contains(got, "Create Thing") || !strings.Contains(got, "List Things") {
+		t.Errorf("output = %s, want both operations", got)
+	}
+}
+
+// A method outside get|post|put|patch|delete is a usage error naming the
+// accepted values, not a silent pass-through.
+func TestDocsEndpointMethodUnknownValueIsUsageError(t *testing.T) {
+	primeOpenAPICacheWith(t, stubMultiMethodSpec)
+
+	_, err := runDocsEndpoint(t, "/api/v1/things", "fetch")
+	if err == nil {
+		t.Fatal("expected an error for an unrecognized --method value")
+	}
+	if _, ok := err.(*usageError); !ok {
+		t.Errorf("expected a usageError, got %T: %v", err, err)
+	}
+	for _, want := range []string{"fetch", "get", "post", "put", "patch", "delete"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q missing %q", err.Error(), want)
+		}
+	}
+}
+
+// A valid method the path doesn't define lists the methods it does define.
+func TestDocsEndpointMethodNotDefinedListsAvailable(t *testing.T) {
+	primeOpenAPICacheWith(t, stubMultiMethodSpec)
+
+	_, err := runDocsEndpoint(t, "/api/v1/things", "delete")
+	if err == nil {
+		t.Fatal("expected an error for a method the path doesn't define")
+	}
+	if _, ok := err.(*usageError); !ok {
+		t.Errorf("expected a usageError, got %T: %v", err, err)
+	}
+	for _, want := range []string{"/api/v1/things", "DELETE", "GET", "POST"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q missing %q", err.Error(), want)
+		}
+	}
+}
+
+// stubPathRefSpec makes the path item itself a $ref, which is legal OpenAPI.
+// --method must resolve it before filtering, not reject it as "$REF".
+const stubPathRefSpec = `
+paths:
+  /api/v1/refpath:
+    $ref: '#/components/pathItems/RefThing'
+components:
+  pathItems:
+    RefThing:
+      get:
+        summary: Ref Get
+        operationId: c1.api.ref.v1.Ref.Get
+      post:
+        summary: Ref Post
+        operationId: c1.api.ref.v1.Ref.Post
+`
+
+func TestDocsEndpointMethodTrimsWhitespace(t *testing.T) {
+	primeOpenAPICacheWith(t, stubMultiMethodSpec)
+
+	got, err := runDocsEndpoint(t, "/api/v1/things", " post ")
+	if err != nil {
+		t.Fatalf("RunE: %v", err)
+	}
+	if !strings.Contains(got, "Create Thing") || strings.Contains(got, "List Things") {
+		t.Errorf("output = %s, want only the post operation", got)
+	}
+}
+
+func TestDocsEndpointMethodResolvesPathItemRef(t *testing.T) {
+	primeOpenAPICacheWith(t, stubPathRefSpec)
+
+	got, err := runDocsEndpoint(t, "/api/v1/refpath", "get")
+	if err != nil {
+		t.Fatalf("RunE: %v", err)
+	}
+	if !strings.Contains(got, "Ref Get") || strings.Contains(got, "Ref Post") {
+		t.Errorf("output = %s, want only the resolved get operation", got)
+	}
+}
+
+// stubPathMetadataSpec carries path-level metadata beside its operations.
+const stubPathMetadataSpec = `
+paths:
+  /api/v1/metapath:
+    summary: Meta Path
+    description: Path-level description
+    servers:
+      - url: https://example.invalid
+    x-internal: true
+    parameters:
+      - name: id
+        in: path
+        required: true
+    get:
+      summary: Meta Get
+      operationId: c1.api.meta.v1.Meta.Get
+    post:
+      summary: Meta Post
+      operationId: c1.api.meta.v1.Meta.Post
+    head:
+      summary: Meta Head
+      operationId: c1.api.meta.v1.Meta.Head
+`
+
+func TestDocsEndpointsSkipsPathMetadata(t *testing.T) {
+	primeOpenAPICacheWith(t, stubPathMetadataSpec)
+	got, _ := runDocsEndpointsCached(t, "")
+	for _, want := range []string{`"method":"GET"`, `"method":"POST"`, `"method":"HEAD"`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("endpoints output missing %q: %s", want, got)
+		}
+	}
+	for _, unwanted := range []string{"X-INTERNAL", "SUMMARY", "PARAMETERS", "SERVERS"} {
+		if strings.Contains(got, unwanted) {
+			t.Errorf("endpoints output listed non-operation key %q: %s", unwanted, got)
+		}
+	}
+}
+
+func TestDocsEndpointMethodKeepsPathMetadata(t *testing.T) {
+	primeOpenAPICacheWith(t, stubPathMetadataSpec)
+
+	got, err := runDocsEndpoint(t, "/api/v1/metapath", "get")
+	if err != nil {
+		t.Fatalf("RunE: %v", err)
+	}
+	for _, want := range []string{`"summary": "Meta Path"`, `"parameters"`, `"x-internal": true`, "Meta Get"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("output missing %q: %s", want, got)
+		}
+	}
+	if strings.Contains(got, "Meta Post") {
+		t.Errorf("output kept the other operation: %s", got)
+	}
+}
+
+func TestDocsEndpointMethodNotDefinedIgnoresPathMetadata(t *testing.T) {
+	primeOpenAPICacheWith(t, stubPathMetadataSpec)
+
+	_, err := runDocsEndpoint(t, "/api/v1/metapath", "delete")
+	if err == nil {
+		t.Fatal("expected an error for a method the path doesn't define")
+	}
+	for _, want := range []string{"GET", "POST"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q missing %q", err.Error(), want)
+		}
+	}
+	for _, unwanted := range []string{"SUMMARY", "DESCRIPTION", "SERVERS", "X-INTERNAL", "PARAMETERS", "HEAD"} {
+		if strings.Contains(err.Error(), unwanted) {
+			t.Errorf("error %q listed non-method key %q", err.Error(), unwanted)
+		}
 	}
 }

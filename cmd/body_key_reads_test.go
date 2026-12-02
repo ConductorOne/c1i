@@ -37,6 +37,7 @@ type bodyKeyReadExemption struct {
 var bodyKeyReadExemptions = map[string]bodyKeyReadExemption{
 	"deleted.go:deletedAtPath":          {[]string{"deletedAt"}, "a server response, which is always camelCase"},
 	"decoys_update.go:decoyDisplayName": {[]string{"displayName"}, "a server response, which is always camelCase"},
+	"docs_openapi.go:docsEndpointsCmd":  {[]string{"operationId"}, "the OpenAPI spec, not user JSON"},
 
 	"api.go:extractListAndToken":                                        {[]string{"nextPageToken"}, "a server response, which is always camelCase"},
 	"body_keys.go:refuseCLIOwnedBodyKeys":                               {[]string{"c1i_owned_body_fields"}, "a cobra flag annotation, not JSON"},
