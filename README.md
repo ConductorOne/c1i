@@ -2541,8 +2541,8 @@ user can request, derived from the access profiles they belong to.
 ```sh
 c1i access-profiles list [--page-size N] [--page-token TOKEN] [--limit N]
 c1i access-profiles get <access-profile-id>
-c1i access-profiles create --display-name <name> [--description <text>] [--published] [--visible-to-everyone] [--request-bundle] [--enrollment-behavior bypass|enforce] [--unenrollment-behavior leave-access-as-is|revoke-all|revoke-unjustified] [--unenrollment-entitlement-behavior bypass|enforce]
-c1i access-profiles update <access-profile-id> [--display-name <name>] [--description <text>] [--published] [--visible-to-everyone] [--request-bundle] [--enrollment-behavior bypass|enforce] [--unenrollment-behavior leave-access-as-is|revoke-all|revoke-unjustified] [--unenrollment-entitlement-behavior bypass|enforce]
+c1i access-profiles create --display-name <name> [--description <text>] [--type birthright|catalog|hybrid] [--published] [--visible-to-everyone] [--request-bundle] [--enrollment-behavior bypass|enforce] [--unenrollment-behavior leave-access-as-is|revoke-all|revoke-unjustified] [--unenrollment-entitlement-behavior bypass|enforce]
+c1i access-profiles update <access-profile-id> [--display-name <name>] [--description <text>] [--type birthright|catalog|hybrid] [--published] [--visible-to-everyone] [--request-bundle] [--enrollment-behavior bypass|enforce] [--unenrollment-behavior leave-access-as-is|revoke-all|revoke-unjustified] [--unenrollment-entitlement-behavior bypass|enforce]
 c1i access-profiles delete <access-profile-id>
 
 c1i access-profiles requestable-entitlements list <access-profile-id> [--page-size N] [--page-token TOKEN] [--limit N]
@@ -2568,6 +2568,26 @@ omitted unless explicitly passed; explicit `false` still reaches the API.
 `update` derives its field mask from the flags supplied, so an explicit
 `--description ""` clears it while omitted fields remain untouched. Behavior
 flags accept short values shown above or the full `REQUEST_CATALOG_*` API enum.
+
+`--type` sets the access profile type: `catalog` (Catalog in the UI),
+`birthright` or `role` (displayed as Role; `role` is an alias), or `hybrid`
+(the create default when omitted; update leaves the stored type unchanged).
+`unspecified` is create-only (it means the server default); update accepts only
+the three named types. Your tenant must have
+access profile types enabled. Birthright profiles do not support entitlement
+requests or profile membership requests: the server returns
+`400 "access profile type Birthright does not support entitlement request
+settings"` for a true `--published`, and `400 "access profile type Birthright
+does not support profile membership requests"` for a true `--request-bundle`;
+c1i rejects both client-side (exit 2) when `--type birthright` is in the same
+request. A true `--request-bundle` also requires a hybrid profile: the server
+refuses it on catalog profiles too. Enrollment and unenrollment behavior flags
+are accepted on Birthright. Changing a published profile to `--type birthright`
+returns `400 "turn off requests before changing the profile type to Birthright"`;
+unpublish the profile first. A profile with profile membership requests enabled
+(`requestBundle`) must have `--request-bundle=false` applied in a separate
+update before changing to birthright; the server returns `400 "turn off profile
+membership requests before changing the profile type"`.
 
 `delete` is a soft delete (see [Soft delete](#soft-delete)).
 
@@ -2599,12 +2619,16 @@ LEAVE_ACCESS_AS_IS; the reset value for
 
 `bundle-automation` drives automatic bundled-entitlement grants. `create` and
 `set` take a JSON object via `--body-file` (or `-` for stdin). The CLI validates
-and sends `createTasks`, `disableCircuitBreaker`, `enabled`, and `entitlements`,
-which contains an `entitlementRefs` array of `{"appId":"…","id":"…"}` objects.
-`entitlements` is required even to disable the automation: the server refuses a
-body without conditions, and an empty `entitlementRefs` list is how you say
-"none" (exit 2 client-side if it is missing). `run --refs-file` takes that
-entitlement reference array and limits a run to those references.
+and sends `createTasks`, `disableCircuitBreaker`, `enabled`, `entitlements`, and
+`cel`. `entitlements` contains an `entitlementRefs` array of
+`{"appId":"…","id":"…"}` objects. `cel` is a conditions object with a
+non-empty expression string: `{"cel":{"expression":"<CEL>"}}`. `entitlements`
+and `cel` are the two alternatives for the required conditions; pass exactly one
+(the server refuses a body without conditions, and rejects both together). Pass
+`{"entitlements":{"entitlementRefs":[]}}` to disable via entitlements (exit 2
+client-side if neither is present). The tenant must have the bundle-automation
+CEL feature enabled before the server accepts a `cel` condition. `run --refs-file` takes that entitlement reference array
+and limits a run to those references.
 
 `access-profiles list` rows do **not** carry a member count: the list endpoint reports
 `memberCount` as `0` for every catalog while `access-profiles get` on the same id
