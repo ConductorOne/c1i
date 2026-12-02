@@ -541,16 +541,19 @@ Two things are irreversible in ways their `--help` doesn't make obvious:
 A blank `--display-name` (empty, whitespace or invisible-only, such as a lone
 U+200B) exits 2 on every create and update, before any request is sent.
 
-One command sends more than one write: `entitlements create` POSTs a resource
-type, a resource, then the entitlement, skipping the steps whose id you supply
-via `--resource-type-id`/`--resource-id`. Its `--dry-run` previews all three in
+More than one command sends multiple writes. `entitlements create` POSTs a
+resource type, a resource, then the entitlement, skipping the steps whose id
+you supply via `--resource-type-id`/`--resource-id`. Its `--dry-run` previews all three in
 `requests[]`, with `NEW_APP_RESOURCE_TYPE_ID`/`NEW_APP_RESOURCE_ID` literal in
 the url and body. It prints the entitlement unwrapped (`jq -er .id`); on a
 failure `applied` is `true` once any step was written, and `steps` lists them.
 There is no rollback, so a failure part-way through leaves the earlier objects
 behind; the error names them, the flags that reuse them, and the create-only
 flags the retry has to drop, and re-running without those flags creates
-duplicates. Only a `CUSTOM` resource type can repeat on one app: a second
+duplicates. `findings routing-rules|transformation-rules create --insert-at N`
+also sends a list read, one shift write per rule at or after N, then the create;
+its `--dry-run` previews every write but still performs the authenticated list
+read, and a failure names the rules already shifted. Only a `CUSTOM` resource type can repeat on one app: a second
 `--resource-type` of any other kind fails with a 500 (exit `6`, though
 retrying never helps) saying `app resource type already exists` -- reuse the
 existing type with `--resource-type-id` and drop both `--resource-type` and
