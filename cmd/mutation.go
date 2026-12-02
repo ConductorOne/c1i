@@ -942,9 +942,12 @@ func sendRuleInsertSequence(cmd *cobra.Command, path, key, orderField string, in
 	if err != nil {
 		return fmt.Errorf("API error listing existing rules for --insert-at: %w", err)
 	}
-	items, _, err := extractListAndToken(data, "list")
+	items, token, err := extractListAndToken(data, "list")
 	if err != nil {
 		return unreadablePage(fmt.Errorf("failed to parse the rule list: %w", err))
+	}
+	if token != "" {
+		return fmt.Errorf("rule list returned another page; --insert-at needs the whole family and cannot follow a cursor")
 	}
 	type shiftingRule struct {
 		id    string
@@ -960,6 +963,9 @@ func sendRuleInsertSequence(cmd *cobra.Command, path, key, orderField string, in
 		order, ok := jsonInt(item[orderField])
 		if !ok || order < insertAt {
 			continue
+		}
+		if order >= 999 {
+			return &usageError{fmt.Errorf("rule %s is already at the server's maximum %s 999; --insert-at cannot shift it to 1000", item["id"], orderField)}
 		}
 		id, _ := item["id"].(string)
 		if id == "" {

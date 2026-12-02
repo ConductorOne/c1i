@@ -174,8 +174,9 @@ Two families need a workflow entry point rather than id lookup alone:
 `bulk-create-tasks` are asynchronous and print a `bulkActionId` c1i cannot read
 back, and `create-task --policy-id` looks the policy up first (unknown exits 4).
 `routing-rules create` and `transformation-rules create` accept `--insert-at N`
-to shift every rule at or after N down one before creating; the shift is
-multi-request and is not rolled back, so a failure names the rules already
+to shift every rule at or after N down one before creating; N is 1-999 (the
+server's order range, so a rule at 999 blocks a shift), the shift is
+multi-request and is not rolled back, and a failure names the rules already
 moved.
 `role-mining config update --body-file` REPLACES the whole config, and
 `role-mining access-profiles create --body-file` is a multi-operation write;

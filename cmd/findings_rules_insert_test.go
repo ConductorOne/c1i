@@ -381,3 +381,58 @@ func TestFindingRuleInsertAtRefusesFieldsBeforeRead(t *testing.T) {
 		t.Errorf("requests sent = %v, want none", paths)
 	}
 }
+
+// TestFindingRuleCreateInsertAtRejectsAboveMax pins the server's 1..999 order
+// range before any request.
+func TestFindingRuleCreateInsertAtRejectsAboveMax(t *testing.T) {
+	t.Setenv("C1I_URL", mutTestURL)
+	s := newFindingRulesInsertServer(t, "/api/v1/findings/routing-rules", findingRulesListBody)
+	stubNewClient(t, s.srv)
+
+	body := writeTempJSON(t, "body.json", `{"displayName":"New"}`)
+	r := runCLI(t, nil, nil, "findings", "routing-rules", "create", "--body-file", body, "--insert-at", "1000")
+	if r.exit != exitUsage {
+		t.Fatalf("exit = %d (%v), want %d", r.exit, r.err, exitUsage)
+	}
+	if paths, _ := s.requests(); len(paths) != 0 {
+		t.Errorf("requests sent = %v, want none", paths)
+	}
+}
+
+// TestFindingRuleCreateInsertAtRefusesShiftPastMax pins that a rule already at
+// 999 is refused before the first write, rather than shifting it to 1000.
+func TestFindingRuleCreateInsertAtRefusesShiftPastMax(t *testing.T) {
+	t.Setenv("C1I_URL", mutTestURL)
+	listBody := `{"list":[{"id":"rr-max","displayName":"Max","priority":999}]}`
+	s := newFindingRulesInsertServer(t, "/api/v1/findings/routing-rules", listBody)
+	stubNewClient(t, s.srv)
+
+	body := writeTempJSON(t, "body.json", `{"displayName":"New"}`)
+	r := runCLI(t, nil, nil, "findings", "routing-rules", "create", "--body-file", body, "--insert-at", "999")
+	if r.exit != exitUsage {
+		t.Fatalf("exit = %d (%v), want %d", r.exit, r.err, exitUsage)
+	}
+	paths, _ := s.requests()
+	if len(paths) != 1 || paths[0] != "GET /api/v1/findings/routing-rules" {
+		t.Errorf("requests = %v, want only the list read", paths)
+	}
+}
+
+// TestFindingRuleCreateInsertAtRefusesPaginatedList pins that a partial first
+// page is refused instead of shifting only part of the family.
+func TestFindingRuleCreateInsertAtRefusesPaginatedList(t *testing.T) {
+	t.Setenv("C1I_URL", mutTestURL)
+	listBody := `{"list":[{"id":"rr-1","displayName":"One","priority":1}],"nextPageToken":"next"}`
+	s := newFindingRulesInsertServer(t, "/api/v1/findings/routing-rules", listBody)
+	stubNewClient(t, s.srv)
+
+	body := writeTempJSON(t, "body.json", `{"displayName":"New"}`)
+	r := runCLI(t, nil, nil, "findings", "routing-rules", "create", "--body-file", body, "--insert-at", "1")
+	if r.err == nil || !strings.Contains(r.err.Error(), "cannot follow a cursor") {
+		t.Fatalf("error = %v, want the pagination refusal", r.err)
+	}
+	paths, _ := s.requests()
+	if len(paths) != 1 || paths[0] != "GET /api/v1/findings/routing-rules" {
+		t.Errorf("requests = %v, want only the list read", paths)
+	}
+}

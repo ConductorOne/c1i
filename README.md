@@ -2137,9 +2137,10 @@ and has no `priority` — `--fields priority` therefore matches nothing there.
 collision ("order N is already used by another rule") unless `--insert-at N`
 is given, which shifts every existing rule at or after N down one first
 (highest first, so none collide mid-move), then creates the new rule at N;
-it overrides any `priority`/`evaluationOrder` already in `--body-file`. A
-failure part-way through names exactly which rules already shifted (nothing
-is rolled back).
+it overrides any `priority`/`evaluationOrder` already in `--body-file`. N is
+1-999 (the server's order range); a rule already at 999 cannot be shifted
+down. A failure part-way through names exactly which rules already shifted
+(nothing is rolled back).
 Use JSON files for oneof actions, custom
 finding targets, and nested rules; the commands insert positional IDs into the
 request. `findings create-task` accepts an optional `--policy-id`, looked up first (no

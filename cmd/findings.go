@@ -147,7 +147,8 @@ rules ever collide mid-move, then the new rule is created at N.
 --insert-at overrides any %[2]s already in the JSON body. A failure
 part-way through names exactly which rules already shifted (nothing is
 rolled back); retry with --insert-at past them, or finish the reorder by
-hand with "update".`, orderLabel, orderField),
+hand with "update". The server caps the order at 999, so --insert-at is 1-999
+and a rule already at 999 cannot be shifted down.`, orderLabel, orderField),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			object, err := readRequiredJSONObject(cmd, "body-file")
 			if err != nil {
@@ -158,11 +159,14 @@ hand with "update".`, orderLabel, orderField),
 				if insertAt < 1 {
 					return &usageError{fmt.Errorf("--insert-at must be at least 1 (got %d): it is the new rule's 1-indexed %s, not an offset", insertAt, orderLabel)}
 				}
+				if insertAt > 999 {
+					return &usageError{fmt.Errorf("--insert-at must be at most 999 (got %d): the server caps %s at 999", insertAt, orderLabel)}
+				}
 				return sendRuleInsertSequence(cmd, path, key, orderField, insertAt, object)
 			}
 			return sendMutation(cmd, mutation{Method: http.MethodPost, Path: path, Body: map[string]any{key: object}}, withErrorMap(orderCollisionHint(orderLabel)))
 		}}
-	create.Flags().Int("insert-at", 0, fmt.Sprintf("1-indexed %s for the new rule; shifts any colliding rule down instead of 400ing (overrides %s in the JSON body)", orderLabel, orderField))
+	create.Flags().Int("insert-at", 0, fmt.Sprintf("1-indexed %s (1-999) for the new rule; shifts every rule at or after it down one instead of 400ing (overrides %s in the JSON body)", orderLabel, orderField))
 	update := &cobra.Command{Use: "update <rule-id>", Short: "Update a rule from JSON (pretty JSON)", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		object, err := readRequiredJSONObject(cmd, "body-file")
 		if err != nil {
