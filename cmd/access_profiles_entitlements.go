@@ -103,8 +103,7 @@ func mapRequestableEntitlementAddErr(profileID string) func(error) error {
 		switch {
 		case strings.Contains(body, "cannot add C1 app entitlements to a catalog"):
 			return &usageError{fmt.Errorf(
-				"entitlement type mismatch: C1 app entitlements cannot be added to this access profile type; check the profile type with \"access-profiles get %s\"",
-				profileID,
+				"entitlement type mismatch: C1 app automation-managed entitlements cannot be made requestable from an access profile; choose a different entitlement",
 			)}
 		case strings.Contains(body, "Role membership entitlements can only be added to Catalog profiles"):
 			return &usageError{fmt.Errorf(
@@ -113,8 +112,7 @@ func mapRequestableEntitlementAddErr(profileID string) func(error) error {
 			)}
 		case strings.Contains(body, "membership entitlements of Catalog and Hybrid access profiles cannot be added to a Catalog profile"):
 			return &usageError{fmt.Errorf(
-				"entitlement type mismatch: Catalog and Hybrid membership entitlements cannot be added to this access profile; they require a Role access profile — check the profile type with \"access-profiles get %s\"",
-				profileID,
+				"entitlement type mismatch: the membership entitlement comes from a Catalog or Hybrid profile, and only a Role profile's membership can be added here; remove that entitlement or add a Role profile's membership instead",
 			)}
 		}
 		return nil

@@ -6,6 +6,14 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- `access-profiles requestable-entitlements add` now translates three known
+  entitlement-type/profile-type 400s into actionable c1i-terminology messages
+  instead of passing through opaque API text: C1 app automation-managed
+  entitlements, Role membership entitlements, and Catalog/Hybrid membership
+  entitlements. Unknown and non-400 responses pass through unchanged.
+
 ## [0.12.0] - 2026-11-20
 
 ### Upgrading from 0.11.0
@@ -332,14 +340,6 @@ Output and error text:
 
 ### Fixed
 
-- `access-profiles requestable-entitlements add` now translates known
-  entitlement-type/profile-type mismatch 400s into actionable c1i-terminology
-  messages instead of passing through opaque API text. Three mappings: "cannot
-  add C1 app entitlements to a catalog", "Role membership entitlements can only
-  be added to Catalog profiles", and the Catalog/Hybrid membership mismatch.
-  Each message names the access profile id and suggests
-  `access-profiles get <id>` to check the profile type. Unknown 400s pass
-  through unchanged.
 - `automations create|update` refuses a step using `evaluateExpressions` or
   `createRevokeTasks` in `automationSteps`/`draftAutomationSteps` (either
   spelling, `--steps-file` or `--body-file`), naming the step index and, for
