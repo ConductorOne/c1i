@@ -14,6 +14,19 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   exclusive alternatives for the required conditions; exactly one is required.
   A bare-string `cel`, an empty `expression`, or both fields together exits `2`.
   The tenant must have the bundle-automation CEL feature enabled.
+- `access-profiles create` and `access-profiles update` accept `--type
+  birthright|catalog|hybrid` (also `role` as an alias for `birthright`),
+  mapping to the `type` field on the `RequestCatalog` API object. The flag is
+  omitted when not supplied, so the server default (Hybrid) applies as before.
+  `unspecified` is create-only; update accepts only the three named types.
+  Birthright (Role) profiles do not support entitlement requests or profile
+  membership requests: c1i rejects a true `--published` and a true
+  `--request-bundle` combined with `--type birthright` client-side (exit 2),
+  quoting the server's own error message. A true `--request-bundle` also
+  requires a hybrid profile; the server refuses it on catalog profiles.
+  Enrollment and unenrollment behavior flags are accepted on Birthright.
+  Changing a published profile to `--type birthright` returns `400 "turn off
+  requests before changing the profile type to Birthright"`.
 
 ### Fixed
 

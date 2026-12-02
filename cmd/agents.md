@@ -1006,6 +1006,21 @@ resource with `--resource-id` likewise means you drop
   `--enrollment-behavior unspecified` resets to the server default (measured:
   ENFORCE becomes BYPASS); `--unenrollment-behavior unspecified` resets to
   LEAVE_ACCESS_AS_IS, and the third flag's reset value was not measured.
+- `access-profiles create` and `update` accept `--type birthright|catalog|hybrid`
+  (tenant feature required). `birthright` (alias `role`) maps to
+  `REQUEST_CATALOG_TYPE_BUNDLE`; `catalog` to `REQUEST_CATALOG_TYPE_CATALOG`;
+  `hybrid` to `REQUEST_CATALOG_TYPE_CATALOG_AND_BUNDLE`; `unspecified` is
+  create-only. Birthright profiles do not support entitlement requests or profile
+  membership requests: a true `--published` and a true `--request-bundle` are
+  rejected client-side (exit 2) when `--type birthright` is set — the server
+  returns `400 "access profile type Birthright does not support entitlement
+  request settings"` and `400 "access profile type Birthright does not support
+  profile membership requests"` respectively. A true `--request-bundle` also
+  requires a hybrid profile; the server refuses it on catalog profiles too.
+  Enrollment and unenrollment behavior flags are accepted on Birthright.
+  Changing a published profile to `--type birthright` returns `400 "turn off
+  requests before changing the profile type to Birthright"`; unpublish it before
+  the update.
 - `access-profiles delete <access-profile-id>` is a soft delete: the catalog
   leaves `access-profiles list`, while `access-profiles get` still returns it at
   exit `0` with `deletedAt` set. So a `deleted_at` in an `access-profiles list`
