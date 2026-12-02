@@ -15,10 +15,11 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Birthright (Role) profiles do not support entitlement requests or profile
   membership requests: c1i rejects a true `--published` and a true
   `--request-bundle` combined with `--type birthright` client-side (exit 2),
-  quoting the server's own error message. Enrollment and unenrollment behavior
-  flags are accepted on Birthright. Changing to `--type birthright` while the
-  profile has active requests returns `400 "turn off requests before changing
-  the profile type to Birthright"`.
+  quoting the server's own error message. A true `--request-bundle` also
+  requires a hybrid profile; the server refuses it on catalog profiles.
+  Enrollment and unenrollment behavior flags are accepted on Birthright.
+  Changing a published profile to `--type birthright` returns `400 "turn off
+  requests before changing the profile type to Birthright"`.
 
 ## [0.12.0] - 2026-11-20
 

@@ -227,6 +227,16 @@ func TestBuildAccessProfileUpdateBodyBirthrightRejectsRequestBundle(t *testing.T
 	}
 }
 
+// TestBuildAccessProfileUpdateBodyAllowsUnknownPrefixedType keeps forward
+// compatibility for an unrecognized REQUEST_CATALOG_TYPE_* value.
+func TestBuildAccessProfileUpdateBodyAllowsUnknownPrefixedType(t *testing.T) {
+	cmd := newCatalogLifecycleFlagCmd()
+	_ = cmd.Flags().Set("type", "REQUEST_CATALOG_TYPE_FUTURE")
+	if _, err := buildAccessProfileUpdateBody(cmd, "cat-1"); err != nil {
+		t.Fatalf("unknown prefixed type: %v", err)
+	}
+}
+
 // TestBuildAccessProfileUpdateBodyRejectsInvalidType pins the update-only
 // server rejections that the create path allows.
 func TestBuildAccessProfileUpdateBodyRejectsInvalidType(t *testing.T) {

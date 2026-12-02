@@ -2579,10 +2579,11 @@ requests or profile membership requests: the server returns
 settings"` for a true `--published`, and `400 "access profile type Birthright
 does not support profile membership requests"` for a true `--request-bundle`;
 c1i rejects both client-side (exit 2) when `--type birthright` is in the same
-request. Enrollment and unenrollment behavior flags are accepted on Birthright.
-Changing an existing profile to `--type birthright` while it has active requests
+request. A true `--request-bundle` also requires a hybrid profile: the server
+refuses it on catalog profiles too. Enrollment and unenrollment behavior flags
+are accepted on Birthright. Changing a published profile to `--type birthright`
 returns `400 "turn off requests before changing the profile type to Birthright"`;
-disable requests on the profile first.
+unpublish the profile first.
 
 `delete` is a soft delete (see [Soft delete](#soft-delete)).
 

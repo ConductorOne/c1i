@@ -244,6 +244,21 @@ func TestBuildCatalogCreateBodyBirthrightAllowsFalseBools(t *testing.T) {
 	}
 }
 
+// TestBuildCatalogCreateBodyAllowsUnknownPrefixedType keeps forward
+// compatibility: a future REQUEST_CATALOG_TYPE_* value passes through.
+func TestBuildCatalogCreateBodyAllowsUnknownPrefixedType(t *testing.T) {
+	for _, typ := range []string{"REQUEST_CATALOG_TYPE_FUTURE", "REQUEST_CATALOG_TYPE_UNSPECIFIED"} {
+		t.Run(typ, func(t *testing.T) {
+			cmd := newCatalogCreateFlagCmd()
+			_ = cmd.Flags().Set("display-name", "Eng")
+			_ = cmd.Flags().Set("type", typ)
+			if _, err := buildAccessProfileCreateBody(cmd); err != nil {
+				t.Fatalf("--type %s: %v", typ, err)
+			}
+		})
+	}
+}
+
 // TestBuildCatalogCreateBodyRejectsInvalidType pins that the client refuses a
 // type the server's create validator rejects.
 func TestBuildCatalogCreateBodyRejectsInvalidType(t *testing.T) {
