@@ -182,7 +182,8 @@ moved.
 `role-mining access-profiles create --body-file` is a multi-operation write;
 read the current config/profile and verify afterwards. `decoys create|rotate`
 are the only commands that return a decoy's vended material, under `.material`;
-it is shown once, and `decoys list|get|search` never return it.
+it is shown once, and `decoys list|get|search` never return it. A workload-
+federation decoy has no vended secret and cannot be rotated.
 
 `c1i api` is the right tool when no first-class command exists yet.
 Continuous audit-log export is `export exporters` (create, update, delete,

@@ -42,8 +42,9 @@ semantics on annotations: a key you pass overwrites that key, a key you omit
 stays unchanged, and key= (an empty value) deletes that key.
 
 Never changes the decoy's kind, and never returns secret material — only
-"decoys rotate" vends a new one. Prints the decoy, unwrapped like "decoys
-get": the id is .id. Honors --dry-run.`,
+"decoys rotate" vends a new one, and workload-federation decoys cannot be
+rotated. Prints the decoy, unwrapped like "decoys get": the id is .id. Honors
+--dry-run.`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		id := args[0]
