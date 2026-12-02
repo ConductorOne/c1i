@@ -115,6 +115,17 @@ func buildAccessProfileCreateBody(cmd *cobra.Command) (map[string]any, error) {
 	return body, nil
 }
 
+// catalogTypeValue resolves an API enum through catalogTypeFlag's own table,
+// so the CLI names and their API values have one source.
+func catalogTypeValue(api string) (enumValue, bool) {
+	for _, v := range catalogTypeFlag.values {
+		if v.api == api {
+			return v, true
+		}
+	}
+	return enumValue{}, false
+}
+
 // validateCatalogType refuses a type the server rejects on this path before
 // the request, while still passing an unknown REQUEST_CATALOG_TYPE_* value
 // through for forward compatibility (the flag's enum accepts the full name).
@@ -131,15 +142,12 @@ func validateCatalogType(body map[string]any, update bool) error {
 	if !invalid && strings.HasPrefix(apiType, "REQUEST_CATALOG_TYPE_") {
 		return nil
 	}
-	name := map[string]string{
-		"REQUEST_CATALOG_TYPE_BUNDLE":             "birthright",
-		"REQUEST_CATALOG_TYPE_CATALOG":            "catalog",
-		"REQUEST_CATALOG_TYPE_CATALOG_AND_BUNDLE": "hybrid",
-		"REQUEST_CATALOG_TYPE_UNSPECIFIED":        "unspecified",
-		"REQUEST_CATALOG_TYPE_PROFILE":            "profile",
-	}[apiType]
-	if name == "" {
-		name = apiType
+	name := apiType
+	if v, ok := catalogTypeValue(apiType); ok {
+		name = v.name
+	}
+	if apiType == "REQUEST_CATALOG_TYPE_PROFILE" {
+		name = "profile"
 	}
 	verb := "create"
 	allowed := "birthright, catalog, or hybrid, or unspecified"
