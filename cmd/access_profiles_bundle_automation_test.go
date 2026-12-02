@@ -190,10 +190,30 @@ func TestBundleAutomationBodyFileValidatesPublishedRequestFields(t *testing.T) {
 			}`,
 		},
 		{name: "reject null body", body: `null`, wantErr: "JSON object"},
+		{name: "reject bare entitlementRefs", body: `{"entitlementRefs":[]}`, wantErr: "unsupported bundle automation field"},
 		{
-			name:    "reject unsupported CEL condition",
-			body:    `{"cel":{"expression":"true"}}`,
-			wantErr: "unsupported bundle automation field",
+			name: "accept cel expression object",
+			body: `{"cel":{"expression":"size(direct_groups) > 0"}}`,
+		},
+		{
+			name:    "reject bare-string cel",
+			body:    `{"cel":"size(direct_groups) > 0"}`,
+			wantErr: "cel must be a JSON object",
+		},
+		{
+			name:    "reject empty cel expression",
+			body:    `{"cel":{"expression":""}}`,
+			wantErr: "cel.expression must not be blank",
+		},
+		{
+			name:    "reject cel and entitlements together",
+			body:    `{"cel":{"expression":"true"},"entitlements":{"entitlementRefs":[]}}`,
+			wantErr: "mutually exclusive",
+		},
+		{
+			name:    "reject unknown cel field",
+			body:    `{"cel":{"expr":"true"}}`,
+			wantErr: "cel contains unsupported field",
 		},
 		{
 			name:    "reject unsupported circuit breaker option",
@@ -227,6 +247,33 @@ func TestBundleAutomationBodyFileValidatesPublishedRequestFields(t *testing.T) {
 				t.Errorf("error = %v, want it to contain %q", err, tt.wantErr)
 			}
 		})
+	}
+}
+
+// TestBundleAutomationCELIsSentAsExpressionObject pins the wire shape: the API
+// takes cel as a BundleAutomationRuleCEL message, so the preview (and request)
+// must carry {"cel":{"expression":...}}, never a bare string.
+func TestBundleAutomationCELIsSentAsExpressionObject(t *testing.T) {
+	resetCmdFlags(t, accessProfilesBundleAutomationSetCmd)
+	enableBundleAutomationDryRun(t)
+
+	path := writeJSONFile(t, "cel.json", `{"cel":{"expression":"subject.department == \"Eng\""}}`)
+	if err := accessProfilesBundleAutomationSetCmd.Flags().Set("body-file", path); err != nil {
+		t.Fatalf("setting --body-file: %v", err)
+	}
+	var out bytes.Buffer
+	restoreCmdWriters(t)
+	accessProfilesBundleAutomationSetCmd.SetOut(&out)
+	accessProfilesBundleAutomationSetCmd.SetContext(context.Background())
+	if err := accessProfilesBundleAutomationSetCmd.RunE(accessProfilesBundleAutomationSetCmd, []string{"catalog-1"}); err != nil {
+		t.Fatalf("RunE: %v", err)
+	}
+	got := out.String()
+	if !strings.Contains(got, `"cel": {`) || !strings.Contains(got, `"expression": "subject.department == \"Eng\""`) {
+		t.Errorf("preview %q does not carry cel as an expression object", got)
+	}
+	if strings.Contains(got, `"cel": "`) {
+		t.Errorf("preview %q sends cel as a bare string", got)
 	}
 }
 
