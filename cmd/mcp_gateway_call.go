@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/ConductorOne/c1i/internal/redact"
 	"github.com/spf13/cobra"
 )
 
@@ -13,6 +14,11 @@ var mcpGatewayCallCmd = &cobra.Command{
 	Short: "Invoke a tool through the MCP gateway (pretty JSON result)",
 	Long: `Invoke a tool exposed by the gateway and print its raw MCP result (the
 content array and isError flag). Pass arguments as a JSON object via --args.
+
+A result with isError: true is printed in full to stdout and exits 7. When it
+has a text content block, stderr also carries a short summary of the first one,
+so scripts that capture stdout and stderr separately still see the tool's
+failure.
 
 Find tool names and their input schemas with "c1i mcp gateway list-tools --full".
 Tool invocations are always live; this command rejects --dry-run because it
@@ -75,11 +81,63 @@ func renderCallResult(cmd *cobra.Command, toolName string, result json.RawMessag
 	}
 	switch classifyIsError(result) {
 	case isErrorTrue:
-		return &toolExecutionError{fmt.Errorf("tool %q reported an error (isError: true); see the result printed above for details", toolName)}
+		return newToolExecutionError(toolName, "reported an error (isError: true)", result)
 	case isErrorMalformed:
-		return &toolExecutionError{fmt.Errorf("tool %q returned a non-boolean isError value; MCP defines isError as a boolean, so this is a non-conformant server response — treating it as an error; see the result printed above for details", toolName)}
+		return newToolExecutionError(toolName, "returned a non-boolean isError value; MCP defines isError as a boolean, so this is a non-conformant server response — treating it as an error", result)
 	}
 	return nil
+}
+
+// newToolExecutionError builds the exit-7 diagnostic. When the result carries
+// a text content block, its summary is appended so a script capturing stderr
+// separately sees the tool's own error; otherwise the message points at the
+// full result already printed to stdout.
+func newToolExecutionError(toolName, detail string, result json.RawMessage) error {
+	if summary := toolErrorSummary(result); summary != "" {
+		return &toolExecutionError{fmt.Errorf("tool %q %s: %s", toolName, detail, summary)}
+	}
+	return &toolExecutionError{fmt.Errorf("tool %q %s; see the result printed above for details", toolName, detail)}
+}
+
+const toolErrorSummaryMax = 200
+
+// toolErrorSummary returns the first non-empty text content block as a
+// one-line, best-effort redacted summary capped at toolErrorSummaryMax runes
+// plus an ellipsis when truncated.
+// The full result is still printed to stdout; this is only the stderr
+// diagnostic.
+func toolErrorSummary(result json.RawMessage) string {
+	var parsed struct {
+		Content []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		} `json:"content"`
+	}
+	if err := json.Unmarshal(result, &parsed); err != nil {
+		return ""
+	}
+	for _, c := range parsed.Content {
+		if c.Type != "text" {
+			continue
+		}
+		text := strings.Join(strings.Fields(redact.Text(c.Text)), " ")
+		if text == "" {
+			continue
+		}
+		return truncateRunes(text, toolErrorSummaryMax)
+	}
+	return ""
+}
+
+// truncateRunes caps s at n runes (plus an ellipsis when truncated) without
+// splitting a UTF-8 sequence, so an error summary stays valid text even when
+// the tool uses non-ASCII content.
+func truncateRunes(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n]) + "…"
 }
 
 // isErrorVerdict is the result of inspecting an MCP tools/call result's

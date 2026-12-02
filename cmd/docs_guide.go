@@ -276,12 +276,14 @@ Confirm "$TOOL_NAME" appears, then invoke it. Arguments are a JSON object via
 
     c1i mcp gateway call "$TOOL_NAME" --args '{"key":"value"}'
 
-A tool result with isError: true exits 7. A JSON-RPC-level failure (the call
-itself failed, not the tool) is classified by its code: an unknown tool name
-or bad params (-32602) exits 2, since that is caused by what you passed;
-method-not-found, parse-error and invalid-request (-32601/-32700/-32600), and
-an upstream connector error (code 0 — e.g. an unreachable external MCP server)
-exit 8; a JSON-RPC error carrying no code at all, or any other code, exits 1.
+A tool result with isError: true exits 7; the full result is on stdout, and
+when it has a text content block stderr repeats a short summary of the first
+one. A JSON-RPC-level failure (the call itself failed, not the tool) is
+classified by its code: an unknown tool name or bad params (-32602) exits 2,
+since that is caused by what you passed; method-not-found, parse-error and
+invalid-request (-32601/-32700/-32600), and an upstream connector error (code
+0 — e.g. an unreachable external MCP server) exit 8; a JSON-RPC error carrying
+no code at all, or any other code, exits 1.
 Failing to reach the gateway at all — a DNS failure or refused connection,
 before any JSON-RPC exchange happens — also exits 8.
 
