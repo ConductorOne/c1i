@@ -14,6 +14,15 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   entitlements, Role membership entitlements, and Catalog/Hybrid membership
   entitlements. Unknown and non-400 responses pass through unchanged.
 
+### Added
+
+- `access-profiles bundle-automation create|set` now accept the API's `cel`
+  conditions object in the `--body-file` body:
+  `{"cel":{"expression":"<CEL>"}}`. `cel` and `entitlements` are mutually
+  exclusive alternatives for the required conditions; exactly one is required.
+  A bare-string `cel`, an empty `expression`, or both fields together exits `2`.
+  The tenant must have the bundle-automation CEL feature enabled.
+
 ## [0.12.0] - 2026-11-20
 
 ### Upgrading from 0.11.0
