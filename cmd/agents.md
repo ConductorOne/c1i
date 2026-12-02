@@ -176,8 +176,8 @@ back, and `create-task --policy-id` looks the policy up first (unknown exits 4).
 `role-mining config update --body-file` REPLACES the whole config, and
 `role-mining access-profiles create --body-file` is a multi-operation write;
 read the current config/profile and verify afterwards. `decoys create|rotate`
-are the only commands that return the vended secret, under `.material`; it is
-shown once, and `decoys list|get|search` never return it.
+are the only commands that return a decoy's vended material, under `.material`;
+it is shown once, and `decoys list|get|search` never return it.
 
 `c1i api` is the right tool when no first-class command exists yet.
 Continuous audit-log export is `export exporters` (create, update, delete,

@@ -2,13 +2,9 @@ package cmd
 
 import (
 	"net/http"
-	"os"
 	"reflect"
 	"strings"
 	"testing"
-
-	"github.com/ConductorOne/c1i/internal/client"
-	"github.com/spf13/cobra"
 )
 
 func TestDecoysCreateUserClientCredential(t *testing.T) {
@@ -126,7 +122,7 @@ func TestDecoysCreateBodyFileSentVerbatim(t *testing.T) {
 	withCatalogDryRun(t, false)
 	srv, reqs := webhooksServer(t, tblDecoy)
 	if _, err := runWebhookCmd(t, srv, decoysCreateCmd, nil, map[string]string{
-		"body-file": mustWriteTempJSON(t, `{"displayName":"zz","connectorClient":{}}`),
+		"body-file": writeTempJSON(t, "body.json", `{"displayName":"zz","connectorClient":{}}`),
 	}); err != nil {
 		t.Fatalf("RunE: %v", err)
 	}
@@ -137,7 +133,7 @@ func TestDecoysCreateBodyFileSentVerbatim(t *testing.T) {
 
 	srv2, reqs2 := webhooksServer(t, tblDecoy)
 	_, err := runWebhookCmd(t, srv2, decoysCreateCmd, nil, map[string]string{
-		"body-file":        mustWriteTempJSON(t, `{"displayName":"zz","connectorClient":{}}`),
+		"body-file":        writeTempJSON(t, "body.json", `{"displayName":"zz","connectorClient":{}}`),
 		"connector-client": "true",
 	})
 	if code := exitCode(err); code != exitUsage {
@@ -179,7 +175,7 @@ func TestDecoysCreateConnectorFalseIsNotASelector(t *testing.T) {
 
 	srv, reqs = webhooksServer(t, tblDecoy)
 	if _, err := runWebhookCmd(t, srv, decoysCreateCmd, nil, map[string]string{
-		"body-file":        mustWriteTempJSON(t, `{"displayName":"zz","connectorClient":{}}`),
+		"body-file":        writeTempJSON(t, "body.json", `{"displayName":"zz","connectorClient":{}}`),
 		"connector-client": "false",
 	}); err != nil {
 		t.Fatalf("RunE: %v", err)
@@ -336,11 +332,7 @@ func TestDecoysRow(t *testing.T) {
 func TestDecoysSearchBody(t *testing.T) {
 	withCatalogDryRun(t, false)
 	srv, reqs := webhooksServer(t, `{"list":[{"id":"d-1","displayName":"zz"}],"nextPageToken":""}`)
-	orig := newListClient
-	newListClient = func(_ *cobra.Command, _ string) (*client.Client, error) {
-		return client.NewForTesting(srv.URL, srv.Client()), nil
-	}
-	t.Cleanup(func() { newListClient = orig })
+	stubListClient(t, srv)
 	out, err := runPairs(t, srv, decoysSearchCmd, nil,
 		"query", "zz",
 		"kind", "user-client-credential",
@@ -371,11 +363,7 @@ func TestDecoysSearchBody(t *testing.T) {
 func TestDecoysListRoute(t *testing.T) {
 	withCatalogDryRun(t, false)
 	srv, reqs := webhooksServer(t, `{"list":[{"id":"d-1","displayName":"zz"}],"nextPageToken":""}`)
-	orig := newListClient
-	newListClient = func(_ *cobra.Command, _ string) (*client.Client, error) {
-		return client.NewForTesting(srv.URL, srv.Client()), nil
-	}
-	t.Cleanup(func() { newListClient = orig })
+	stubListClient(t, srv)
 	out, err := runWebhookCmd(t, srv, decoysListCmd, nil, nil)
 	if err != nil {
 		t.Fatalf("RunE: %v", err)
@@ -386,15 +374,4 @@ func TestDecoysListRoute(t *testing.T) {
 	if !strings.Contains(out, `"id":"d-1"`) {
 		t.Errorf("row missing: %s", out)
 	}
-}
-
-// mustWriteTempJSON writes content to a temp file and returns its path.
-func mustWriteTempJSON(t *testing.T, content string) string {
-	t.Helper()
-	dir := t.TempDir()
-	path := dir + "/body.json"
-	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
-		t.Fatalf("writing temp file: %v", err)
-	}
-	return path
 }
