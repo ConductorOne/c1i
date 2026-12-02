@@ -291,6 +291,18 @@ components:
         operationId: c1.api.ref.v1.Ref.Post
 `
 
+func TestDocsEndpointMethodTrimsWhitespace(t *testing.T) {
+	primeOpenAPICacheWith(t, stubMultiMethodSpec)
+
+	got, err := runDocsEndpoint(t, "/api/v1/things", " post ")
+	if err != nil {
+		t.Fatalf("RunE: %v", err)
+	}
+	if !strings.Contains(got, "Create Thing") || strings.Contains(got, "List Things") {
+		t.Errorf("output = %s, want only the post operation", got)
+	}
+}
+
 func TestDocsEndpointMethodResolvesPathItemRef(t *testing.T) {
 	primeOpenAPICacheWith(t, stubPathRefSpec)
 
@@ -322,6 +334,9 @@ paths:
     post:
       summary: Meta Post
       operationId: c1.api.meta.v1.Meta.Post
+    head:
+      summary: Meta Head
+      operationId: c1.api.meta.v1.Meta.Head
 `
 
 func TestDocsEndpointMethodKeepsPathMetadata(t *testing.T) {
@@ -353,7 +368,7 @@ func TestDocsEndpointMethodNotDefinedIgnoresPathMetadata(t *testing.T) {
 			t.Errorf("error %q missing %q", err.Error(), want)
 		}
 	}
-	for _, unwanted := range []string{"SUMMARY", "DESCRIPTION", "SERVERS", "X-INTERNAL", "PARAMETERS"} {
+	for _, unwanted := range []string{"SUMMARY", "DESCRIPTION", "SERVERS", "X-INTERNAL", "PARAMETERS", "HEAD"} {
 		if strings.Contains(err.Error(), unwanted) {
 			t.Errorf("error %q listed non-method key %q", err.Error(), unwanted)
 		}

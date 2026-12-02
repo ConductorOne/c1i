@@ -205,7 +205,7 @@ Examples:
 // defines, so the caller sees valid choices immediately instead of re-running
 // without --method.
 func filterEndpointByMethod(target string, pathObj map[string]any, method string) (map[string]any, error) {
-	normalized := strings.ToLower(method)
+	normalized := strings.ToLower(strings.TrimSpace(method))
 	if !slices.Contains(docsEndpointHTTPMethods, normalized) {
 		return nil, &usageError{fmt.Errorf("--method %q is not one of %s", method, strings.Join(docsEndpointHTTPMethods, ", "))}
 	}
@@ -231,8 +231,8 @@ func filterEndpointByMethod(target string, pathObj map[string]any, method string
 // definedEndpointMethods lists the operations present in pathObj, sorted, so a
 // path-level summary or $ref is never reported as an HTTP method.
 func definedEndpointMethods(pathObj map[string]any) []string {
-	defined := make([]string, 0, len(docsPathOperationKeys))
-	for _, m := range docsPathOperationKeys {
+	defined := make([]string, 0, len(docsEndpointHTTPMethods))
+	for _, m := range docsEndpointHTTPMethods {
 		if _, ok := pathObj[m]; ok {
 			defined = append(defined, strings.ToUpper(m))
 		}
