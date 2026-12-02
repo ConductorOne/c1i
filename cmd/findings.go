@@ -138,7 +138,7 @@ func newFindingRulesCmd(name, short, path, key, orderField, orderLabel string, r
 	}}
 	create := &cobra.Command{Use: "create", Short: "Create a rule from JSON (pretty JSON)", Args: cobra.NoArgs,
 		Long: fmt.Sprintf(`Create a rule from a JSON object (pretty JSON). %[1]s is an exact, unique
-order: creating a rule whose %[1]s collides with an existing rule's own 400s
+order: creating a rule whose %[1]s collides with an existing rule's %[1]s 400s
 ("order N is already used by another rule") instead of making room for it.
 
 Pass --insert-at N to put the new rule at %[1]s N instead: every existing

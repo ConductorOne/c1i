@@ -921,6 +921,15 @@ func notApplied(err error) error {
 // to read before a write (TestMutationsWriteOnlyThroughHelper). The list
 // read happens even under --dry-run, like any other pre-send read.
 func sendRuleInsertSequence(cmd *cobra.Command, path, key, orderField string, insertAt int, newRule map[string]any) error {
+	// Refuse --fields and settle the create body's order spelling before the
+	// list read, so a usage error never performs I/O and the injected order
+	// never adds a second spelling of a field the body already sets.
+	if err := refuseMutationFields(cmd); err != nil {
+		return notApplied(err)
+	}
+	if err := setBodyField(newRule, orderField, insertAt); err != nil {
+		return notApplied(err)
+	}
 	baseURL, err := GetBaseURL()
 	if err != nil {
 		return err
@@ -976,7 +985,6 @@ func sendRuleInsertSequence(cmd *cobra.Command, path, key, orderField string, in
 			},
 		})
 	}
-	newRule[orderField] = insertAt
 	steps = append(steps, mutationStep{
 		Build: func([]string) mutation {
 			return mutation{Method: http.MethodPost, Path: path, Body: map[string]any{key: newRule}}

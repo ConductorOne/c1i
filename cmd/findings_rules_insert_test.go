@@ -19,6 +19,7 @@ type findingRulesInsertServer struct {
 	paths       []string
 	bodies      []map[string]any
 	updateFails string
+	createFails bool
 }
 
 func newFindingRulesInsertServer(t *testing.T, listPath, listBody string) *findingRulesInsertServer {
@@ -44,6 +45,11 @@ func newFindingRulesInsertServer(t *testing.T, listPath, listBody string) *findi
 			}
 			_, _ = w.Write([]byte(`{}`))
 		case r.Method == http.MethodPost && r.URL.Path == listPath:
+			if s.createFails {
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = w.Write([]byte(`{"message":"internal error"}`))
+				return
+			}
 			_, _ = w.Write([]byte(`{"routingRule":{"id":"rr-new"}}`))
 		default:
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
@@ -284,5 +290,94 @@ func TestFindingRuleInsertAtSharedWithTransformationRules(t *testing.T) {
 	created := bodies[2]["transformationRule"].(map[string]any)
 	if created["evaluationOrder"] != float64(2) {
 		t.Errorf("created evaluationOrder = %v, want 2", created["evaluationOrder"])
+	}
+}
+
+// TestFindingRuleInsertAtCreateFailureNamesShiftedRules pins the final-step
+// failure the Long text warns about: every shift applied, the create failed,
+// and the error names exactly the rules already moved.
+func TestFindingRuleInsertAtCreateFailureNamesShiftedRules(t *testing.T) {
+	t.Setenv("C1I_URL", mutTestURL)
+	s := newFindingRulesInsertServer(t, "/api/v1/findings/routing-rules", findingRulesListBody)
+	s.createFails = true
+	stubNewClient(t, s.srv)
+
+	body := writeTempJSON(t, "body.json", `{"displayName":"New"}`)
+	r := runCLI(t, nil, nil, "findings", "routing-rules", "create", "--body-file", body, "--insert-at", "2")
+	if r.err == nil {
+		t.Fatal("expected the create to fail")
+	}
+	for _, want := range []string{"already shifted", "rr-3", "rr-2"} {
+		if !strings.Contains(r.err.Error(), want) {
+			t.Errorf("error = %q, want it to contain %q", r.err, want)
+		}
+	}
+	paths, _ := s.requests()
+	if len(paths) != 4 {
+		t.Fatalf("requests = %v, want list + 2 shifts + the failed create", paths)
+	}
+}
+
+// TestFindingRuleInsertAtBeyondMaxShiftsNothing pins that N greater than every
+// existing order creates the rule without touching anything else.
+func TestFindingRuleInsertAtBeyondMaxShiftsNothing(t *testing.T) {
+	t.Setenv("C1I_URL", mutTestURL)
+	s := newFindingRulesInsertServer(t, "/api/v1/findings/routing-rules", findingRulesListBody)
+	stubNewClient(t, s.srv)
+
+	body := writeTempJSON(t, "body.json", `{"displayName":"New"}`)
+	r := runCLI(t, nil, nil, "findings", "routing-rules", "create", "--body-file", body, "--insert-at", "99")
+	if r.err != nil {
+		t.Fatalf("exit %d: %v, stderr=%s", r.exit, r.err, r.stderr)
+	}
+	paths, bodies := s.requests()
+	wantPaths := []string{"GET /api/v1/findings/routing-rules", "POST /api/v1/findings/routing-rules"}
+	if len(paths) != len(wantPaths) {
+		t.Fatalf("paths = %v, want %v", paths, wantPaths)
+	}
+	created := bodies[1]["routingRule"].(map[string]any)
+	if created["priority"] != float64(99) {
+		t.Errorf("created priority = %v, want 99", created["priority"])
+	}
+}
+
+// TestFindingRuleInsertAtTransformationSnakeCaseTwin pins that --insert-at
+// reuses the body's existing evaluation_order spelling instead of adding a
+// second evaluationOrder key, which the server rejects after the shifts.
+func TestFindingRuleInsertAtTransformationSnakeCaseTwin(t *testing.T) {
+	t.Setenv("C1I_URL", mutTestURL)
+	listBody := `{"list":[{"id":"tr-1","displayName":"Keep","evaluationOrder":1},{"id":"tr-2","displayName":"Shift","evaluationOrder":2}]}`
+	s := newFindingRulesInsertServer(t, "/api/v1/findings/transformation-rules", listBody)
+	stubNewClient(t, s.srv)
+
+	body := writeTempJSON(t, "body.json", `{"displayName":"New","evaluation_order":9}`)
+	r := runCLI(t, nil, nil, "findings", "transformation-rules", "create", "--body-file", body, "--insert-at", "2")
+	if r.err != nil {
+		t.Fatalf("exit %d: %v, stderr=%s", r.exit, r.err, r.stderr)
+	}
+	_, bodies := s.requests()
+	created := bodies[len(bodies)-1]["transformationRule"].(map[string]any)
+	if created["evaluation_order"] != float64(2) {
+		t.Errorf("created evaluation_order = %v, want 2", created["evaluation_order"])
+	}
+	if _, ok := created["evaluationOrder"]; ok {
+		t.Errorf("created body kept both spellings: %v", created)
+	}
+}
+
+// TestFindingRuleInsertAtRefusesFieldsBeforeRead pins that --fields is a usage
+// error without any request, even though the insert sequence needs a list read.
+func TestFindingRuleInsertAtRefusesFieldsBeforeRead(t *testing.T) {
+	t.Setenv("C1I_URL", mutTestURL)
+	s := newFindingRulesInsertServer(t, "/api/v1/findings/routing-rules", findingRulesListBody)
+	stubNewClient(t, s.srv)
+
+	body := writeTempJSON(t, "body.json", `{"displayName":"New"}`)
+	r := runCLI(t, nil, nil, "findings", "routing-rules", "create", "--body-file", body, "--insert-at", "2", "--fields", "id")
+	if r.exit != exitUsage {
+		t.Fatalf("exit = %d (%v), want %d", r.exit, r.err, exitUsage)
+	}
+	if paths, _ := s.requests(); len(paths) != 0 {
+		t.Errorf("requests sent = %v, want none", paths)
 	}
 }
