@@ -61,11 +61,7 @@ resources. Pass a returned path to "docs endpoint" for its full schema.`,
 		filter = strings.ToLower(filter)
 
 		var spec struct {
-			Paths map[string]map[string]struct {
-				Summary     string `yaml:"summary"`
-				OperationID string `yaml:"operationId"`
-				Description string `yaml:"description"`
-			} `yaml:"paths"`
+			Paths map[string]map[string]any `yaml:"paths"`
 		}
 		if err := yaml.Unmarshal(data, &spec); err != nil {
 			return fmt.Errorf("failed to parse OpenAPI spec: %w", err)
@@ -80,18 +76,22 @@ resources. Pass a returned path to "docs endpoint" for its full schema.`,
 
 		var endpoints []endpoint
 		for path, methods := range spec.Paths {
-			for method, op := range methods {
+			for method, raw := range methods {
 				if !slices.Contains(docsPathOperationKeys, method) {
 					continue
 				}
+				op, _ := raw.(map[string]any)
+				summary, _ := op["summary"].(string)
+				operationID, _ := op["operationId"].(string)
+				description, _ := op["description"].(string)
 				e := endpoint{
 					Method:      strings.ToUpper(method),
 					Path:        path,
-					Summary:     nilIfEmpty(op.Summary),
-					OperationID: nilIfEmpty(op.OperationID),
+					Summary:     nilIfEmpty(summary),
+					OperationID: nilIfEmpty(operationID),
 				}
 				if filter != "" {
-					haystack := strings.ToLower(e.Path + " " + op.Summary + " " + op.OperationID + " " + op.Description)
+					haystack := strings.ToLower(e.Path + " " + summary + " " + operationID + " " + description)
 					if !strings.Contains(haystack, filter) {
 						continue
 					}
@@ -128,8 +128,8 @@ var docsEndpointHTTPMethods = []string{"get", "post", "put", "patch", "delete"}
 
 // docsPathOperationKeys are every OpenAPI path-item key that holds an
 // operation. docsEndpointHTTPMethods is the subset --method accepts; this
-// wider list is what the "it defines:" message reports and what filtering
-// drops, so path-level metadata (parameters, summary, servers, x-*) survives.
+// wider list is what `docs endpoints` keeps and what filtering drops, so
+// path-level metadata (parameters, summary, servers, x-*) survives.
 var docsPathOperationKeys = []string{"get", "put", "post", "delete", "options", "head", "patch", "trace"}
 
 var docsEndpointCmd = &cobra.Command{
