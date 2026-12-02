@@ -273,3 +273,89 @@ func TestDocsEndpointMethodNotDefinedListsAvailable(t *testing.T) {
 		}
 	}
 }
+
+// stubPathRefSpec makes the path item itself a $ref, which is legal OpenAPI.
+// --method must resolve it before filtering, not reject it as "$REF".
+const stubPathRefSpec = `
+paths:
+  /api/v1/refpath:
+    $ref: '#/components/pathItems/RefThing'
+components:
+  pathItems:
+    RefThing:
+      get:
+        summary: Ref Get
+        operationId: c1.api.ref.v1.Ref.Get
+      post:
+        summary: Ref Post
+        operationId: c1.api.ref.v1.Ref.Post
+`
+
+func TestDocsEndpointMethodResolvesPathItemRef(t *testing.T) {
+	primeOpenAPICacheWith(t, stubPathRefSpec)
+
+	got, err := runDocsEndpoint(t, "/api/v1/refpath", "get")
+	if err != nil {
+		t.Fatalf("RunE: %v", err)
+	}
+	if !strings.Contains(got, "Ref Get") || strings.Contains(got, "Ref Post") {
+		t.Errorf("output = %s, want only the resolved get operation", got)
+	}
+}
+
+// stubPathMetadataSpec carries path-level metadata beside its operations.
+const stubPathMetadataSpec = `
+paths:
+  /api/v1/metapath:
+    summary: Meta Path
+    description: Path-level description
+    servers:
+      - url: https://example.invalid
+    x-internal: true
+    parameters:
+      - name: id
+        in: path
+        required: true
+    get:
+      summary: Meta Get
+      operationId: c1.api.meta.v1.Meta.Get
+    post:
+      summary: Meta Post
+      operationId: c1.api.meta.v1.Meta.Post
+`
+
+func TestDocsEndpointMethodKeepsPathMetadata(t *testing.T) {
+	primeOpenAPICacheWith(t, stubPathMetadataSpec)
+
+	got, err := runDocsEndpoint(t, "/api/v1/metapath", "get")
+	if err != nil {
+		t.Fatalf("RunE: %v", err)
+	}
+	for _, want := range []string{`"summary": "Meta Path"`, `"parameters"`, `"x-internal": true`, "Meta Get"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("output missing %q: %s", want, got)
+		}
+	}
+	if strings.Contains(got, "Meta Post") {
+		t.Errorf("output kept the other operation: %s", got)
+	}
+}
+
+func TestDocsEndpointMethodNotDefinedIgnoresPathMetadata(t *testing.T) {
+	primeOpenAPICacheWith(t, stubPathMetadataSpec)
+
+	_, err := runDocsEndpoint(t, "/api/v1/metapath", "delete")
+	if err == nil {
+		t.Fatal("expected an error for a method the path doesn't define")
+	}
+	for _, want := range []string{"GET", "POST"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q missing %q", err.Error(), want)
+		}
+	}
+	for _, unwanted := range []string{"SUMMARY", "DESCRIPTION", "SERVERS", "X-INTERNAL", "PARAMETERS"} {
+		if strings.Contains(err.Error(), unwanted) {
+			t.Errorf("error %q listed non-method key %q", err.Error(), unwanted)
+		}
+	}
+}
