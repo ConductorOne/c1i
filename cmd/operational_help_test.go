@@ -41,6 +41,16 @@ func TestOperationalHelpStatesDecisionBoundaries(t *testing.T) {
 			text: docsEndpointsCmd.Long,
 			want: []string{"public C1 OpenAPI spec", "real no-match", "does not prove no C1 operation exists"},
 		},
+		{
+			name: "MCP gateway tool-error exit code",
+			text: mcpGatewayCmd.Long,
+			want: []string{"isError: true exits 7", "short summary to stderr"},
+		},
+		{
+			name: "MCP gateway call tool-error diagnostic",
+			text: mcpGatewayCallCmd.Long,
+			want: []string{"isError: true", "exits 7", "stderr"},
+		},
 	}
 
 	for _, tc := range cases {

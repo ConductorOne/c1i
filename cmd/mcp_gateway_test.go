@@ -41,6 +41,77 @@ func TestDeriveGatewayURL(t *testing.T) {
 	}
 }
 
+func TestToolExecutionErrorRendersContentSummaryToStderr(t *testing.T) {
+	err := newToolExecutionError("my_tool", "reported an error (isError: true)", json.RawMessage(
+		`{"isError":true,"content":[{"type":"text","text":"boom: upstream rejected the request"}]}`,
+	))
+	var stderr bytes.Buffer
+	writeError(&stderr, err, "text", mcpGatewayCallCmd)
+	if got := stderr.String(); !strings.Contains(got, "boom: upstream rejected the request") {
+		t.Errorf("stderr = %q, want the tool content summary", got)
+	}
+	if got := exitCode(err); got != exitToolError {
+		t.Errorf("exitCode = %d, want exitToolError(%d)", got, exitToolError)
+	}
+}
+
+func TestToolErrorSummary(t *testing.T) {
+	result := func(content ...map[string]any) json.RawMessage {
+		t.Helper()
+		b, err := json.Marshal(map[string]any{"content": content})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+
+	cases := []struct {
+		name string
+		raw  json.RawMessage
+		want string
+	}{
+		{
+			name: "first non-empty text block, whitespace collapsed",
+			raw:  result(map[string]any{"type": "image", "data": "ignored"}, map[string]any{"type": "text", "text": "  boom\n  now  "}, map[string]any{"type": "text", "text": "later"}),
+			want: "boom now",
+		},
+		{
+			name: "skips empty text blocks",
+			raw:  result(map[string]any{"type": "text", "text": "   "}, map[string]any{"type": "text", "text": "second"}),
+			want: "second",
+		},
+		{
+			name: "no text content",
+			raw:  result(map[string]any{"type": "image", "data": "ignored"}),
+			want: "",
+		},
+		{
+			name: "non-object result",
+			raw:  json.RawMessage(`[]`),
+			want: "",
+		},
+		{
+			name: "invalid json",
+			raw:  json.RawMessage(`{`),
+			want: "",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := toolErrorSummary(tc.raw); got != tc.want {
+				t.Errorf("toolErrorSummary() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+
+	t.Run("redacts credentials", func(t *testing.T) {
+		raw := result(map[string]any{"type": "text", "text": "GET https://user:supersecret@example.com failed"})
+		if got := toolErrorSummary(raw); strings.Contains(got, "supersecret") {
+			t.Errorf("toolErrorSummary() = %q, want the credential redacted", got)
+		}
+	})
+}
+
 // TestGatewayErrorExitCodes pins the process exit code for a gateway HTTP
 // failure at every status the CLI's taxonomy distinguishes (cmd/errors.go's
 // exitCode: 401/403 auth, 404 not-found, 429 rate-limited, 5xx server), for
@@ -449,6 +520,54 @@ func TestGatewayCallIsErrorExitCode(t *testing.T) {
 		if !strings.Contains(stdout, `"isError": true`) || !strings.Contains(stdout, "boom") {
 			t.Errorf("stdout = %q, want the full result (isError:true, content text) printed", stdout)
 		}
+		// The stderr diagnostic (the returned error, rendered by Run) must
+		// carry the tool's own error text so a script capturing stderr only
+		// still sees the cause.
+		if !strings.Contains(err.Error(), "boom") {
+			t.Errorf("error = %q, want the content summary %q in the diagnostic", err.Error(), "boom")
+		}
+	})
+
+	t.Run("isError true summary is one line and capped at 200 runes", func(t *testing.T) {
+		longText := strings.Repeat("é", 201)
+		payload, marshalErr := json.Marshal(map[string]any{
+			"isError": true,
+			"content": []any{map[string]any{"type": "text", "text": "  first\nsecond " + longText}},
+		})
+		if marshalErr != nil {
+			t.Fatal(marshalErr)
+		}
+		stdout, err := runCall(t, `{"jsonrpc":"2.0","id":2,"result":`+string(payload)+`}`)
+		if err == nil {
+			t.Fatal("expected an error for isError:true")
+		}
+		if !strings.Contains(stdout, "first") {
+			t.Errorf("stdout = %q, want the full result printed", stdout)
+		}
+		want := "first second " + strings.Repeat("é", toolErrorSummaryMax-len([]rune("first second "))) + "…"
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error = %q, want summary %q", err.Error(), want)
+		}
+		if strings.Contains(err.Error(), "\n") {
+			t.Errorf("error = %q, want the summary collapsed to one line", err.Error())
+		}
+	})
+
+	t.Run("isError true without text content uses the fallback message", func(t *testing.T) {
+		resultBody := `{"jsonrpc":"2.0","id":2,"result":{"isError":true,"content":[{"type":"image","data":"x"}]}}`
+		stdout, err := runCall(t, resultBody)
+		if err == nil {
+			t.Fatal("expected an error for isError:true")
+		}
+		if got := exitCode(err); got != exitToolError {
+			t.Errorf("exitCode = %d, want exitToolError(%d)", got, exitToolError)
+		}
+		if !strings.Contains(stdout, `"isError": true`) {
+			t.Errorf("stdout = %q, want the full result printed", stdout)
+		}
+		if !strings.Contains(err.Error(), "see the result printed above for details") {
+			t.Errorf("error = %q, want the no-text-content fallback", err.Error())
+		}
 	})
 
 	t.Run("isError false -> exit 0, output unchanged", func(t *testing.T) {
@@ -552,6 +671,9 @@ func TestGatewayCallIsErrorExitCode(t *testing.T) {
 			// contract holds for this case too, not just isError:true.
 			if !strings.Contains(stdout, "boom") {
 				t.Errorf("stdout = %q, want the full result (content text) printed before the error is returned", stdout)
+			}
+			if !strings.Contains(err.Error(), "boom") {
+				t.Errorf("error = %q, want the content summary in the diagnostic", err.Error())
 			}
 		})
 	}

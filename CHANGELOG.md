@@ -57,6 +57,14 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- `mcp gateway call` now puts a short summary of the tool's first text content
+  block on stderr when the result reports `isError: true`, so a script that
+  captures stderr separately sees the cause instead of only "see the result
+  printed above". The summary is best-effort redacted with the same rules as
+  other c1i error output and capped at 200 runes plus an ellipsis; the full
+  result is still printed to stdout. `mcp gateway --help` and `mcp gateway
+  call --help` now document exit `7`, and `docs agents`, the guide and README
+  mention the stderr summary.
 - `access-profiles requestable-entitlements add` now translates three known
   entitlement-type/profile-type 400s into actionable c1i-terminology messages
   instead of passing through opaque API text: C1 app automation-managed
