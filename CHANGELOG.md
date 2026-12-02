@@ -15,6 +15,14 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   A bare-string `cel`, an empty `expression`, or both fields together exits `2`.
   The tenant must have the bundle-automation CEL feature enabled.
 
+### Fixed
+
+- `access-profiles requestable-entitlements add` now translates three known
+  entitlement-type/profile-type 400s into actionable c1i-terminology messages
+  instead of passing through opaque API text: C1 app automation-managed
+  entitlements, Role membership entitlements, and Catalog/Hybrid membership
+  entitlements. Unknown and non-400 responses pass through unchanged.
+
 ## [0.12.0] - 2026-11-20
 
 ### Upgrading from 0.11.0
