@@ -25,12 +25,15 @@ Behavior flags accept their short values (for example, "bypass", "enforce",
 --type changes the access profile type (catalog, birthright/role, or hybrid).
 Changing type requires access profile types to be enabled for your tenant.
 Changing a published profile to birthright returns 400 "turn off requests before
-changing the profile type to Birthright"; unpublish it first. With --type
-birthright, a true --published or --request-bundle is rejected client-side
-(exit 2): the server refuses those with "does not support entitlement request
-settings" and "does not support profile membership requests" respectively. A
-true --request-bundle also requires a hybrid profile; the server refuses it on
-catalog profiles too.
+changing the profile type to Birthright"; unpublish it first. A profile with
+profile membership requests enabled (requestBundle) must have
+--request-bundle=false applied in a separate update before changing to
+birthright; the server returns 400 "turn off profile membership requests before
+changing the profile type". With --type birthright, a true --published or
+--request-bundle is rejected client-side (exit 2): the server refuses those with
+"does not support entitlement request settings" and "does not support profile
+membership requests" respectively. A true --request-bundle also requires a
+hybrid profile; the server refuses it on catalog profiles too.
 
 Prints the updated profile as pretty JSON, unwrapped like "access-profiles
 get" (the id is .id). --fields is a usage error on a mutation.`,

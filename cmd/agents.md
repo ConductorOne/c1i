@@ -1035,7 +1035,10 @@ resource with `--resource-id` likewise means you drop
   Enrollment and unenrollment behavior flags are accepted on Birthright.
   Changing a published profile to `--type birthright` returns `400 "turn off
   requests before changing the profile type to Birthright"`; unpublish it before
-  the update.
+  the update. A profile with profile membership requests enabled
+  (`requestBundle`) must have `--request-bundle=false` applied in a separate
+  update first; the server returns `400 "turn off profile membership requests
+  before changing the profile type"`.
 - `access-profiles delete <access-profile-id>` is a soft delete: the catalog
   leaves `access-profiles list`, while `access-profiles get` still returns it at
   exit `0` with `deletedAt` set. So a `deleted_at` in an `access-profiles list`
