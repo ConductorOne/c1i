@@ -178,6 +178,10 @@ func TestRequestableEntitlementsAddMapsTypeMismatch400s(t *testing.T) {
 			if !errors.As(err, &ue) {
 				t.Errorf("error is not a usageError: %v", err)
 			}
+			var ae *client.APIError
+			if !errors.As(err, &ae) {
+				t.Errorf("error no longer unwraps to the APIError: %v", err)
+			}
 			if !strings.Contains(err.Error(), tc.wantSubstr) {
 				t.Errorf("error = %q, want it to contain %q", err.Error(), tc.wantSubstr)
 			}

@@ -102,21 +102,31 @@ func mapRequestableEntitlementAddErr(profileID string) func(error) error {
 		body := apiErr.Body
 		switch {
 		case strings.Contains(body, "cannot add C1 app entitlements to a catalog"):
-			return &usageError{fmt.Errorf(
-				"entitlement type mismatch: C1 app automation-managed entitlements cannot be made requestable from an access profile; choose a different entitlement",
-			)}
+			return mappedUsageError(apiErr, "entitlement type mismatch: C1 app automation-managed entitlements cannot be made requestable from an access profile; choose a different entitlement")
 		case strings.Contains(body, "Role membership entitlements can only be added to Catalog profiles"):
-			return &usageError{fmt.Errorf(
+			return mappedUsageError(apiErr, fmt.Sprintf(
 				"entitlement type mismatch: Role membership entitlements can only be added to Catalog access profiles; check the profile type with \"access-profiles get %s\"",
 				profileID,
-			)}
+			))
 		case strings.Contains(body, "membership entitlements of Catalog and Hybrid access profiles cannot be added to a Catalog profile"):
-			return &usageError{fmt.Errorf(
-				"entitlement type mismatch: the membership entitlement comes from a Catalog or Hybrid profile, and only a Role profile's membership can be added here; remove that entitlement or add a Role profile's membership instead",
-			)}
+			return mappedUsageError(apiErr, "entitlement type mismatch: the membership entitlement comes from a Catalog or Hybrid profile, and only a Role profile's membership can be added here; remove that entitlement or add a Role profile's membership instead")
 		}
 		return nil
 	}
+}
+
+// mappedAPIError keeps the actionable c1i message while unwrapping to the API
+// error, so --error-format json still carries status, method, path and body.
+type mappedAPIError struct {
+	message string
+	cause   error
+}
+
+func (e *mappedAPIError) Error() string { return e.message }
+func (e *mappedAPIError) Unwrap() error { return e.cause }
+
+func mappedUsageError(cause error, message string) error {
+	return &usageError{&mappedAPIError{message: message, cause: cause}}
 }
 
 var accessProfilesRequestableEntitlementsRemoveCmd = &cobra.Command{
