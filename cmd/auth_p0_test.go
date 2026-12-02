@@ -3,6 +3,7 @@ package cmd
 import (
 	"bytes"
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -170,8 +171,8 @@ func TestLogoutSkipsProvidedCredential(t *testing.T) {
 	if r.exit != 0 || r.err != nil {
 		t.Fatalf("logout: exit %d err %v", r.exit, r.err)
 	}
-	if !strings.Contains(r.stdout, "provided with --client-id") {
-		t.Errorf("stdout = %q, want the provided-credential note", r.stdout)
+	if !strings.Contains(r.stderr, "provided with --client-id") {
+		t.Errorf("stderr = %q, want the provided-credential warning", r.stderr)
 	}
 }
 
@@ -302,5 +303,52 @@ func TestBrowserLoginSendsExpiry(t *testing.T) {
 	}
 	if got := last["expires"]; got != "2592000s" {
 		t.Errorf("expires = %v, want 2592000s", got)
+	}
+}
+
+func TestProvidedLoginWarnsAboutAnOrphanedClient(t *testing.T) {
+	p0Clear(t)
+	s := newP0Server(t, "new-id")
+	stubCredentialClient(t, s.srv)
+	t.Setenv("C1I_URL", p0TestBase)
+	p0Store(t, "old-cid", "old-secret", &keychain.Meta{ClientID: "old-cid", ID: "pc-old", Kind: keychain.MetaKindPersonalClient})
+
+	var errOut bytes.Buffer
+	restoreCmdWriters(t)
+	authLoginCmd.SetOut(io.Discard)
+	authLoginCmd.SetErr(&errOut)
+	authLoginCmd.SetContext(context.Background())
+	t.Cleanup(func() { authLoginCmd.SetOut(nil); authLoginCmd.SetErr(nil) })
+
+	if err := loginWithCredentials(authLoginCmd, p0TestBase, "new-id", "new-secret"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(errOut.String(), "still active") {
+		t.Errorf("stderr = %q, want a warning about the orphaned credential", errOut.String())
+	}
+}
+
+func TestProvidedLoginKeepsOwnershipForTheSameClient(t *testing.T) {
+	p0Clear(t)
+	s := newP0Server(t, "cid")
+	stubCredentialClient(t, s.srv)
+	t.Setenv("C1I_URL", p0TestBase)
+	p0Store(t, "cid", "old-secret", &keychain.Meta{ClientID: "cid", ID: "pc-1", Kind: keychain.MetaKindPersonalClient})
+
+	restoreCmdWriters(t)
+	authLoginCmd.SetOut(io.Discard)
+	authLoginCmd.SetErr(io.Discard)
+	authLoginCmd.SetContext(context.Background())
+	t.Cleanup(func() { authLoginCmd.SetOut(nil); authLoginCmd.SetErr(nil) })
+
+	if err := loginWithCredentials(authLoginCmd, p0TestBase, "cid", "new-secret"); err != nil {
+		t.Fatal(err)
+	}
+	m, err := keychain.LoadMeta(config.KeychainService(p0TestBase))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Kind != keychain.MetaKindPersonalClient || m.ID != "pc-1" {
+		t.Fatalf("metadata = %+v, want the original ownership preserved", m)
 	}
 }

@@ -75,9 +75,9 @@ func TestClientDoesNotRetry401WithoutProvider(t *testing.T) {
 func TestClientReturnsTheSecond401AndBody(t *testing.T) {
 	var requests atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requests.Add(1)
+		n := requests.Add(1)
 		w.WriteHeader(http.StatusUnauthorized)
-		_, _ = w.Write([]byte(`{"error":"still-expired"}`))
+		_, _ = w.Write([]byte(`{"error":"attempt-` + strconv.Itoa(int(n)) + `"}`))
 	}))
 	t.Cleanup(srv.Close)
 	provider := func(context.Context) (string, error) { return "tok", nil }
@@ -90,7 +90,7 @@ func TestClientReturnsTheSecond401AndBody(t *testing.T) {
 	if !ok {
 		t.Fatalf("error = %T %v, want *HTTPError", err, err)
 	}
-	if httpErr.StatusCode != http.StatusUnauthorized || !strings.Contains(httpErr.Body, "still-expired") {
+	if httpErr.StatusCode != http.StatusUnauthorized || !strings.Contains(httpErr.Body, "attempt-2") {
 		t.Errorf("HTTPError = %+v, want the second response's body", httpErr)
 	}
 	if got := requests.Load(); got != 2 {

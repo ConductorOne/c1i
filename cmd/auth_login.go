@@ -350,10 +350,24 @@ func loginWithCredentials(cmd *cobra.Command, baseURL, clientID, clientSecret st
 	if _, _, err := verifyCredential(cmd, baseURL, clientID, clientSecret); err != nil {
 		return err
 	}
+	previous := storedClientID(baseURL)
+	previousIdentity, havePrevious := firstStoredIdentity(baseURL)
 	if err := storeCredential(cmd, baseURL, clientID, clientSecret); err != nil {
 		return err
 	}
-	rememberCredential(cmd, baseURL, &login.Credentials{ClientID: clientID}, keychain.MetaKindProvided)
+	switch {
+	case previous != "" && previous != clientID:
+		notice(cmd, noticeInfo, fmt.Sprintf("Warning: your previous credential (client id %s) is still active in C1.ai, and c1i cannot revoke it after this login; delete it under personal clients in C1.ai if needed", printable(previous)), nil)
+		rememberCredential(cmd, baseURL, &login.Credentials{ClientID: clientID}, keychain.MetaKindProvided)
+	case havePrevious && previousIdentity.metaMatches() && previousIdentity.meta.Kind == keychain.MetaKindPersonalClient:
+		// Re-storing the same client with --client-id keeps its recorded
+		// ownership, so a later logout can still revoke it.
+		if err := keychain.StoreMeta(config.KeychainService(baseURL), previousIdentity.meta); err != nil {
+			notice(cmd, noticeInfo, fmt.Sprintf("Warning: the credential was stored but its previous metadata could not be restored (%v); 'c1i auth logout' will not revoke it", err), nil)
+		}
+	default:
+		rememberCredential(cmd, baseURL, &login.Credentials{ClientID: clientID}, keychain.MetaKindProvided)
+	}
 	return nil
 }
 

@@ -49,6 +49,9 @@ revoke leaves it active and exits non-zero.
 		if err != nil {
 			return err
 		}
+		if expires == "" {
+			notice(cmd, noticeInfo, "Warning: the new credential will not expire; prefer --expires for a bounded lifetime", nil)
+		}
 		in := newLineReader(os.Stdin)
 		if !scope.requested() && isTerminal() {
 			if scope.choose, err = askToChooseRoles(cmd, in); err != nil {
@@ -95,10 +98,10 @@ revoke leaves it active and exits non-zero.
 			return deletePersonalClient(cmd.Context(), h, previous.meta.ID)
 		})
 		if revokeErr != nil {
-			return joinLeftover(fmt.Errorf("the new credential is stored, but the previous one (%s) was not revoked: %w; delete it under personal clients in C1.ai", printable(previous.meta.ID), revokeErr), revokeLeftover)
+			return joinLeftover(joinLeftover(fmt.Errorf("the new credential is stored, but the previous one (%s) was not revoked: %w; delete it under personal clients in C1.ai", printable(previous.meta.ID), revokeErr), revokeLeftover), leftover)
 		}
 		if revokeLeftover != nil {
-			return revokeLeftover
+			return joinLeftover(revokeLeftover, leftover)
 		}
 		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Revoked the previous C1 personal client %s.\n", printable(previous.meta.ID)); err != nil {
 			return wrapOutputErr(err)

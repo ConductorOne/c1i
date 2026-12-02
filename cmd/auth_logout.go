@@ -67,9 +67,7 @@ the stored credential.`,
 			}
 		}
 		if provided {
-			if _, err := fmt.Fprintln(out, "Note: the stored credential was provided with --client-id; c1i cannot revoke it. Delete it under personal clients in C1.ai if needed."); err != nil {
-				return wrapOutputErr(err)
-			}
+			notice(cmd, noticeInfo, "Warning: the stored credential was provided with --client-id; c1i cannot revoke it. Delete it under personal clients in C1.ai if needed", nil)
 		}
 		if keychain.EnvCredentialsSet() {
 			if _, err := fmt.Fprintln(out, "Note: C1I_CLIENT_ID/C1I_CLIENT_SECRET are still set in your environment and take precedence; unset them to fully log out."); err != nil {

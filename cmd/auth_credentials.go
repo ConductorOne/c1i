@@ -132,6 +132,7 @@ func revokeStoredCredentials(cmd *cobra.Command, baseURL string) (revoked []stri
 			continue
 		}
 		if !exists {
+			notice(cmd, noticeInfo, fmt.Sprintf("Warning: the recorded personal client %s was not found; assuming it is already revoked", printable(id.meta.ID)), nil)
 			continue
 		}
 		if !ok {
