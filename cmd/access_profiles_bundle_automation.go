@@ -16,9 +16,10 @@ var accessProfilesBundleAutomationCmd = &cobra.Command{
 Create and set take a JSON object through --body-file (or "-" for stdin). The
 supported fields are createTasks, disableCircuitBreaker, enabled, entitlements,
 and cel. entitlements contains entitlementRefs (an array of objects with exactly
-appId and id). cel is a CEL expression string. Either entitlements or cel is
-required: the server refuses a body without conditions, so pass an empty
-entitlementRefs list ({"entitlementRefs":[]}) to disable via entitlements.
+appId and id). cel is a conditions object with a non-empty expression string:
+{"cel":{"expression":"<CEL>"}}. entitlements and cel are the two alternatives
+for the required conditions: pass exactly one. To disable via entitlements, pass
+an empty entitlementRefs list ({"entitlementRefs":[]}).
 Run optionally takes --refs-file with the entitlement reference array.`,
 }
 
@@ -143,8 +144,8 @@ func validateBundleAutomationBody(body map[string]any) error {
 		return err
 	}
 	if celValue != nil {
-		if _, ok := celValue.(string); !ok {
-			return &usageError{fmt.Errorf("%s must be a JSON string", celKey)}
+		if err := validateCELExpressionObject(celKey, celValue); err != nil {
+			return err
 		}
 	}
 	entValue, _, err := bodyField(body, "entitlements")
@@ -177,6 +178,9 @@ func validateBundleAutomationBody(body map[string]any) error {
 	}
 	if entValue == nil && celValue == nil {
 		return &usageError{fmt.Errorf("entitlements or cel is required: the server requires conditions to create or set bundle automation (pass {\"entitlementRefs\":[]} for no entitlements)")}
+	}
+	if entValue != nil && celValue != nil {
+		return &usageError{fmt.Errorf("entitlements and cel are mutually exclusive: the server accepts exactly one conditions field")}
 	}
 	return nil
 }
