@@ -25,12 +25,12 @@ where jq -r exits 0 with null.
 --type is omitted). Your tenant must have access profile types enabled to send
 a non-unspecified type; the server returns a 400 if the feature is off.
 
-Birthright (Role) profiles do not support entitlement request settings: the
+Birthright (Role) profiles do not support --published or --request-bundle: the
 server returns 400 "access profile type Birthright does not support entitlement
-request settings" if you pass --published, --enrollment-behavior,
---unenrollment-behavior, or --unenrollment-entitlement-behavior with
---type birthright. Those flags are rejected client-side when --type birthright
-is set.
+request settings" for a true --published, and 400 "access profile type
+Birthright does not support profile membership requests" for a true
+--request-bundle. Those true values are rejected client-side when
+--type birthright is set.
 
 --published and --visible-to-everyone both take effect at create time: a
 profile can be created already published. Ordering matters for the visibility
@@ -104,24 +104,76 @@ func buildAccessProfileCreateBody(cmd *cobra.Command) (map[string]any, error) {
 	if _, err := catalogFields.apply(cmd, body); err != nil {
 		return nil, err
 	}
+	if err := validateCatalogType(body, false); err != nil {
+		return nil, err
+	}
 	if err := validateBirthrightConstraints(cmd, body); err != nil {
 		return nil, err
 	}
 	return body, nil
 }
 
-// validateBirthrightConstraints rejects flags that the server refuses for
-// Birthright (type=BUNDLE) profiles, with the server's own error quoted so
-// the message is greppable from either direction.
+// catalogTypeValid maps the API enum to whether create/update accepts it.
+// Create accepts UNSPECIFIED (the server defaults it to Hybrid); update does
+// not. PROFILE and unknown REQUEST_CATALOG_TYPE_* values are never accepted.
+var catalogTypeValid = map[string]struct {
+	create, update bool
+}{
+	"REQUEST_CATALOG_TYPE_BUNDLE":             {true, true},
+	"REQUEST_CATALOG_TYPE_CATALOG":            {true, true},
+	"REQUEST_CATALOG_TYPE_CATALOG_AND_BUNDLE": {true, true},
+	"REQUEST_CATALOG_TYPE_UNSPECIFIED":        {true, false},
+}
+
+// validateCatalogType refuses an API type the server rejects on this path,
+// before the request. It is shared by create and update because their allowed
+// sets differ only in UNSPECIFIED.
+func validateCatalogType(body map[string]any, update bool) error {
+	raw, ok := body["type"]
+	if !ok {
+		return nil
+	}
+	apiType, _ := raw.(string)
+	valid, known := catalogTypeValid[apiType]
+	if known && ((update && valid.update) || (!update && valid.create)) {
+		return nil
+	}
+	name := map[string]string{
+		"REQUEST_CATALOG_TYPE_BUNDLE":             "birthright",
+		"REQUEST_CATALOG_TYPE_CATALOG":            "catalog",
+		"REQUEST_CATALOG_TYPE_CATALOG_AND_BUNDLE": "hybrid",
+		"REQUEST_CATALOG_TYPE_UNSPECIFIED":        "unspecified",
+		"REQUEST_CATALOG_TYPE_PROFILE":            "profile",
+	}[apiType]
+	if name == "" {
+		name = apiType
+	}
+	verb := "create"
+	allowed := "birthright, catalog, or hybrid, or unspecified"
+	if update {
+		verb = "update"
+		allowed = "birthright, catalog, or hybrid"
+	}
+	return &usageError{fmt.Errorf("--type %q is not valid on %s; use %s", name, verb, allowed)}
+}
+
+// validateBirthrightConstraints rejects true boolean flags the server refuses
+// for Birthright (type=BUNDLE) profiles, quoting the server's own error so the
+// message is greppable from either direction. False values are accepted.
 func validateBirthrightConstraints(cmd *cobra.Command, body map[string]any) error {
 	if body["type"] != "REQUEST_CATALOG_TYPE_BUNDLE" {
 		return nil
 	}
-	const serverMsg = `"access profile type Birthright does not support entitlement request settings"`
-	birthrightBlockedFlags := []string{"published", "enrollment-behavior", "unenrollment-behavior", "unenrollment-entitlement-behavior"}
-	for _, flag := range birthrightBlockedFlags {
-		if cmd.Flags().Changed(flag) {
-			return &usageError{fmt.Errorf("--%s is not supported on --type birthright profiles: the server returns %s", flag, serverMsg)}
+	blocked := []struct {
+		flag      string
+		serverMsg string
+	}{
+		{"published", `"access profile type Birthright does not support entitlement request settings"`},
+		{"request-bundle", `"access profile type Birthright does not support profile membership requests"`},
+	}
+	for _, b := range blocked {
+		if v, _ := cmd.Flags().GetBool(b.flag); v {
+			return &usageError{fmt.Errorf("--%s is not supported on --type birthright profiles: the server returns %s", b.flag, b.serverMsg)}
 		}
 	}
 	return nil
@@ -131,13 +183,13 @@ func init() {
 	f := accessProfilesCreateCmd.Flags()
 	f.String("display-name", "", "Display name for the new access profile ("+displayNameRule+")")
 	f.String("description", "", `Description for the new access profile; "" is sent as an empty value`)
-	f.String("type", "", "Access profile type: "+catalogTypeFlag.usage()+" (omit for the server default; not supported by all tenants; birthright profiles reject --published and enrollment/unenrollment behavior flags)")
-	f.Bool("published", false, "Create the access profile already published (omit to leave it unset; not allowed with --type birthright)")
+	f.String("type", "", "Access profile type: "+catalogTypeFlag.usage()+" (omit for the server default; not supported by all tenants; birthright profiles reject true --published and --request-bundle)")
+	f.Bool("published", false, "Create the access profile already published (omit to leave it unset; true is not allowed with --type birthright)")
 	f.Bool("visible-to-everyone", false, "Let every user see the access profile regardless of its access entitlements; while set, the API refuses to add new ones (\"catalog is visible to everyone, cannot add access entitlements\") (omit to leave it unset)")
-	f.Bool("request-bundle", false, "Allow requesting every entitlement in the profile at once; the API spec notes \"Your tenant must have the bundles feature to use this\" (omit to leave it unset)")
-	f.String("enrollment-behavior", "", "Enrollment request-policy behavior: "+catalogEnrollmentFlag.usage()+` (omit to leave it unset; "" is sent and the server rejects it as an invalid enum; not allowed with --type birthright)`)
-	f.String("unenrollment-behavior", "", "Unenrollment behavior: "+catalogUnenrollmentFlag.usage()+` (omit to leave it unset; "" is sent and the server rejects it as an invalid enum; not allowed with --type birthright)`)
-	f.String("unenrollment-entitlement-behavior", "", "Unenrollment entitlement revoke-policy behavior: "+catalogUnenrollmentEntitlementFlag.usage()+` (omit to leave it unset; "" is sent and the server rejects it as an invalid enum; not allowed with --type birthright)`)
+	f.Bool("request-bundle", false, "Allow requesting every entitlement in the profile at once; the API spec notes \"Your tenant must have the bundles feature to use this\" (omit to leave it unset; true is not allowed with --type birthright)")
+	f.String("enrollment-behavior", "", "Enrollment request-policy behavior: "+catalogEnrollmentFlag.usage()+` (omit to leave it unset; "" is sent and the server rejects it as an invalid enum)`)
+	f.String("unenrollment-behavior", "", "Unenrollment behavior: "+catalogUnenrollmentFlag.usage()+` (omit to leave it unset; "" is sent and the server rejects it as an invalid enum)`)
+	f.String("unenrollment-entitlement-behavior", "", "Unenrollment entitlement revoke-policy behavior: "+catalogUnenrollmentEntitlementFlag.usage()+` (omit to leave it unset; "" is sent and the server rejects it as an invalid enum)`)
 	allowEmpty(accessProfilesCreateCmd, emptyIsSent, "description", "enrollment-behavior", "unenrollment-behavior", "unenrollment-entitlement-behavior")
 	markRequired(accessProfilesCreateCmd, "display-name")
 	markMutating(accessProfilesCreateCmd)

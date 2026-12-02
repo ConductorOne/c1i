@@ -11,12 +11,14 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   birthright|catalog|hybrid` (also `role` as an alias for `birthright`),
   mapping to the `type` field on the `RequestCatalog` API object. The flag is
   omitted when not supplied, so the server default (Hybrid) applies as before.
-  Birthright (Role) profiles do not support entitlement request settings: c1i
-  rejects `--published`, `--enrollment-behavior`, `--unenrollment-behavior`,
-  and `--unenrollment-entitlement-behavior` combined with `--type birthright`
-  client-side (exit 2), quoting the server's own error message. Changing to
-  `--type birthright` while the profile has active requests returns `400 "turn
-  off requests before changing the profile type to Birthright"`.
+  `unspecified` is create-only; update accepts only the three named types.
+  Birthright (Role) profiles do not support entitlement requests or profile
+  membership requests: c1i rejects a true `--published` and a true
+  `--request-bundle` combined with `--type birthright` client-side (exit 2),
+  quoting the server's own error message. Enrollment and unenrollment behavior
+  flags are accepted on Birthright. Changing to `--type birthright` while the
+  profile has active requests returns `400 "turn off requests before changing
+  the profile type to Birthright"`.
 
 ## [0.12.0] - 2026-11-20
 

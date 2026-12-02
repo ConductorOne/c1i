@@ -185,26 +185,74 @@ func TestBuildCatalogCreateBodyBirthrightRejectsPublished(t *testing.T) {
 	}
 }
 
-// TestBuildCatalogCreateBodyBirthrightRejectsEnrollmentFlags pins that --type
-// birthright combined with any enrollment/unenrollment behavior flag is
-// rejected client-side.
-func TestBuildCatalogCreateBodyBirthrightRejectsEnrollmentFlags(t *testing.T) {
-	for _, flag := range []string{"enrollment-behavior", "unenrollment-behavior", "unenrollment-entitlement-behavior"} {
+// TestBuildCatalogCreateBodyBirthrightRejectsRequestBundle pins that --type
+// birthright + a true --request-bundle is rejected (exit 2 path): the server
+// refuses profile membership requests on a Birthright profile.
+func TestBuildCatalogCreateBodyBirthrightRejectsRequestBundle(t *testing.T) {
+	cmd := newCatalogCreateFlagCmd()
+	_ = cmd.Flags().Set("display-name", "Eng")
+	_ = cmd.Flags().Set("type", "birthright")
+	_ = cmd.Flags().Set("request-bundle", "true")
+
+	_, err := buildAccessProfileCreateBody(cmd)
+	if err == nil {
+		t.Fatal("expected error, got nil")
+	}
+	if !strings.Contains(err.Error(), "--request-bundle") {
+		t.Errorf("error = %q, want it to mention --request-bundle", err)
+	}
+	if !strings.Contains(err.Error(), "profile membership requests") {
+		t.Errorf("error = %q, want it to quote the server error", err)
+	}
+}
+
+// TestBuildCatalogCreateBodyBirthrightAllowsEnrollmentFlags pins that the
+// server accepts enrollment/unenrollment behavior on Birthright, so the
+// client must not reject it.
+func TestBuildCatalogCreateBodyBirthrightAllowsEnrollmentFlags(t *testing.T) {
+	for flag, value := range map[string]string{
+		"enrollment-behavior":               "bypass",
+		"unenrollment-behavior":             "revoke-all",
+		"unenrollment-entitlement-behavior": "enforce",
+	} {
 		t.Run(flag, func(t *testing.T) {
 			cmd := newCatalogCreateFlagCmd()
 			_ = cmd.Flags().Set("display-name", "Eng")
 			_ = cmd.Flags().Set("type", "birthright")
-			if err := cmd.Flags().Set(flag, "bypass"); err != nil {
+			if err := cmd.Flags().Set(flag, value); err != nil {
 				t.Fatalf("set --%s: %v", flag, err)
 			}
-			_, err := buildAccessProfileCreateBody(cmd)
-			if err == nil {
-				t.Fatalf("--%s + --type birthright: expected error, got nil", flag)
-			}
-			if !strings.Contains(err.Error(), "--"+flag) {
-				t.Errorf("error = %q, want it to mention --%s", err, flag)
+			if _, err := buildAccessProfileCreateBody(cmd); err != nil {
+				t.Fatalf("--%s + --type birthright: %v", flag, err)
 			}
 		})
+	}
+}
+
+// TestBuildCatalogCreateBodyBirthrightAllowsFalseBools pins that the guard
+// keys on the value, not presence: --published=false and
+// --request-bundle=false are accepted by the server.
+func TestBuildCatalogCreateBodyBirthrightAllowsFalseBools(t *testing.T) {
+	cmd := newCatalogCreateFlagCmd()
+	_ = cmd.Flags().Set("display-name", "Eng")
+	_ = cmd.Flags().Set("type", "birthright")
+	_ = cmd.Flags().Set("published", "false")
+	_ = cmd.Flags().Set("request-bundle", "false")
+
+	if _, err := buildAccessProfileCreateBody(cmd); err != nil {
+		t.Fatalf("false bools: %v", err)
+	}
+}
+
+// TestBuildCatalogCreateBodyRejectsInvalidType pins that the client refuses a
+// type the server's create validator rejects.
+func TestBuildCatalogCreateBodyRejectsInvalidType(t *testing.T) {
+	cmd := newCatalogCreateFlagCmd()
+	_ = cmd.Flags().Set("display-name", "Eng")
+	_ = cmd.Flags().Set("type", "REQUEST_CATALOG_TYPE_PROFILE")
+
+	if _, err := buildAccessProfileCreateBody(cmd); err == nil {
+		t.Fatal("expected an error for REQUEST_CATALOG_TYPE_PROFILE")
 	}
 }
 

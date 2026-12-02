@@ -191,7 +191,7 @@ func TestBuildAccessProfileUpdateBodyTypeSetsTypeInMask(t *testing.T) {
 }
 
 // TestBuildAccessProfileUpdateBodyBirthrightRejectsPublished pins that
-// --type birthright + --published is rejected (exit 2 path) in update too.
+// --type birthright + a true --published is rejected (exit 2 path) in update.
 func TestBuildAccessProfileUpdateBodyBirthrightRejectsPublished(t *testing.T) {
 	cmd := newCatalogLifecycleFlagCmd()
 	_ = cmd.Flags().Set("type", "birthright")
@@ -203,6 +203,41 @@ func TestBuildAccessProfileUpdateBodyBirthrightRejectsPublished(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "--published") {
 		t.Errorf("error = %q, want it to mention --published", err)
+	}
+}
+
+// TestBuildAccessProfileUpdateBodyBirthrightRejectsRequestBundle pins the
+// other server-refused flag, and that false values are accepted.
+func TestBuildAccessProfileUpdateBodyBirthrightRejectsRequestBundle(t *testing.T) {
+	cmd := newCatalogLifecycleFlagCmd()
+	_ = cmd.Flags().Set("type", "birthright")
+	_ = cmd.Flags().Set("request-bundle", "true")
+
+	_, err := buildAccessProfileUpdateBody(cmd, "cat-1")
+	if err == nil || !strings.Contains(err.Error(), "--request-bundle") {
+		t.Errorf("error = %v, want it to mention --request-bundle", err)
+	}
+
+	cmd = newCatalogLifecycleFlagCmd()
+	_ = cmd.Flags().Set("type", "birthright")
+	_ = cmd.Flags().Set("published", "false")
+	_ = cmd.Flags().Set("request-bundle", "false")
+	if _, err := buildAccessProfileUpdateBody(cmd, "cat-1"); err != nil {
+		t.Fatalf("false bools: %v", err)
+	}
+}
+
+// TestBuildAccessProfileUpdateBodyRejectsInvalidType pins the update-only
+// server rejections that the create path allows.
+func TestBuildAccessProfileUpdateBodyRejectsInvalidType(t *testing.T) {
+	for _, typ := range []string{"unspecified", "REQUEST_CATALOG_TYPE_PROFILE"} {
+		t.Run(typ, func(t *testing.T) {
+			cmd := newCatalogLifecycleFlagCmd()
+			_ = cmd.Flags().Set("type", typ)
+			if _, err := buildAccessProfileUpdateBody(cmd, "cat-1"); err == nil {
+				t.Fatalf("--type %s: expected an error", typ)
+			}
+		})
 	}
 }
 

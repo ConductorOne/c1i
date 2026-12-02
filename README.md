@@ -2571,15 +2571,18 @@ flags accept short values shown above or the full `REQUEST_CATALOG_*` API enum.
 
 `--type` sets the access profile type: `catalog` (Catalog in the UI),
 `birthright` or `role` (displayed as Role; `role` is an alias), or `hybrid`
-(the default when omitted). Your tenant must have access profile types enabled.
-Birthright profiles do not support entitlement request settings: the server
-returns `400 "access profile type Birthright does not support entitlement
-request settings"` when `--published`, `--enrollment-behavior`,
-`--unenrollment-behavior`, or `--unenrollment-entitlement-behavior` is set
-alongside `--type birthright`; c1i rejects those combinations client-side
-(exit 2). Changing an existing profile to `--type birthright` while it has
-active requests returns `400 "turn off requests before changing the profile type
-to Birthright"`; disable requests on the profile first.
+(the default when omitted). `unspecified` is create-only (it means the server
+default); update accepts only the three named types. Your tenant must have
+access profile types enabled. Birthright profiles do not support entitlement
+requests or profile membership requests: the server returns
+`400 "access profile type Birthright does not support entitlement request
+settings"` for a true `--published`, and `400 "access profile type Birthright
+does not support profile membership requests"` for a true `--request-bundle`;
+c1i rejects both client-side (exit 2) when `--type birthright` is in the same
+request. Enrollment and unenrollment behavior flags are accepted on Birthright.
+Changing an existing profile to `--type birthright` while it has active requests
+returns `400 "turn off requests before changing the profile type to Birthright"`;
+disable requests on the profile first.
 
 `delete` is a soft delete (see [Soft delete](#soft-delete)).
 
