@@ -35,7 +35,7 @@ const (
 	// envRefuseFileCredential makes a missing OS keyring a hard failure instead
 	// of a silent fall back to the 0600 file store. Opt-in: headless Linux,
 	// containers and CI have no keyring and rely on the file store.
-	envRefuseFileCredential = "C1I_REFUSE_FILE_CREDENTIAL"
+	envRefuseFileCredential = "C1I_REFUSE_FILE_CREDENTIAL" // #nosec G101 -- env var name, not a credential value
 
 	acctClientID     = "client_id"
 	acctClientSecret = "client_secret"

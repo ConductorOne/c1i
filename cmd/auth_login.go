@@ -129,7 +129,7 @@ func init() {
 	allowEmpty(authLoginCmd, emptyIsOmitted, "client-secret")
 	authLoginCmd.Flags().Bool("choose-roles", false, "Choose the browser-login credential's roles from a menu after approval (needs a terminal); =false skips the role question")
 	addRepeatableStringFlag(authLoginCmd, "scoped-role", "Restrict the browser-login credential to a role, by name (e.g. basic-user) or ID (repeatable)")
-	authLoginCmd.Flags().String("expires", "720h", "Lifetime of the browser-login credential (720h, 30d, or none); default 30 days")
+	authLoginCmd.Flags().String("expires", defaultCredentialExpiry, "Lifetime of the browser-login credential (720h, 30d, or none); default 30 days")
 	authLoginCmd.Flags().Bool("no-expiry", false, "Create the browser-login credential without an expiry (not recommended)")
 	authCmd.AddCommand(authLoginCmd)
 }

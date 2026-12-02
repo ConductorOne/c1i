@@ -111,7 +111,7 @@ func revokePreviousCredential(cmd *cobra.Command, baseURL, previousClientID stri
 func init() {
 	authRotateCmd.Flags().Bool("choose-roles", false, "Choose the new credential's roles from a menu after approval (needs a terminal)")
 	addRepeatableStringFlag(authRotateCmd, "scoped-role", "Restrict the new credential to a role, by name (e.g. basic-user) or ID (repeatable)")
-	authRotateCmd.Flags().String("expires", "720h", "Lifetime of the new credential (720h, 30d, or none); default 30 days")
+	authRotateCmd.Flags().String("expires", defaultCredentialExpiry, "Lifetime of the new credential (720h, 30d, or none); default 30 days")
 	authRotateCmd.Flags().Bool("no-expiry", false, "Create the new credential without an expiry (not recommended)")
 	authCmd.AddCommand(authRotateCmd)
 }

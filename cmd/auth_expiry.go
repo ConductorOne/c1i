@@ -12,7 +12,7 @@ import (
 // defaultCredentialExpiry bounds a browser-login credential by default. A
 // credential with no expiry is what this change exists to stop creating
 // silently; --no-expiry remains available for offline installs.
-const defaultCredentialExpiry = 30 * 24 * time.Hour
+const defaultCredentialExpiry = "720h"
 
 // credentialExpiry returns the protobuf-duration string to send as a personal
 // client's `expires`, or "" for no expiry.
