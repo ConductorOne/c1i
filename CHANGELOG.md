@@ -7,6 +7,12 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Added
+- `access-profiles bundle-automation create|set` now accept the API's `cel`
+  conditions object in the `--body-file` body:
+  `{"cel":{"expression":"<CEL>"}}`. `cel` and `entitlements` are mutually
+  exclusive alternatives for the required conditions; exactly one is required.
+  A bare-string `cel`, an empty `expression`, or both fields together exits `2`.
+  The tenant must have the bundle-automation CEL feature enabled.
 - `access-profiles create` and `access-profiles update` accept `--type
   birthright|catalog|hybrid` (also `role` as an alias for `birthright`),
   mapping to the `type` field on the `RequestCatalog` API object. The flag is
@@ -22,6 +28,14 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   requests before changing the profile type to Birthright"`. A profile with
   profile membership requests enabled (`requestBundle`) must have
   `--request-bundle=false` applied in a separate update first.
+
+### Fixed
+
+- `access-profiles requestable-entitlements add` now translates three known
+  entitlement-type/profile-type 400s into actionable c1i-terminology messages
+  instead of passing through opaque API text: C1 app automation-managed
+  entitlements, Role membership entitlements, and Catalog/Hybrid membership
+  entitlements. Unknown and non-400 responses pass through unchanged.
 
 ## [0.12.0] - 2026-11-20
 
