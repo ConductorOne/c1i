@@ -2579,8 +2579,9 @@ flags accept short values shown above or the full `REQUEST_CATALOG_*` API enum.
 
 `--type` sets the access profile type: `catalog` (Catalog in the UI),
 `birthright` or `role` (displayed as Role; `role` is an alias), or `hybrid`
-(the default when omitted). `unspecified` is create-only (it means the server
-default); update accepts only the three named types. Your tenant must have
+(the create default when omitted; update leaves the stored type unchanged).
+`unspecified` is create-only (it means the server default); update accepts only
+the three named types. Your tenant must have
 access profile types enabled. Birthright profiles do not support entitlement
 requests or profile membership requests: the server returns
 `400 "access profile type Birthright does not support entitlement request
