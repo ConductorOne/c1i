@@ -71,7 +71,7 @@ func init() {
 	f.String("type", "", "New access profile type: birthright, catalog, or hybrid (or a full REQUEST_CATALOG_TYPE_* name; unspecified is create-only) (omit to leave unchanged; not supported by all tenants; birthright profiles reject true --published and --request-bundle)")
 	f.Bool("published", false, "Publish or unpublish the access profile (omit to leave unchanged; true is not allowed with --type birthright)")
 	f.Bool("visible-to-everyone", false, "Set whether every user can see the access profile (omit to leave unchanged)")
-	f.Bool("request-bundle", false, "Set whether all profile entitlements can be requested together (omit to leave unchanged; true requires --type hybrid; the server refuses it on birthright and catalog)")
+	f.Bool("request-bundle", false, "Set whether all profile entitlements can be requested together (omit to leave unchanged; true requires a hybrid profile, the stored type when --type is omitted; the server refuses it on birthright and catalog)")
 	f.String("enrollment-behavior", "", "Enrollment request-policy behavior: "+catalogEnrollmentFlag.usage()+` (omit to leave unchanged; "" is sent and the server rejects it as an invalid enum)`)
 	f.String("unenrollment-behavior", "", "Unenrollment behavior: "+catalogUnenrollmentFlag.usage()+` (omit to leave unchanged; "" is sent and the server rejects it as an invalid enum)`)
 	f.String("unenrollment-entitlement-behavior", "", "Unenrollment entitlement revoke-policy behavior: "+catalogUnenrollmentEntitlementFlag.usage()+` (omit to leave unchanged; "" is sent and the server rejects it as an invalid enum)`)
