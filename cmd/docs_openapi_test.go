@@ -44,7 +44,11 @@ func primeOpenAPICacheWith(t *testing.T, spec string) {
 func runDocsEndpoints(t *testing.T, filter string) (stdout, stderr string) {
 	t.Helper()
 	primeOpenAPICache(t)
+	return runDocsEndpointsCached(t, filter)
+}
 
+func runDocsEndpointsCached(t *testing.T, filter string) (stdout, stderr string) {
+	t.Helper()
 	cmd := docsEndpointsCmd
 	outBuf := &bytes.Buffer{}
 	errBuf := &bytes.Buffer{}
@@ -338,6 +342,21 @@ paths:
       summary: Meta Head
       operationId: c1.api.meta.v1.Meta.Head
 `
+
+func TestDocsEndpointsSkipsPathMetadata(t *testing.T) {
+	primeOpenAPICacheWith(t, stubPathMetadataSpec)
+	got, _ := runDocsEndpointsCached(t, "")
+	for _, want := range []string{`"method":"GET"`, `"method":"POST"`, `"method":"HEAD"`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("endpoints output missing %q: %s", want, got)
+		}
+	}
+	for _, unwanted := range []string{"X-INTERNAL", "SUMMARY", "PARAMETERS", "SERVERS"} {
+		if strings.Contains(got, unwanted) {
+			t.Errorf("endpoints output listed non-operation key %q: %s", unwanted, got)
+		}
+	}
+}
 
 func TestDocsEndpointMethodKeepsPathMetadata(t *testing.T) {
 	primeOpenAPICacheWith(t, stubPathMetadataSpec)
