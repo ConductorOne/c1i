@@ -6,6 +6,14 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- `access-profiles requestable-entitlements add` now translates three known
+  entitlement-type/profile-type 400s into actionable c1i-terminology messages
+  instead of passing through opaque API text: C1 app automation-managed
+  entitlements, Role membership entitlements, and Catalog/Hybrid membership
+  entitlements. Unknown and non-400 responses pass through unchanged.
+
 ### Added
 
 - `access-profiles bundle-automation create|set` now accept the API's `cel`
