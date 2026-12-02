@@ -94,6 +94,7 @@ const (
 	secretConnectorCredential
 	secretReportRun
 	secretBridgeCredential
+	secretDecoy
 )
 
 type mutationOpts struct {
@@ -691,7 +692,9 @@ func redactSecrets(v any) any {
 		out := make(map[string]any, len(x))
 		for k, e := range x {
 			sk := redact.FoldKey(k)
-			if !emptyJSONValue(e) && maskValue(k, sk, e) {
+			if allow, ok := previewArmFields[sk]; ok && !isScalar(e) {
+				out[k] = redactArmPreview(e, allow)
+			} else if !emptyJSONValue(e) && maskValue(k, sk, e) {
 				out[k] = redact.Placeholder
 			} else if strings.Contains(sk, "headers") {
 				out[k] = redactHeaders(e)
@@ -714,6 +717,41 @@ func redactSecrets(v any) any {
 		return out
 	}
 	return v
+}
+
+// previewArmFields are the non-secret create-arm fields a dry-run preview may
+// show. The arm key itself is secret-named (it ends in token/credential), and
+// --body-file is verbatim, so every other key under it is masked rather than
+// printed just because its parent looks like a decoy input.
+var previewArmFields = map[string]map[string]bool{
+	"accesstoken":          {"subjectuserid": true, "expiresin": true},
+	"userclientcredential": {"userid": true},
+}
+
+// redactArmPreview prints only allow-listed fields under a secret-named create
+// arm; every other value is masked, including arrays and nested objects.
+func redactArmPreview(v any, allow map[string]bool) any {
+	obj, ok := v.(map[string]any)
+	if !ok {
+		return redact.Placeholder
+	}
+	out := make(map[string]any, len(obj))
+	for k, e := range obj {
+		if emptyJSONValue(e) {
+			out[k] = e
+			continue
+		}
+		if !allow[redact.FoldKey(k)] {
+			out[k] = redact.Placeholder
+			continue
+		}
+		if str, ok := e.(string); ok {
+			out[k] = redact.URLValue(str)
+		} else {
+			out[k] = redact.Placeholder
+		}
+	}
+	return out
 }
 
 // authArmKeys are the auth-oneof arm names (authTemplateFlag's api names); a
@@ -854,6 +892,8 @@ func secretWording(kind secretKind, doc []byte) string {
 		return "the clientSecret in this response cannot be retrieved again; revoke the credential and create a new one"
 	case secretConnectorCredential:
 		return "the clientSecret in this response cannot be retrieved again; run \"connectors credentials rotate\" again for a new one"
+	case secretDecoy:
+		return "the material in this response cannot be retrieved again; run \"decoys rotate\" for fresh material"
 	case secretReportRun:
 		return "the response's artifactUrl values may be signed URLs and were not delivered; re-read the report with \"reports get\""
 	case secretAutomationWebhook:

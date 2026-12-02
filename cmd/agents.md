@@ -180,7 +180,9 @@ multi-request and is not rolled back, and a failure names the rules already
 moved.
 `role-mining config update --body-file` REPLACES the whole config, and
 `role-mining access-profiles create --body-file` is a multi-operation write;
-read the current config/profile and verify afterwards.
+read the current config/profile and verify afterwards. `decoys create|rotate`
+are the only commands that return a decoy's vended material, under `.material`;
+it is shown once, and `decoys list|get|search` never return it.
 
 `c1i api` is the right tool when no first-class command exists yet.
 Continuous audit-log export is `export exporters` (create, update, delete,

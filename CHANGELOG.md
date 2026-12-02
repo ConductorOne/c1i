@@ -40,6 +40,19 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `priority`/`evaluationOrder` already in `--body-file`; a failure part-way
   through names exactly which rules already shifted (nothing is rolled
   back). N is 1-999, the server's order range.
+- `decoys list|get|search|create|update|rotate|delete` manages decoy
+  credentials (honeytokens): `create` takes exactly one selector
+  (`--user-client-credential-user-id`, `--access-token-subject-user-id`,
+  `--connector-client`, or `--workload-fed-provider-id` with
+  `--workload-fed-condition`) or a complete `--body-file`. `create` and
+  `rotate` are the only place the vended secret appears, under `.material`,
+  exactly once; it cannot be read again (a workload-federation decoy has no
+  rotatable secret and cannot be rotated). `create` requires `--display-name`
+  unless `--body-file` supplies one; the workload-federation arm also requires
+  `--workload-fed-service-principal-user-id`. `update`'s `--annotation
+  key=value` follows the server's per-key PATCH semantics (overwrite, leave
+  unchanged, or delete with `key=`); `search` filters by `--kind`, `--status`,
+  and `--has-been-used`.
 
 ### Fixed
 
