@@ -947,7 +947,7 @@ func sendRuleInsertSequence(cmd *cobra.Command, path, key, orderField string, in
 		return unreadablePage(fmt.Errorf("failed to parse the rule list: %w", err))
 	}
 	if token != "" {
-		return fmt.Errorf("rule list returned another page; --insert-at needs the whole family and cannot follow a cursor")
+		return unreadablePage(fmt.Errorf("rule list returned another page; --insert-at needs the whole family and cannot follow a cursor"))
 	}
 	type shiftingRule struct {
 		id    string
