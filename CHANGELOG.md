@@ -77,6 +77,21 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (overwrite, leave unchanged, or delete with `key=`); `delete` is soft — the
   decoy is marked and its paired credential row disabled, not erased. `search`
   filters by `--query`, `--kind`, `--status`, and `--has-been-used`.
+- `c1i auth rotate` replaces the stored credential and revokes the previous
+  personal client.
+- `c1i auth login --expires` / `--no-expiry`; browser-login credentials expire
+  after 30 days by default instead of never.
+- `c1i auth status` reports the credential class (personal client or supplied
+  credentials) and its expiry.
+- `C1I_REFUSE_FILE_CREDENTIAL=1` fails instead of storing a user credential in
+  the 0600 file fallback.
+
+### Changed
+
+- `c1i auth logout` revokes the personal client c1i created, not just the local
+  copy; a failed revoke exits non-zero and names the credential.
+- `c1i mcp gateway` re-mints its bearer once when the gateway answers 401, so a
+  long session survives the API token's TTL.
 
 ### Fixed
 

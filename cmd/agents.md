@@ -54,6 +54,14 @@ fresh bearer and never persist it.
 `C1I_NO_TOKEN_CACHE=1`/`true` disables the REST-client cache (`0`/`false` keep
 it; any other value exits 2). Exactly one of `C1I_CLIENT_ID`/`C1I_CLIENT_SECRET`
 set also exits 2; `auth login` and `auth logout` still run and warn on stderr.
+Browser login creates a credential that expires after 30 days by default.
+`--expires` takes `720h`, `30d`, or `none`, and `--no-expiry` opts out
+entirely; both apply only to browser login. `c1i auth rotate` creates a new
+credential and revokes the one it replaced. `c1i auth logout` removes the
+stored credential and revokes the personal client c1i created (if the revoke
+fails it exits non-zero and names the credential). `c1i auth status` reports
+the credential class and expiry. `C1I_REFUSE_FILE_CREDENTIAL=1` makes a
+missing OS keyring an error instead of falling back to a 0600 file.
 `c1i auth login` to authenticate; then `c1i auth whoami` before doing
 anything else — it reports both the identity you're acting as (principleId,
 plus userId when the principal has one; email and displayName only when a

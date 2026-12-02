@@ -96,6 +96,10 @@ c1i auth login
 c1i auth login --choose-roles                  # pick from a menu after approving
 c1i auth login --scoped-role basic-user        # repeatable; a role name or id
 
+# Set how long the credential lives (default 30 days; --no-expiry opts out)
+c1i auth login --expires 30d
+c1i auth login --expires 12h
+
 # Or store credentials directly
 c1i auth login --client-id <id> --client-secret <secret>
 
@@ -116,7 +120,12 @@ c1i auth whoami --url https://example.conductor.one --fields tenant
 # Mint a short-lived bearer token for driving raw API calls yourself
 c1i auth token            # add --json for token type and absolute expiry (RFC3339)
 
-# Remove stored credentials (--dry-run is rejected: the delete cannot be previewed)
+# Replace the stored credential and revoke the previous one
+c1i auth rotate
+c1i auth rotate --expires 30d --scoped-role basic-user
+
+# Remove stored credentials and revoke the personal client c1i created
+# (--dry-run is rejected: the delete cannot be previewed)
 c1i auth logout
 ```
 
@@ -126,6 +135,16 @@ a terminal) or `--scoped-role <role>` (repeatable). The two can't be combined,
 and neither applies to `--client-id`/`--client-secret` (exit 2). When no
 credential is stored for the tenant, a terminal login asks which you want:
 Enter keeps all of your roles, and `--choose-roles=false` skips the question.
+
+The credential expires after 30 days by default. `--expires` takes a Go
+duration (`720h`), days (`30d`), or `none`; `--no-expiry` creates a credential
+that never expires (use it only for an offline install). Both apply only to
+browser login; a credential stored with `--client-id` has whatever lifetime it
+had in C1. A browser login records the new credential's id and expiry locally,
+so `c1i auth status` can report them and `c1i auth logout` can revoke it.
+`c1i auth rotate` does the same login and then revokes the credential it
+replaced; if the revoke fails, the old credential stays active and the command
+exits non-zero, naming it.
 
 - **Which roles.** A scoped credential keeps only the overlap between its roles
   and your own access. The menu and role names offer the roles you hold, Basic
@@ -173,7 +192,13 @@ disk.
 
 `c1i auth login` writes to the OS keyring when it can and falls back to the
 file backend transparently. `c1i auth status` tells you which source served
-the active credentials. If the config directory resolves to a relative path,
+the active credentials, plus the credential class (a personal client c1i
+created, or credentials supplied with `--client-id`) and its expiry.
+
+A user credential in the file fallback is readable by anything running as you,
+so set `C1I_REFUSE_FILE_CREDENTIAL=1` to make a missing OS keyring a hard
+failure instead (exit 1) rather than storing it in a file. CI and containers
+should prefer the environment variables above. If the config directory resolves to a relative path,
 from a relative `HOME`, `%AppData%` or `XDG_CONFIG_HOME`, the file fallback
 fails with an error and the token cache below skips its file, rather than
 writing under the working directory.

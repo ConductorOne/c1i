@@ -15,6 +15,8 @@ import (
 	"strings"
 
 	"github.com/zalando/go-keyring"
+
+	"github.com/ConductorOne/c1i/internal/envbool"
 )
 
 // Backend identifies where credentials were read from or written to.
@@ -29,6 +31,11 @@ const (
 const (
 	envClientID     = "C1I_CLIENT_ID"
 	envClientSecret = "C1I_CLIENT_SECRET" // #nosec G101 -- env var name, not a credential value
+
+	// envRefuseFileCredential makes a missing OS keyring a hard failure instead
+	// of a silent fall back to the 0600 file store. Opt-in: headless Linux,
+	// containers and CI have no keyring and rely on the file store.
+	envRefuseFileCredential = "C1I_REFUSE_FILE_CREDENTIAL"
 
 	acctClientID     = "client_id"
 	acctClientSecret = "client_secret"
@@ -57,6 +64,13 @@ func Store(service, clientID, clientSecret string) (Backend, error) {
 	} else if !isKeyringUnavailable(err) {
 		return "", fmt.Errorf("storing in keyring: %w", err)
 	}
+	refuse, err := refuseFileCredential()
+	if err != nil {
+		return "", err
+	}
+	if refuse {
+		return "", fmt.Errorf("no OS keyring is available and %s is set; refusing to store the credential in a 0600 file", envRefuseFileCredential)
+	}
 
 	if err := storeFile(service, clientID, clientSecret); err != nil {
 		return "", err
@@ -74,7 +88,13 @@ func Load(service string) (string, string, Backend, error) {
 	if envPartial(id, sec) {
 		return "", "", "", ErrPartialEnv
 	}
+	return LoadStored(service)
+}
 
+// LoadStored returns the keyring or file credential for service, ignoring
+// env-var credentials. Logout and rotate must act on the stored identity even
+// when C1I_CLIENT_ID/C1I_CLIENT_SECRET select a different one.
+func LoadStored(service string) (string, string, Backend, error) {
 	id, sec, keyringErr := loadKeyring(service)
 	unavailable := false
 	switch {
@@ -132,10 +152,27 @@ func Delete(service string) (bool, error) {
 		removed = true
 	}
 	fileRemoved, err := deleteFile(service)
+	if metaErr := DeleteMeta(service); metaErr != nil && err == nil {
+		err = metaErr
+	}
 	return removed || fileRemoved, err
 }
 
 func envPartial(id, sec string) bool { return (id != "") != (sec != "") }
+
+// refuseFileCredential reports whether the user forbade the file fallback.
+// An unparseable value is a hard error at the store, not a silent false.
+func refuseFileCredential() (bool, error) {
+	v := os.Getenv(envRefuseFileCredential)
+	if v == "" {
+		return false, nil
+	}
+	b, err := envbool.Parse(v)
+	if err != nil {
+		return false, fmt.Errorf("%s: %w", envRefuseFileCredential, err)
+	}
+	return b, nil
+}
 
 // EnvCredentialsPartial reports whether exactly one credential env var is set,
 // the state Load rejects with ErrPartialEnv.

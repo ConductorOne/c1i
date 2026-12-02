@@ -30,7 +30,10 @@ file under your config directory. For non-interactive / CI use, you can skip
 storage entirely and pass credentials each invocation via the C1I_CLIENT_ID
 and C1I_CLIENT_SECRET environment variables (combined with C1I_URL).
 
-Browser login creates a personal client with all of your roles. To limit it:
+Browser login creates a personal client with all of your roles. It expires
+after 30 days by default (--expires, or --no-expiry for an offline install).
+
+To limit it:
 
   --choose-roles         pick roles from a menu after you approve in the browser
   --scoped-role <role>   name a role (repeatable): a role ID, or a name such as
@@ -63,6 +66,17 @@ longer found.`,
 		if (clientID != "" || clientSecret != "") && (scope.choose || len(scope.roles) > 0) {
 			return &usageError{fmt.Errorf("--choose-roles and --scoped-role apply only to browser login, not --client-id/--client-secret")}
 		}
+		noExpirySet := false
+		if f := cmd.Flags().Lookup("no-expiry"); f != nil {
+			noExpirySet, _ = cmd.Flags().GetBool("no-expiry")
+		}
+		if (clientID != "" || clientSecret != "") && (flagGiven(cmd, "expires") || noExpirySet) {
+			return &usageError{fmt.Errorf("--expires and --no-expiry apply only to browser login, not --client-id/--client-secret")}
+		}
+		expires, err := credentialExpiry(cmd)
+		if err != nil {
+			return err
+		}
 		if scope.choose && !isTerminal() {
 			return &usageError{fmt.Errorf("--choose-roles needs an interactive terminal; pass --scoped-role instead")}
 		}
@@ -92,7 +106,7 @@ longer found.`,
 		} else if clientID != "" || clientSecret != "" {
 			return &usageError{fmt.Errorf("both --client-id and --client-secret are required for credential login")}
 		} else {
-			leftover, loginErr = browserLogin(cmd, in, baseURL, scope)
+			leftover, loginErr = browserLogin(cmd, in, baseURL, scope, expires)
 		}
 		if loginErr != nil {
 			return joinLeftover(loginErr, leftover)
@@ -115,6 +129,8 @@ func init() {
 	allowEmpty(authLoginCmd, emptyIsOmitted, "client-secret")
 	authLoginCmd.Flags().Bool("choose-roles", false, "Choose the browser-login credential's roles from a menu after approval (needs a terminal); =false skips the role question")
 	addRepeatableStringFlag(authLoginCmd, "scoped-role", "Restrict the browser-login credential to a role, by name (e.g. basic-user) or ID (repeatable)")
+	authLoginCmd.Flags().String("expires", "720h", "Lifetime of the browser-login credential (720h, 30d, or none); default 30 days")
+	authLoginCmd.Flags().Bool("no-expiry", false, "Create the browser-login credential without an expiry (not recommended)")
 	authCmd.AddCommand(authLoginCmd)
 }
 
@@ -203,14 +219,14 @@ func joinLeftover(err, leftover error) error {
 // browserLogin asks, when no credential is stored for the tenant, whether to
 // scope the new one, and names the stored credential this login leaves active
 // in C1. leftover reports a helper credential it couldn't delete.
-func browserLogin(cmd *cobra.Command, in *lineReader, baseURL string, scope loginScope) (leftover, err error) {
+func browserLogin(cmd *cobra.Command, in *lineReader, baseURL string, scope loginScope, expires string) (leftover, err error) {
 	previous := storedClientID(baseURL)
 	if previous == "" && !scope.requested() && isTerminal() {
 		if scope.choose, err = askToChooseRoles(cmd, in); err != nil {
 			return nil, err
 		}
 	}
-	leftover, err = loginWithBrowser(cmd, in, baseURL, scope)
+	leftover, err = loginWithBrowser(cmd, in, baseURL, scope, expires)
 	switch {
 	case previous == "":
 	case err == nil:
@@ -222,7 +238,7 @@ func browserLogin(cmd *cobra.Command, in *lineReader, baseURL string, scope logi
 	return leftover, err
 }
 
-func loginWithBrowser(cmd *cobra.Command, in *lineReader, baseURL string, scope loginScope) (leftover, err error) {
+func loginWithBrowser(cmd *cobra.Command, in *lineReader, baseURL string, scope loginScope, expires string) (leftover, err error) {
 	ctx := cmd.Context()
 	out := cmd.OutOrStdout()
 
@@ -271,7 +287,7 @@ func loginWithBrowser(cmd *cobra.Command, in *lineReader, baseURL string, scope 
 		}
 		ids = dedupe(ids)
 	}
-	pcc := login.PersonalClientOptions{DisplayName: credentialName(ids, named), ScopedRoles: ids}
+	pcc := login.PersonalClientOptions{DisplayName: credentialName(ids, named), ScopedRoles: ids, Expires: expires}
 	creds, err := login.CreatePersonalClient(ctx, baseURL, accessToken, pcc, opts...)
 	if err != nil {
 		return leftover, err
@@ -297,6 +313,7 @@ func keepNewCredential(cmd *cobra.Command, baseURL, accessToken string, opts []t
 		problem = storeCredential(cmd, baseURL, creds.ClientID, creds.ClientSecret)
 	}
 	if problem == nil {
+		rememberCredential(cmd, baseURL, creds, keychain.MetaKindPersonalClient)
 		return nil
 	}
 	if errors.Is(problem, context.Canceled) {
@@ -330,7 +347,11 @@ func loginWithCredentials(cmd *cobra.Command, baseURL, clientID, clientSecret st
 	if _, _, err := verifyCredential(cmd, baseURL, clientID, clientSecret); err != nil {
 		return err
 	}
-	return storeCredential(cmd, baseURL, clientID, clientSecret)
+	if err := storeCredential(cmd, baseURL, clientID, clientSecret); err != nil {
+		return err
+	}
+	rememberCredential(cmd, baseURL, &login.Credentials{ClientID: clientID}, keychain.MetaKindProvided)
+	return nil
 }
 
 // verifyCredential proves credentials work before they replace a stored one,
