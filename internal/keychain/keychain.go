@@ -57,21 +57,27 @@ var ErrPartialEnv = errors.New("only one of " + envClientID + " and " + envClien
 // 0600 file when no keyring is available. Env vars are never written.
 // Returns the backend used so callers can inform the user.
 func Store(service, clientID, clientSecret string) (Backend, error) {
-	_, _ = Delete(service)
-
-	if err := storeKeyring(service, clientID, clientSecret); err == nil {
-		return BackendKeyring, nil
-	} else if !isKeyringUnavailable(err) {
-		return "", fmt.Errorf("storing in keyring: %w", err)
-	}
 	refuse, err := refuseFileCredential()
 	if err != nil {
 		return "", err
+	}
+	// Try the keyring before deleting anything: a user who set
+	// C1I_REFUSE_FILE_CREDENTIAL must not lose a working file credential to a
+	// refused login.
+	if err := storeKeyring(service, clientID, clientSecret); err == nil {
+		_, _ = deleteFile(service)
+		_ = DeleteMeta(service)
+		return BackendKeyring, nil
+	} else if !isKeyringUnavailable(err) {
+		return "", fmt.Errorf("storing in keyring: %w", err)
 	}
 	if refuse {
 		return "", fmt.Errorf("no OS keyring is available and %s is set; refusing to store the credential in a 0600 file", envRefuseFileCredential)
 	}
 
+	// Clear any older copy (and its metadata) before the file write, so a
+	// later keyring outage cannot fall back to a stale credential.
+	_, _ = Delete(service)
 	if err := storeFile(service, clientID, clientSecret); err != nil {
 		return "", err
 	}

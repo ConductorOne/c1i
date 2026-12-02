@@ -3,6 +3,8 @@ package keychain
 import (
 	"errors"
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/zalando/go-keyring"
@@ -99,5 +101,63 @@ func TestStoreRejectsInvalidRefuseValue(t *testing.T) {
 
 	if _, err := Store(testService, testID, testSecret); err == nil {
 		t.Fatal("Store succeeded, want an error for the invalid setting")
+	}
+}
+
+func TestMetaPathDoesNotCollideWithACredentialPath(t *testing.T) {
+	withTempConfigDir(t)
+	meta, err := MetaPath("c1i/acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cred, err := filePath("c1i/acme.meta")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if meta == cred {
+		t.Fatalf("metadata and credential share a path: %s", meta)
+	}
+	if !strings.Contains(meta, string(filepath.Separator)+"meta"+string(filepath.Separator)) {
+		t.Errorf("metadata path %q is not in a dedicated meta directory", meta)
+	}
+}
+
+func TestStoreRefusalPreservesTheExistingCredential(t *testing.T) {
+	withTempConfigDir(t)
+	clearEnv(t)
+	keyring.MockInitWithError(keyring.ErrUnsupportedPlatform)
+	t.Cleanup(keyring.MockInit)
+	if _, err := Store(testService, "old-id", "old-secret"); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(envRefuseFileCredential, "1")
+	if _, err := Store(testService, "new-id", "new-secret"); err == nil {
+		t.Fatal("Store succeeded, want refusal")
+	}
+	id, sec, _, err := LoadStored(testService)
+	if err != nil {
+		t.Fatalf("the refused store removed the working credential: %v", err)
+	}
+	if id != "old-id" || sec != "old-secret" {
+		t.Fatalf("stored credential = %q/%q, want the old one", id, sec)
+	}
+}
+
+func TestMetaFileMode(t *testing.T) {
+	withTempConfigDir(t)
+	clearEnv(t)
+	if err := StoreMeta(testService, Meta{ClientID: "cid"}); err != nil {
+		t.Fatal(err)
+	}
+	p, err := MetaPath(testService)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Errorf("meta mode = %o, want 600", info.Mode().Perm())
 	}
 }

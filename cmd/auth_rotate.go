@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/ConductorOne/c1i/internal/client"
 	"github.com/ConductorOne/c1i/internal/keychain"
 	"github.com/spf13/cobra"
 )
@@ -42,8 +43,7 @@ revoke leaves it active and exits non-zero.
 		warnPartialEnvCredentials(cmd)
 		noteEnvCredentials(cmd)
 
-		previousClientID := storedClientID(baseURL)
-		previousMeta, _, havePreviousMeta := storedMeta(baseURL)
+		previous, havePrevious := firstStoredIdentity(baseURL)
 
 		expires, err := credentialExpiry(cmd)
 		if err != nil {
@@ -56,56 +56,55 @@ revoke leaves it active and exits non-zero.
 			}
 		}
 
-		leftover, err := loginWithBrowser(cmd, in, baseURL, scope, expires)
+		leftover, deviceToken, err := loginWithBrowser(cmd, in, baseURL, scope, expires)
 		if err != nil {
 			return joinLeftover(err, leftover)
 		}
-		if previousClientID == "" {
+		if !havePrevious {
 			if _, err := fmt.Fprintln(cmd.OutOrStdout(), "No previous credential was stored; nothing to revoke."); err != nil {
 				return wrapOutputErr(err)
 			}
 			return leftover
 		}
-		if err := revokePreviousCredential(cmd, baseURL, previousClientID, previousMeta, havePreviousMeta); err != nil {
-			return err
+		switch {
+		case !previous.hasMeta:
+			notice(cmd, noticeInfo, fmt.Sprintf("The previous credential (client id %s) has no recorded metadata, so c1i did not revoke it; delete it under personal clients in C1.ai if needed", printable(previous.clientID)), nil)
+			return leftover
+		case previous.meta.Kind == keychain.MetaKindProvided:
+			notice(cmd, noticeInfo, fmt.Sprintf("The previous credential (client id %s) was provided with --client-id; c1i did not revoke it", printable(previous.clientID)), nil)
+			return leftover
+		case previous.meta.Kind != keychain.MetaKindPersonalClient || !previous.metaMatches() || previous.meta.ID == "":
+			notice(cmd, noticeInfo, fmt.Sprintf("The recorded metadata does not match the previous credential (client id %s), so c1i did not revoke it", printable(previous.clientID)), nil)
+			return leftover
+		}
+
+		// The new credential may be scoped too narrowly to delete a personal
+		// client, so revoke through a temporary all-roles helper made from the
+		// device-flow token, then verify the target before deleting it.
+		revokeLeftover, revokeErr := withHelper(cmd.Context(), cmd, baseURL, deviceToken, globalTransportOptions(), func(h *client.Client) error {
+			exists, ok, err := personalClientMatches(cmd.Context(), h, previous.meta.ID, previous.clientID)
+			if err != nil {
+				return err
+			}
+			if !exists {
+				return nil
+			}
+			if !ok {
+				return fmt.Errorf("the recorded personal client %s does not match the stored credential; not revoked", printable(previous.meta.ID))
+			}
+			return deletePersonalClient(cmd.Context(), h, previous.meta.ID)
+		})
+		if revokeErr != nil {
+			return joinLeftover(fmt.Errorf("the new credential is stored, but the previous one (%s) was not revoked: %w; delete it under personal clients in C1.ai", printable(previous.meta.ID), revokeErr), revokeLeftover)
+		}
+		if revokeLeftover != nil {
+			return revokeLeftover
+		}
+		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Revoked the previous C1 personal client %s.\n", printable(previous.meta.ID)); err != nil {
+			return wrapOutputErr(err)
 		}
 		return leftover
 	},
-}
-
-// revokePreviousCredential deletes the personal client a rotation replaced.
-// Runs with the new credential already stored; a failure leaves the old
-// credential active and is reported, never silently ignored.
-func revokePreviousCredential(cmd *cobra.Command, baseURL, previousClientID string, previousMeta keychain.Meta, havePreviousMeta bool) error {
-	newID, newSecret, ok := storedCreds(baseURL)
-	if !ok {
-		return fmt.Errorf("the new credential was stored but could not be read back to revoke the previous one (client id %s)", printable(previousClientID))
-	}
-	c, err := newCredentialClient(cmd, baseURL, newID, newSecret)
-	if err != nil {
-		return fmt.Errorf("the new credential was stored, but using it to revoke the previous one failed: %w", err)
-	}
-	previousID := ""
-	if havePreviousMeta && previousMeta.ClientID == previousClientID && previousMeta.Kind == keychain.MetaKindPersonalClient {
-		previousID = previousMeta.ID
-	}
-	if previousID == "" {
-		previousID, err = findPersonalClientID(cmd.Context(), c, previousClientID)
-		if err != nil {
-			return fmt.Errorf("the new credential is stored, but the previous one (client id %s) could not be looked up: %w; delete it under personal clients in C1.ai", printable(previousClientID), err)
-		}
-	}
-	if previousID == "" {
-		notice(cmd, noticeInfo, fmt.Sprintf("The previous credential (client id %s) is still active and no matching personal client was found; delete it in C1.ai if it was created there.", printable(previousClientID)), nil)
-		return nil
-	}
-	if err := deletePersonalClient(cmd.Context(), c, previousID); err != nil {
-		return fmt.Errorf("the new credential is stored, but the previous one (%s) was not revoked: %w; delete it under personal clients in C1.ai", printable(previousID), err)
-	}
-	if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Revoked the previous C1 personal client %s.\n", printable(previousID)); err != nil {
-		return wrapOutputErr(err)
-	}
-	return nil
 }
 
 func init() {

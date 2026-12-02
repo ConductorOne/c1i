@@ -578,6 +578,11 @@ type loginRun struct {
 // every credential client is a stub client; stdin feeds the prompts.
 func runLogin(t *testing.T, tenant *stubTenant, scope loginScope, stdin string, tty bool, seed func(baseURL string)) loginRun {
 	t.Helper()
+	return runLoginWithExpiry(t, tenant, scope, stdin, tty, seed, "")
+}
+
+func runLoginWithExpiry(t *testing.T, tenant *stubTenant, scope loginScope, stdin string, tty bool, seed func(baseURL string), expires string) loginRun {
+	t.Helper()
 	srv := httptest.NewServer(tenant)
 	t.Cleanup(srv.Close)
 	if seed != nil {
@@ -606,7 +611,7 @@ func runLogin(t *testing.T, tenant *stubTenant, scope loginScope, stdin string, 
 	if authLoginCmd.Context() == nil {
 		authLoginCmd.SetContext(context.Background())
 	}
-	leftover, err := browserLogin(authLoginCmd, scannerOf(stdin), srv.URL, scope, "")
+	leftover, err := browserLogin(authLoginCmd, scannerOf(stdin), srv.URL, scope, expires)
 	return loginRun{out: out.String(), errOut: errOut.String(), err: err, leftover: leftover, baseURL: srv.URL}
 }
 
@@ -1214,7 +1219,7 @@ func TestLoginDeviceFlowEscapesServerText(t *testing.T) {
 	authLoginCmd.SetErr(io.Discard)
 	t.Cleanup(func() { authLoginCmd.SetOut(nil); authLoginCmd.SetErr(nil) })
 	freshContext(t)
-	_, _ = loginWithBrowser(authLoginCmd, scannerOf(""), srv.URL, loginScope{}, "")
+	_, _, _ = loginWithBrowser(authLoginCmd, scannerOf(""), srv.URL, loginScope{}, "")
 	got := out.String()
 	if !strings.Contains(got, `AB\x1b[2JCD`) || !strings.Contains(got, `/v\u202eerify`) {
 		t.Errorf("device-flow text not escaped: %q", got)

@@ -144,7 +144,9 @@ had in C1. A browser login records the new credential's id and expiry locally,
 so `c1i auth status` can report them and `c1i auth logout` can revoke it.
 `c1i auth rotate` does the same login and then revokes the credential it
 replaced; if the revoke fails, the old credential stays active and the command
-exits non-zero, naming it.
+exits non-zero, naming it. Revocation only covers credentials c1i created and
+recorded: a credential stored by an older c1i (or supplied with `--client-id`)
+has no record, and `auth logout`/`auth rotate` warn instead of deleting it.
 
 - **Which roles.** A scoped credential keeps only the overlap between its roles
   and your own access. The menu and role names offer the roles you hold, Basic
@@ -409,9 +411,9 @@ confirm an id exists, read it with the family's `get` or `list` command.
 It applies to every REST write command and to non-GET `api` calls, and never
 sends that mutation. `mcp gateway call` rejects both `--dry-run` and
 `C1I_DRY_RUN`: c1i cannot preview or suppress a gateway tool's side effects, so
-inspect the tool and treat its invocation as live. `auth login` and
-`auth logout` reject both too: c1i cannot preview or suppress storing or
-deleting a credential, and a previewed logout used to delete it.
+inspect the tool and treat its invocation as live. `auth login`, `auth
+logout` and `auth rotate` reject both too: c1i cannot preview or suppress
+storing, rotating or deleting a credential.
 
 A preview resolves the URL first, so it needs one configured (exit `2`
 without), and it applies the same id guard as a real send: an empty, `.` or

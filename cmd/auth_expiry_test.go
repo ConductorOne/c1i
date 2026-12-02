@@ -33,6 +33,10 @@ func TestCredentialExpiry(t *testing.T) {
 		{name: "invalid", set: "soon", wantErr: true},
 		{name: "negative", set: "-1h", wantErr: true},
 		{name: "too short", set: "30s", wantErr: true},
+		{name: "zero", set: "0", wantErr: true},
+		{name: "zero seconds", set: "0s", wantErr: true},
+		{name: "nan days", set: "nand", wantErr: true},
+		{name: "overflow days", set: "1e15d", wantErr: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -415,7 +415,7 @@ func (c *Client) post(ctx context.Context, rpcMethod string, payload []byte, wan
 		}
 		return data, sid, nil
 	}
-	return nil, "", &HTTPError{StatusCode: http.StatusUnauthorized, Method: http.MethodPost, Path: "/v1", RPCMethod: rpcMethod}
+	return nil, "", errors.New("gateway POST returned no response")
 }
 
 // newPostRequest builds one JSON-RPC POST with the current bearer and session.

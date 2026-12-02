@@ -77,6 +77,9 @@ longer found.`,
 		if err != nil {
 			return err
 		}
+		if expires == "" && (clientID == "" && clientSecret == "") {
+			notice(cmd, noticeInfo, "Warning: this credential will not expire; prefer --expires for a bounded lifetime", nil)
+		}
 		if scope.choose && !isTerminal() {
 			return &usageError{fmt.Errorf("--choose-roles needs an interactive terminal; pass --scoped-role instead")}
 		}
@@ -226,7 +229,7 @@ func browserLogin(cmd *cobra.Command, in *lineReader, baseURL string, scope logi
 			return nil, err
 		}
 	}
-	leftover, err = loginWithBrowser(cmd, in, baseURL, scope, expires)
+	leftover, _, err = loginWithBrowser(cmd, in, baseURL, scope, expires)
 	switch {
 	case previous == "":
 	case err == nil:
@@ -238,7 +241,7 @@ func browserLogin(cmd *cobra.Command, in *lineReader, baseURL string, scope logi
 	return leftover, err
 }
 
-func loginWithBrowser(cmd *cobra.Command, in *lineReader, baseURL string, scope loginScope, expires string) (leftover, err error) {
+func loginWithBrowser(cmd *cobra.Command, in *lineReader, baseURL string, scope loginScope, expires string) (leftover error, deviceToken string, err error) {
 	ctx := cmd.Context()
 	out := cmd.OutOrStdout()
 
@@ -246,7 +249,7 @@ func loginWithBrowser(cmd *cobra.Command, in *lineReader, baseURL string, scope 
 
 	code, err := login.StartDeviceFlow(ctx, baseURL, opts...)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 
 	_, _ = fmt.Fprintf(out, "Opening browser to authenticate...\n\n")
@@ -257,22 +260,22 @@ func loginWithBrowser(cmd *cobra.Command, in *lineReader, baseURL string, scope 
 
 	_, _ = fmt.Fprintf(out, "Waiting for approval...\n")
 
-	accessToken, err := login.PollForToken(ctx, baseURL, code, opts...)
+	deviceToken, err = login.PollForToken(ctx, baseURL, code, opts...)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 
 	ids, names := splitScopedRoles(scope.roles)
 	var named []menuRole
 	if scope.choose || len(names) > 0 {
 		var offered []menuRole
-		leftover, err = withHelper(ctx, cmd, baseURL, accessToken, opts, func(c *client.Client) error {
+		leftover, err = withHelper(ctx, cmd, baseURL, deviceToken, opts, func(c *client.Client) error {
 			var rerr error
 			offered, rerr = readRoles(ctx, c)
 			return rerr
 		})
 		if err != nil {
-			return leftover, err
+			return leftover, "", err
 		}
 		if scope.choose {
 			named, err = promptForRoles(cmd, in, offered)
@@ -280,7 +283,7 @@ func loginWithBrowser(cmd *cobra.Command, in *lineReader, baseURL string, scope 
 			named, err = matchRoles(names, offered)
 		}
 		if err != nil {
-			return leftover, err
+			return leftover, "", err
 		}
 		for _, r := range named {
 			ids = append(ids, r.ID)
@@ -288,15 +291,15 @@ func loginWithBrowser(cmd *cobra.Command, in *lineReader, baseURL string, scope 
 		ids = dedupe(ids)
 	}
 	pcc := login.PersonalClientOptions{DisplayName: credentialName(ids, named), ScopedRoles: ids, Expires: expires}
-	creds, err := login.CreatePersonalClient(ctx, baseURL, accessToken, pcc, opts...)
+	creds, err := login.CreatePersonalClient(ctx, baseURL, deviceToken, pcc, opts...)
 	if err != nil {
-		return leftover, err
+		return leftover, "", err
 	}
-	if err := keepNewCredential(cmd, baseURL, accessToken, opts, creds, ids); err != nil {
-		return leftover, err
+	if err := keepNewCredential(cmd, baseURL, deviceToken, opts, creds, ids); err != nil {
+		return leftover, "", err
 	}
 	reportScope(cmd, creds.ScopedRoles, named)
-	return leftover, nil
+	return leftover, deviceToken, nil
 }
 
 // keepNewCredential checks a just-created credential and stores it. If either

@@ -5,7 +5,6 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -13,6 +12,7 @@ import (
 	"github.com/ConductorOne/c1i/internal/client"
 	"github.com/ConductorOne/c1i/internal/config"
 	"github.com/ConductorOne/c1i/internal/keychain"
+	"github.com/ConductorOne/c1i/internal/login"
 	"github.com/spf13/cobra"
 	"github.com/zalando/go-keyring"
 )
@@ -27,8 +27,30 @@ func p0Clear(t *testing.T) {
 	t.Cleanup(keyring.MockInit)
 }
 
+// p0Store stores a credential and (optionally) metadata, cleaning both up so
+// one test cannot leak into another under a shuffled seed.
+func p0Store(t *testing.T, clientID, secret string, meta *keychain.Meta) {
+	t.Helper()
+	for _, service := range config.KeychainServices(p0TestBase) {
+		service := service
+		t.Cleanup(func() {
+			_, _ = keychain.Delete(service)
+			_ = keychain.DeleteMeta(service)
+		})
+	}
+	service := config.KeychainService(p0TestBase)
+	if _, err := keychain.Store(service, clientID, secret); err != nil {
+		t.Fatal(err)
+	}
+	if meta != nil {
+		if err := keychain.StoreMeta(service, *meta); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // stubCredentialClient points newCredentialClient at srv for tests that revoke
-// or look up a personal client without a live tenant.
+// a personal client without a live tenant.
 func stubCredentialClient(t *testing.T, srv *httptest.Server) {
 	t.Helper()
 	orig := newCredentialClient
@@ -38,97 +60,152 @@ func stubCredentialClient(t *testing.T, srv *httptest.Server) {
 	t.Cleanup(func() { newCredentialClient = orig })
 }
 
+// stubNoCredentialClient fails any attempt to build a client, so a test can
+// prove a path made no request.
+func stubNoCredentialClient(t *testing.T) {
+	t.Helper()
+	orig := newCredentialClient
+	newCredentialClient = func(_ *cobra.Command, _, _, _ string) (*client.Client, error) {
+		t.Error("a client was built")
+		return nil, context.Canceled
+	}
+	t.Cleanup(func() { newCredentialClient = orig })
+}
+
 type p0Server struct {
 	srv          *httptest.Server
 	mu           sync.Mutex
 	seen         []string
 	deletes      int
-	list         string
+	clientID     string
 	deleteStatus int
 }
 
-func newP0Server(t *testing.T) *p0Server {
+func newP0Server(t *testing.T, clientID string) *p0Server {
 	t.Helper()
-	s := &p0Server{deleteStatus: 200, list: `{"list":[]}`}
+	s := &p0Server{clientID: clientID, deleteStatus: 200}
 	s.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		s.seen = append(s.seen, r.Method+" "+r.URL.EscapedPath())
-		if r.Method == http.MethodDelete {
+		status := s.deleteStatus
+		s.mu.Unlock()
+		switch {
+		case r.Method == http.MethodDelete:
+			s.mu.Lock()
 			s.deletes++
-			status := s.deleteStatus
 			s.mu.Unlock()
 			w.WriteHeader(status)
 			_, _ = w.Write([]byte(`{}`))
-			return
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/v1/iam/personal_clients/"):
+			s.mu.Lock()
+			cid := s.clientID
+			s.mu.Unlock()
+			_, _ = w.Write([]byte(`{"client":{"id":"pc-1","clientId":"` + cid + `"}}`))
+		default:
+			_, _ = w.Write([]byte(`{}`))
 		}
-		list := s.list
-		s.mu.Unlock()
-		if r.Method == http.MethodGet && r.URL.Path == "/api/v1/iam/personal_clients" {
-			_, _ = w.Write([]byte(list))
-			return
-		}
-		_, _ = w.Write([]byte(`{}`))
 	}))
 	t.Cleanup(s.srv.Close)
 	return s
 }
 
+func (s *p0Server) deleteCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.deletes
+}
+
 func TestLogoutRevokesRecordedPersonalClient(t *testing.T) {
 	p0Clear(t)
-	s := newP0Server(t)
+	s := newP0Server(t, "cid")
 	stubCredentialClient(t, s.srv)
 	t.Setenv("C1I_URL", p0TestBase)
-	service := config.KeychainService(p0TestBase)
-	if _, err := keychain.Store(service, "cid", "secret"); err != nil {
-		t.Fatal(err)
-	}
-	if err := keychain.StoreMeta(service, keychain.Meta{ClientID: "cid", ID: "pc-1", Kind: keychain.MetaKindPersonalClient}); err != nil {
-		t.Fatal(err)
-	}
+	p0Store(t, "cid", "secret", &keychain.Meta{ClientID: "cid", ID: "pc-1", Kind: keychain.MetaKindPersonalClient})
 
 	r := runCLI(t, nil, nil, "auth", "logout")
 	if r.exit != 0 || r.err != nil {
 		t.Fatalf("logout: exit %d err %v", r.exit, r.err)
 	}
-	if s.deletes != 1 {
-		t.Errorf("deletes = %d, want 1 (seen %v)", s.deletes, s.seen)
+	if got := s.deleteCount(); got != 1 {
+		t.Errorf("deletes = %d, want 1 (seen %v)", got, s.seen)
 	}
 	if !strings.Contains(r.stdout, "Revoked the C1 personal client pc-1.") {
 		t.Errorf("stdout = %q, want the revoke line", r.stdout)
 	}
-	if _, _, _, err := keychain.LoadStored(service); err == nil {
+	if _, _, _, err := keychain.LoadStored(config.KeychainService(p0TestBase)); err == nil {
 		t.Error("credential survived logout")
 	}
-	if _, err := keychain.LoadMeta(service); err == nil {
+	if _, err := keychain.LoadMeta(config.KeychainService(p0TestBase)); err == nil {
 		t.Error("metadata survived logout")
 	}
 }
 
 func TestLogoutReportsARejectedRevoke(t *testing.T) {
 	p0Clear(t)
-	s := newP0Server(t)
+	s := newP0Server(t, "cid")
 	s.deleteStatus = 500
 	stubCredentialClient(t, s.srv)
 	t.Setenv("C1I_URL", p0TestBase)
-	service := config.KeychainService(p0TestBase)
-	if _, err := keychain.Store(service, "cid", "secret"); err != nil {
-		t.Fatal(err)
-	}
-	if err := keychain.StoreMeta(service, keychain.Meta{ClientID: "cid", ID: "pc-1", Kind: keychain.MetaKindPersonalClient}); err != nil {
-		t.Fatal(err)
-	}
+	p0Store(t, "cid", "secret", &keychain.Meta{ClientID: "cid", ID: "pc-1", Kind: keychain.MetaKindPersonalClient})
 
 	r := runCLI(t, nil, nil, "auth", "logout")
-	// The 500 classifies as exit 6 (C1 failed), which is the honest signal:
-	// the local credential is gone but the server one may still be live.
 	if r.exit != exitServer {
 		t.Fatalf("exit = %d, want %d (err %v)", r.exit, exitServer, r.err)
 	}
-	if !strings.Contains(r.stderr+r.err.Error(), "was not revoked") {
-		t.Errorf("error = %v, want a revoke failure", r.err)
+	if !strings.Contains(r.stderr, "was not revoked") {
+		t.Errorf("stderr = %q, want a revoke failure", r.stderr)
 	}
-	if _, _, _, err := keychain.LoadStored(service); err == nil {
+	if _, _, _, err := keychain.LoadStored(config.KeychainService(p0TestBase)); err == nil {
 		t.Error("local credential was not removed after a failed revoke")
+	}
+}
+
+func TestLogoutSkipsProvidedCredential(t *testing.T) {
+	p0Clear(t)
+	stubNoCredentialClient(t)
+	t.Setenv("C1I_URL", p0TestBase)
+	p0Store(t, "cid", "secret", &keychain.Meta{ClientID: "cid", Kind: keychain.MetaKindProvided})
+
+	r := runCLI(t, nil, nil, "auth", "logout")
+	if r.exit != 0 || r.err != nil {
+		t.Fatalf("logout: exit %d err %v", r.exit, r.err)
+	}
+	if !strings.Contains(r.stdout, "provided with --client-id") {
+		t.Errorf("stdout = %q, want the provided-credential note", r.stdout)
+	}
+}
+
+func TestLogoutWarnsWithoutMetadata(t *testing.T) {
+	p0Clear(t)
+	stubNoCredentialClient(t)
+	t.Setenv("C1I_URL", p0TestBase)
+	p0Store(t, "cid", "secret", nil)
+
+	r := runCLI(t, nil, nil, "auth", "logout")
+	if r.exit != 0 || r.err != nil {
+		t.Fatalf("logout: exit %d err %v", r.exit, r.err)
+	}
+	if !strings.Contains(r.stderr, "no recorded metadata") {
+		t.Errorf("stderr = %q, want the not-revoked warning", r.stderr)
+	}
+}
+
+func TestLogoutRefusesMismatchedPersonalClient(t *testing.T) {
+	p0Clear(t)
+	s := newP0Server(t, "other-client")
+	stubCredentialClient(t, s.srv)
+	t.Setenv("C1I_URL", p0TestBase)
+	p0Store(t, "cid", "secret", &keychain.Meta{ClientID: "cid", ID: "pc-1", Kind: keychain.MetaKindPersonalClient})
+
+	r := runCLI(t, nil, nil, "auth", "logout")
+	if r.exit != 0 || r.err != nil {
+		t.Fatalf("logout: exit %d err %v", r.exit, r.err)
+	}
+	if got := s.deleteCount(); got != 0 {
+		t.Errorf("deletes = %d, want 0 for a mismatched client", got)
+	}
+	if !strings.Contains(r.stderr, "does not match") {
+		t.Errorf("stderr = %q, want the mismatch warning", r.stderr)
 	}
 }
 
@@ -136,16 +213,10 @@ func TestStatusShowsCredentialClassAndExpiry(t *testing.T) {
 	p0Clear(t)
 	srv := newMutServer(t, fixedReply(200, `{}`))
 	t.Setenv("C1I_URL", p0TestBase)
-	service := config.KeychainService(p0TestBase)
-	if _, err := keychain.Store(service, "cid", "secret"); err != nil {
-		t.Fatal(err)
-	}
-	if err := keychain.StoreMeta(service, keychain.Meta{
+	p0Store(t, "cid", "secret", &keychain.Meta{
 		ClientID: "cid", ID: "pc-1", Kind: keychain.MetaKindPersonalClient,
 		ExpiresTime: "2027-01-01T00:00:00Z", CreatedAt: "2026-01-01T00:00:00Z",
-	}); err != nil {
-		t.Fatal(err)
-	}
+	})
 	r := runMutationCLI(t, srv.srv, 0, nil, "auth", "status")
 	if r.err != nil || r.exit != 0 {
 		t.Fatalf("status: exit %d err %v", r.exit, r.err)
@@ -160,66 +231,76 @@ func TestStatusShowsCredentialClassAndExpiry(t *testing.T) {
 	}
 }
 
-func TestRotateRevokesThePreviousClient(t *testing.T) {
+func TestStatusIgnoresMetadataForAnotherCredential(t *testing.T) {
 	p0Clear(t)
-	s := newP0Server(t)
-	stubCredentialClient(t, s.srv)
+	srv := newMutServer(t, fixedReply(200, `{}`))
+	t.Setenv("C1I_URL", p0TestBase)
+	p0Store(t, "cid", "secret", &keychain.Meta{ClientID: "other", ID: "pc-1", Kind: keychain.MetaKindPersonalClient})
+	r := runMutationCLI(t, srv.srv, 0, nil, "auth", "status")
+	if r.err != nil || r.exit != 0 {
+		t.Fatalf("status: exit %d err %v", r.exit, r.err)
+	}
+	if strings.Contains(r.stdout, "Credential: personal client") {
+		t.Errorf("status showed another credential's metadata:\n%s", r.stdout)
+	}
+}
+
+func TestRememberCredentialWritesMetadata(t *testing.T) {
+	p0Clear(t)
 	service := config.KeychainService(p0TestBase)
-	if _, err := keychain.Store(service, "new-cid", "new-secret"); err != nil {
-		t.Fatal(err)
-	}
-	if err := keychain.StoreMeta(service, keychain.Meta{ClientID: "new-cid", ID: "pc-new", Kind: keychain.MetaKindPersonalClient}); err != nil {
-		t.Fatal(err)
-	}
-
-	var out bytes.Buffer
-	restoreCmdWriters(t)
-	cmd := &cobra.Command{Use: "rotate"}
-	cmd.SetOut(&out)
-	cmd.SetContext(context.Background())
-	t.Cleanup(func() { cmd.SetOut(nil) })
-
-	err := revokePreviousCredential(cmd, p0TestBase, "old-cid", keychain.Meta{ClientID: "old-cid", ID: "pc-old", Kind: keychain.MetaKindPersonalClient}, true)
+	t.Cleanup(func() { _ = keychain.DeleteMeta(service) })
+	cmd := &cobra.Command{Use: "test"}
+	cmd.SetOut(&bytes.Buffer{})
+	rememberCredential(cmd, p0TestBase, &login.Credentials{
+		ID: "pc-1", ClientID: "cid", ScopedRoles: []string{"r1"}, ExpiresTime: "2027-01-01T00:00:00Z",
+	}, keychain.MetaKindPersonalClient)
+	m, err := keychain.LoadMeta(service)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.deletes != 1 {
-		t.Errorf("deletes = %d, want 1", s.deletes)
-	}
-	if !strings.Contains(out.String(), "Revoked the previous C1 personal client pc-old.") {
-		t.Errorf("stdout = %q", out.String())
+	if m.ID != "pc-1" || m.ClientID != "cid" || m.Kind != keychain.MetaKindPersonalClient || m.ExpiresTime != "2027-01-01T00:00:00Z" || m.CreatedAt == "" {
+		t.Fatalf("metadata = %+v", m)
 	}
 }
 
-func TestFindPersonalClientIDPaginates(t *testing.T) {
+func TestUsageErrorsForExpiryFlags(t *testing.T) {
 	p0Clear(t)
-	var hits int
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		hits++
-		if r.URL.Query().Get("page_token") == "" {
-			_, _ = w.Write([]byte(`{"list":[{"id":"pc-1","clientId":"other"}],"nextPageToken":"p2"}`))
-			return
-		}
-		_, _ = w.Write([]byte(`{"list":[{"id":"pc-2","clientId":"wanted"}],"nextPageToken":""}`))
-	}))
-	t.Cleanup(srv.Close)
-	c := client.NewForTesting(srv.URL, srv.Client(), globalClientOptions()...)
-	id, err := findPersonalClientID(context.Background(), c, "wanted")
-	if err != nil {
-		t.Fatal(err)
+	t.Setenv("C1I_URL", p0TestBase)
+	tests := []struct {
+		name string
+		args []string
+	}{
+		{"bad expires", []string{"auth", "login", "--expires", "soon"}},
+		{"zero expires", []string{"auth", "login", "--expires", "0"}},
+		{"both expiry flags", []string{"auth", "login", "--expires", "30d", "--no-expiry"}},
+		{"client-id with expires", []string{"auth", "login", "--client-id", "id", "--client-secret", "secret", "--expires", "30d"}},
+		{"rotate dry-run", []string{"auth", "rotate", "--dry-run"}},
 	}
-	if id != "pc-2" || hits != 2 {
-		t.Fatalf("id = %q hits = %d, want pc-2 and 2 pages", id, hits)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := runCLI(t, nil, nil, tt.args...)
+			if r.exit != exitUsage {
+				t.Fatalf("exit = %d (%v), want %d", r.exit, r.err, exitUsage)
+			}
+		})
 	}
 }
 
-// Guard against accidental test-only path assumptions.
-func TestP0ServicePathIsSanitized(t *testing.T) {
-	p, err := keychain.MetaPath("c1i/acme.example")
-	if err != nil {
-		t.Fatal(err)
+func TestBrowserLoginSendsExpiry(t *testing.T) {
+	p0Clear(t)
+	tenant := &stubTenant{t: t}
+	r := runLoginWithExpiry(t, tenant, loginScope{}, "", false, nil, "2592000s")
+	if r.err != nil {
+		t.Fatalf("login: %v", r.err)
 	}
-	if filepath.Base(p) != "c1i_acme.example.meta.json" {
-		t.Errorf("meta path = %q", p)
+	if len(tenant.created) == 0 {
+		t.Fatal("no personal client was created")
+	}
+	last := tenant.created[len(tenant.created)-1]
+	if last["displayName"] == helperDisplayName {
+		t.Fatal("last created credential is the helper")
+	}
+	if got := last["expires"]; got != "2592000s" {
+		t.Errorf("expires = %v, want 2592000s", got)
 	}
 }

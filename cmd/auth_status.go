@@ -83,10 +83,17 @@ var authStatusCmd = &cobra.Command{
 // writeCredentialMeta reports the credential's class and expiry. Logins made
 // before metadata existed have none; the credential still works.
 func writeCredentialMeta(out io.Writer, baseURL string) error {
-	m, _, ok := storedMeta(baseURL)
-	if !ok {
+	id, ok := firstStoredIdentity(baseURL)
+	if !ok || !id.hasMeta {
 		return nil
 	}
+	if !id.metaMatches() {
+		if _, err := fmt.Fprintln(out, "Credential: stored client (recorded metadata does not match; re-run 'c1i auth login')"); err != nil {
+			return err
+		}
+		return nil
+	}
+	m := id.meta
 	switch m.Kind {
 	case keychain.MetaKindPersonalClient:
 		name := m.ID

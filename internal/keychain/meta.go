@@ -41,7 +41,7 @@ func MetaPath(service string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(dir, "c1i", "credentials", sanitizeService(service)+".meta.json"), nil
+	return filepath.Join(dir, "c1i", "credentials", "meta", sanitizeService(service)+".json"), nil
 }
 
 // StoreMeta writes metadata atomically with 0600 permissions.
