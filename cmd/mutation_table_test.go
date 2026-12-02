@@ -404,7 +404,7 @@ var mutationTable = []mutationRow{
 	{cmd: "webhooks test", args: []string{"wh-1"}, body: `{"webhook":{"id":"inst-1","webhookId":"wh-1"}}`, want: `{"id":"inst-1","webhookId":"wh-1"}`, ids: []string{".id", ".webhookId"}, method: "POST", path: "/api/v1/webhooks/wh-1/test"},
 	{cmd: "webhooks delete", args: []string{"wh-1"}, body: `{}`, method: "DELETE", path: "/api/v1/webhooks/wh-1"},
 	// decoys
-	{cmd: "decoys create", args: []string{"--workload-fed-provider-id", "p-1", "--workload-fed-condition", "true", "--display-name", "zz"}, body: tblDecoy, want: tblDecoyDoc, ids: idPath, method: "POST", path: "/api/v1/decoys"},
+	{cmd: "decoys create", args: []string{"--workload-fed-provider-id", "p-1", "--workload-fed-condition", "true", "--workload-fed-service-principal-user-id", "u-1", "--display-name", "zz"}, body: tblDecoy, want: tblDecoyDoc, ids: idPath, method: "POST", path: "/api/v1/decoys", reads: 1},
 	{cmd: "decoys update", args: []string{"d-1", "--disabled"}, body: tblDecoy, want: tblDecoyDoc, ids: idPath, method: "PATCH", path: "/api/v1/decoys/d-1", reads: 1},
 	{cmd: "decoys rotate", args: []string{"d-1"}, body: tblDecoy, want: tblDecoyDoc, ids: idPath, method: "POST", path: "/api/v1/decoys/d-1/rotate"},
 	{cmd: "decoys delete", args: []string{"d-1"}, body: `{}`, method: "DELETE", path: "/api/v1/decoys/d-1"},

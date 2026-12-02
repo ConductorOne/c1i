@@ -2973,11 +2973,11 @@ use them.
 ```sh
 c1i decoys list [--page-size N] [--page-token TOKEN] [--limit N]
 c1i decoys get <decoy-id>
-c1i decoys search [--query TEXT] [--kind KIND]... [--status active|disabled]... [--has-been-used]
-c1i decoys create --user-client-credential-user-id <user-id> [--display-name NAME] [--description TEXT] [--annotation key=value]...
-c1i decoys create --access-token-subject-user-id <user-id> [--access-token-expires 1h]
-c1i decoys create --connector-client
-c1i decoys create --workload-fed-provider-id <provider-id> --workload-fed-condition 'claims.sub == "x"' [--workload-fed-service-principal-user-id <user-id>]
+c1i decoys search [--query TEXT] [--kind KIND]... [--status active|disabled]... [--has-been-used] [--page-size N] [--page-token TOKEN] [--limit N]
+c1i decoys create --display-name NAME --user-client-credential-user-id <user-id> [--description TEXT] [--annotation key=value]...
+c1i decoys create --display-name NAME --access-token-subject-user-id <user-id> [--access-token-expires 1h]
+c1i decoys create --display-name NAME --connector-client
+c1i decoys create --display-name NAME --workload-fed-provider-id <provider-id> --workload-fed-condition 'claims.sub == "x"' --workload-fed-service-principal-user-id <user-id>
 c1i decoys update <decoy-id> [--display-name NAME] [--description TEXT] [--disabled] [--annotation key=value]...
 c1i decoys rotate <decoy-id>
 c1i decoys delete <decoy-id>
@@ -2988,17 +2988,20 @@ c1i decoys delete <decoy-id>
 existing HUMAN/SERVICE user), `--access-token-subject-user-id` (a session
 access-token decoy, `--access-token-expires` sets its lifetime),
 `--connector-client` (a connector-shaped credential, no further flags), or
-`--workload-fed-provider-id` (a workload-federation-trust decoy, requiring
-`--workload-fed-condition`; `--workload-fed-service-principal-user-id` is
-optional). None, or more than one, exits `2`. A complete request body may be
-passed with `--body-file` instead, mutually exclusive with every flag above.
+`--workload-fed-provider-id` (a workload-federation-trust decoy, requiring both
+`--workload-fed-condition` and `--workload-fed-service-principal-user-id`).
+`--display-name` is required unless `--body-file` supplies one. None, or more
+than one, selector exits `2`. A complete request body may be passed with
+`--body-file` instead, mutually exclusive with every flag above; it is sent
+verbatim, and the flag form's user-id lookup does not apply to ids inside it.
 
 `create` and `rotate` are the only place the vended secret appears: under
 `.material`, shaped by kind (`.material.clientCredential.clientSecret`,
 `.material.accessToken.accessToken`, or
 `.material.workloadFederation.workloadFederationTrustId`, which has no
 server-vended secret). It cannot be read again; run `decoys rotate` for a
-fresh one. `decoys get`/`list`/`search` never show it.
+fresh one, except for a workload-federation decoy, which has no server-vended
+secret and cannot be rotated. `decoys get`/`list`/`search` never show it.
 
 `update`'s `--annotation key=value` (repeatable) follows the server's own
 per-key PATCH semantics: a key you pass overwrites that key, an omitted key

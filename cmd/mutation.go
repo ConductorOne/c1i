@@ -673,12 +673,10 @@ func previewProbeIfDryRun(cmd *cobra.Command, baseURL, path string, body map[str
 }
 
 // maskValue reports whether the value under key k (folded sk) is a credential.
-// An object under an auth-arm key, a "credential(s)" key, or a decoy create arm
-// (which names ids and lifetimes, not secrets) is a container, not a payload:
-// it is recursed into so its own credential fields are masked.
+// An object under an auth-arm key or a "credential(s)" key is a container, not
+// a payload: it is recursed into so its own credential fields are masked.
 func maskValue(k, sk string, v any) bool {
-	container := authArmKeys[sk] || sk == "credential" || sk == "credentials" ||
-		sk == "accesstoken" || sk == "userclientcredential"
+	container := authArmKeys[sk] || sk == "credential" || sk == "credentials"
 	if isScalar(v) {
 		return authArmKeys[sk] || redact.IsSecretKey(k)
 	}
@@ -693,7 +691,9 @@ func redactSecrets(v any) any {
 		out := make(map[string]any, len(x))
 		for k, e := range x {
 			sk := redact.FoldKey(k)
-			if !emptyJSONValue(e) && maskValue(k, sk, e) {
+			if allow, ok := previewArmFields[sk]; ok && !isScalar(e) {
+				out[k] = redactArmPreview(e, allow)
+			} else if !emptyJSONValue(e) && maskValue(k, sk, e) {
 				out[k] = redact.Placeholder
 			} else if strings.Contains(sk, "headers") {
 				out[k] = redactHeaders(e)
@@ -716,6 +716,41 @@ func redactSecrets(v any) any {
 		return out
 	}
 	return v
+}
+
+// previewArmFields are the non-secret create-arm fields a dry-run preview may
+// show. The arm key itself is secret-named (it ends in token/credential), and
+// --body-file is verbatim, so every other key under it is masked rather than
+// printed just because its parent looks like a decoy input.
+var previewArmFields = map[string]map[string]bool{
+	"accesstoken":          {"subjectuserid": true, "expiresin": true},
+	"userclientcredential": {"userid": true},
+}
+
+// redactArmPreview prints only allow-listed fields under a secret-named create
+// arm; every other value is masked, including arrays and nested objects.
+func redactArmPreview(v any, allow map[string]bool) any {
+	obj, ok := v.(map[string]any)
+	if !ok {
+		return redact.Placeholder
+	}
+	out := make(map[string]any, len(obj))
+	for k, e := range obj {
+		if emptyJSONValue(e) {
+			out[k] = e
+			continue
+		}
+		if !allow[redact.FoldKey(k)] {
+			out[k] = redact.Placeholder
+			continue
+		}
+		if str, ok := e.(string); ok {
+			out[k] = redact.URLValue(str)
+		} else {
+			out[k] = redact.Placeholder
+		}
+	}
+	return out
 }
 
 // authArmKeys are the auth-oneof arm names (authTemplateFlag's api names); a

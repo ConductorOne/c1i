@@ -156,6 +156,14 @@ func TestPreviewRedactsUrlsHeadersAndKeyNames(t *testing.T) {
 			[]string{"TOKENleak"}, []string{"h.example/p"}},
 		{"userinfo embedded in text", map[string]any{"note": "u=//svc:PWleak@h.example/x"},
 			[]string{"PWleak"}, []string{"h.example/x"}},
+		{"accessToken arm shows only allowed fields", map[string]any{"accessToken": map[string]any{"subjectUserId": "u-visible", "expiresIn": "3600s", "value": "SUPERSECRET"}},
+			[]string{"SUPERSECRET"}, []string{"u-visible", "3600s"}},
+		{"accessToken arm array masked", map[string]any{"accessToken": []any{"SEKRET_ARR"}},
+			[]string{"SEKRET_ARR"}, nil},
+		{"accessToken arm nested array masked", map[string]any{"accessToken": map[string]any{"subjectUserId": "u-visible", "tokens": []any{"SEKRET_NESTED"}}},
+			[]string{"SEKRET_NESTED"}, []string{"u-visible"}},
+		{"userClientCredential arm", map[string]any{"userClientCredential": map[string]any{"userId": "u-visible", "clientSecret": "SEKRET_UCC"}},
+			[]string{"SEKRET_UCC"}, []string{"u-visible"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

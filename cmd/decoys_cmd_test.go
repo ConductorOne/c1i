@@ -42,12 +42,13 @@ func TestDecoysCreateAccessToken(t *testing.T) {
 	withCatalogDryRun(t, false)
 	srv, reqs := webhooksServer(t, tblDecoy)
 	if _, err := runWebhookCmd(t, srv, decoysCreateCmd, nil, map[string]string{
+		"display-name":                 "zz",
 		"access-token-subject-user-id": "u-2",
 		"access-token-expires":         "1h",
 	}); err != nil {
 		t.Fatalf("RunE: %v", err)
 	}
-	want := map[string]any{"accessToken": map[string]any{"subjectUserId": "u-2", "expiresIn": "3600s"}}
+	want := map[string]any{"displayName": "zz", "accessToken": map[string]any{"subjectUserId": "u-2", "expiresIn": "3600s"}}
 	if len(*reqs) != 2 {
 		t.Fatalf("requests = %d, want 2 (user pre-read + write)", len(*reqs))
 	}
@@ -59,10 +60,10 @@ func TestDecoysCreateAccessToken(t *testing.T) {
 func TestDecoysCreateConnectorClient(t *testing.T) {
 	withCatalogDryRun(t, false)
 	srv, reqs := webhooksServer(t, tblDecoy)
-	if _, err := runWebhookCmd(t, srv, decoysCreateCmd, nil, map[string]string{"connector-client": "true"}); err != nil {
+	if _, err := runWebhookCmd(t, srv, decoysCreateCmd, nil, map[string]string{"display-name": "zz", "connector-client": "true"}); err != nil {
 		t.Fatalf("RunE: %v", err)
 	}
-	want := map[string]any{"connectorClient": map[string]any{}}
+	want := map[string]any{"displayName": "zz", "connectorClient": map[string]any{}}
 	if got := (*reqs)[0].body; !reflect.DeepEqual(got, want) {
 		t.Errorf("body = %#v\nwant %#v", got, want)
 	}
@@ -72,13 +73,14 @@ func TestDecoysCreateWorkloadFed(t *testing.T) {
 	withCatalogDryRun(t, false)
 	srv, reqs := webhooksServer(t, tblDecoy)
 	if _, err := runWebhookCmd(t, srv, decoysCreateCmd, nil, map[string]string{
+		"display-name":                           "zz",
 		"workload-fed-provider-id":               "p-1",
 		"workload-fed-condition":                 `claims.sub == "x"`,
 		"workload-fed-service-principal-user-id": "u-3",
 	}); err != nil {
 		t.Fatalf("RunE: %v", err)
 	}
-	want := map[string]any{"workloadFed": map[string]any{
+	want := map[string]any{"displayName": "zz", "workloadFed": map[string]any{
 		"providerId":             "p-1",
 		"conditionExpression":    `claims.sub == "x"`,
 		"servicePrincipalUserId": "u-3",
@@ -98,11 +100,13 @@ func TestDecoysCreateUsageErrorsSendNothing(t *testing.T) {
 		flags map[string]string
 	}{
 		{"no selector", map[string]string{"display-name": "zz"}},
-		{"two selectors", map[string]string{"user-client-credential-user-id": "u-1", "connector-client": "true"}},
-		{"companion mismatch", map[string]string{"connector-client": "true", "access-token-expires": "1h"}},
-		{"workload-fed missing condition", map[string]string{"workload-fed-provider-id": "p-1"}},
-		{"bad annotation", map[string]string{"connector-client": "true", "annotation": "noequals"}},
-		{"bad access-token-expires", map[string]string{"access-token-subject-user-id": "u-1", "access-token-expires": "soon"}},
+		{"two selectors", map[string]string{"display-name": "zz", "user-client-credential-user-id": "u-1", "connector-client": "true"}},
+		{"companion mismatch", map[string]string{"display-name": "zz", "connector-client": "true", "access-token-expires": "1h"}},
+		{"workload-fed missing condition", map[string]string{"display-name": "zz", "workload-fed-provider-id": "p-1", "workload-fed-service-principal-user-id": "u-3"}},
+		{"workload-fed missing service principal", map[string]string{"display-name": "zz", "workload-fed-provider-id": "p-1", "workload-fed-condition": "true"}},
+		{"missing display name", map[string]string{"connector-client": "true"}},
+		{"bad annotation", map[string]string{"display-name": "zz", "connector-client": "true", "annotation": "noequals"}},
+		{"bad access-token-expires", map[string]string{"display-name": "zz", "access-token-subject-user-id": "u-1", "access-token-expires": "soon"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -122,18 +126,18 @@ func TestDecoysCreateBodyFileSentVerbatim(t *testing.T) {
 	withCatalogDryRun(t, false)
 	srv, reqs := webhooksServer(t, tblDecoy)
 	if _, err := runWebhookCmd(t, srv, decoysCreateCmd, nil, map[string]string{
-		"body-file": mustWriteTempJSON(t, `{"connectorClient":{}}`),
+		"body-file": mustWriteTempJSON(t, `{"displayName":"zz","connectorClient":{}}`),
 	}); err != nil {
 		t.Fatalf("RunE: %v", err)
 	}
-	want := map[string]any{"connectorClient": map[string]any{}}
+	want := map[string]any{"displayName": "zz", "connectorClient": map[string]any{}}
 	if got := (*reqs)[0].body; !reflect.DeepEqual(got, want) {
 		t.Errorf("body = %#v\nwant %#v", got, want)
 	}
 
 	srv2, reqs2 := webhooksServer(t, tblDecoy)
 	_, err := runWebhookCmd(t, srv2, decoysCreateCmd, nil, map[string]string{
-		"body-file":        mustWriteTempJSON(t, `{"connectorClient":{}}`),
+		"body-file":        mustWriteTempJSON(t, `{"displayName":"zz","connectorClient":{}}`),
 		"connector-client": "true",
 	})
 	if code := exitCode(err); code != exitUsage {
@@ -159,6 +163,7 @@ func TestDecoysCreateConnectorFalseIsNotASelector(t *testing.T) {
 
 	srv, reqs = webhooksServer(t, tblDecoy)
 	if _, err := runWebhookCmd(t, srv, decoysCreateCmd, nil, map[string]string{
+		"display-name":                 "zz",
 		"connector-client":             "false",
 		"access-token-subject-user-id": "u-2",
 	}); err != nil {
@@ -167,14 +172,14 @@ func TestDecoysCreateConnectorFalseIsNotASelector(t *testing.T) {
 	if len(*reqs) != 2 {
 		t.Fatalf("requests = %d, want 2 (user pre-read + write)", len(*reqs))
 	}
-	want := map[string]any{"accessToken": map[string]any{"subjectUserId": "u-2"}}
+	want := map[string]any{"displayName": "zz", "accessToken": map[string]any{"subjectUserId": "u-2"}}
 	if got := (*reqs)[1].body; !reflect.DeepEqual(got, want) {
 		t.Errorf("body = %#v, want %#v", got, want)
 	}
 
 	srv, reqs = webhooksServer(t, tblDecoy)
 	if _, err := runWebhookCmd(t, srv, decoysCreateCmd, nil, map[string]string{
-		"body-file":        mustWriteTempJSON(t, `{"connectorClient":{}}`),
+		"body-file":        mustWriteTempJSON(t, `{"displayName":"zz","connectorClient":{}}`),
 		"connector-client": "false",
 	}); err != nil {
 		t.Fatalf("RunE: %v", err)
@@ -190,6 +195,7 @@ func TestDecoysCreateAccessTokenDryRunShowsFields(t *testing.T) {
 	withCatalogDryRun(t, true)
 	srv, _ := webhooksServer(t, tblDecoy)
 	out, err := runWebhookCmd(t, srv, decoysCreateCmd, nil, map[string]string{
+		"display-name":                 "zz",
 		"access-token-subject-user-id": "u-2",
 		"access-token-expires":         "1h",
 	})

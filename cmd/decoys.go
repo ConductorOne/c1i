@@ -29,7 +29,8 @@ given:
 Create and rotate return freshly vended secret material (a clientSecret, an
 accessToken, or a workloadFederationTrustId, under .material) exactly once,
 in that one response: it is never logged and the server cannot return it
-again. Capture it now, or run "decoys rotate" for a fresh one.`,
+again. Capture it now, or run "decoys rotate" for a fresh one (workload-
+federation decoys have no server-vended secret and cannot be rotated).`,
 }
 
 func init() {

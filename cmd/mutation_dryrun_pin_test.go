@@ -57,7 +57,7 @@ var dryRunStubs = map[string][]string{
 	"c1i connectors create":                                     {"--app-id=x1", "--catalog-id=x1"},
 	"c1i connectors schedule":                                   {"x1", "--app-id=x1", "--clear"},
 	"c1i connectors update":                                     {"x1", "--app-id=x1", "--body-file=@{}", "--update-mask=config"},
-	"c1i decoys create":                                         {"--workload-fed-provider-id=x1", "--workload-fed-condition=true"},
+	"c1i decoys create":                                         {"--workload-fed-provider-id=x1", "--workload-fed-condition=true", "--workload-fed-service-principal-user-id=x1", "--display-name=x1"},
 	"c1i decoys update":                                         {"x1", "--disabled"},
 	"c1i functions update":                                      {"x1", "--display-name=x1"},
 	"c1i entitlements update":                                   {"x1", "--app-id=x1", "--description=d"},

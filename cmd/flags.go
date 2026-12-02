@@ -256,10 +256,9 @@ func flagOn(cmd *cobra.Command, name string) bool {
 		f = cmd.PersistentFlags().Lookup(name)
 	}
 	if f == nil || f.Value.Type() != "bool" {
-		return true
+		return flagGiven(cmd, name)
 	}
-	on, _ := cmd.Flags().GetBool(name)
-	return on
+	return f.Value.String() == "true"
 }
 
 // annotateRequired appends "(required)" to each named flag's usage WITHOUT

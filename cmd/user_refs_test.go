@@ -166,7 +166,7 @@ var userRefCases = map[string][]string{
 	"c1i access-reviews templates create --owner-id":             {"access-reviews", "templates", "create", "--display-name", "zz", "--policy-id", "pol1", "--owner-id"},
 	"c1i decoys create --user-client-credential-user-id":         {"decoys", "create", "--display-name", "zz", "--user-client-credential-user-id"},
 	"c1i decoys create --access-token-subject-user-id":           {"decoys", "create", "--display-name", "zz", "--access-token-subject-user-id"},
-	"c1i decoys create --workload-fed-service-principal-user-id": {"decoys", "create", "--workload-fed-provider-id", "p1", "--workload-fed-condition", "true", "--workload-fed-service-principal-user-id"},
+	"c1i decoys create --workload-fed-service-principal-user-id": {"decoys", "create", "--display-name", "zz", "--workload-fed-provider-id", "p1", "--workload-fed-condition", "true", "--workload-fed-service-principal-user-id"},
 }
 
 // TestUserRefChecksRefuseUnknownUsers: for every checked flag, an unknown user

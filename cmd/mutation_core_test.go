@@ -29,6 +29,8 @@ func TestCoreMutationSecretWriteFailure(t *testing.T) {
 			`{"run":{"id":"run-1","artifactUrl":"https://example.invalid/a?sig=s3"}}`, "artifactUrl values may be signed URLs and were not delivered"},
 		{"automation without one", []string{"automations", "update", "a-1", "--enabled"},
 			`{"automation":{"id":"a-1"},"webhookHmacSecret":"","webhookCapabilityUrl":""}`, ""},
+		{"decoy material", []string{"decoys", "rotate", "d-1"},
+			`{"decoy":{"id":"d-1"},"material":{"clientCredential":{"clientSecret":"s3"}}}`, `the material in this response cannot be retrieved again; run "decoys rotate" for fresh material`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

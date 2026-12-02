@@ -15,17 +15,20 @@ var decoysCreateCmd = &cobra.Command{
   --user-client-credential-user-id <user-id>  a client-credential decoy; the user must be an existing HUMAN or SERVICE user
   --access-token-subject-user-id <user-id>    a session access-token decoy under an existing user; --access-token-expires sets its lifetime
   --connector-client                          a connector-shaped credential decoy; the server allocates its placement, no further flags
-  --workload-fed-provider-id <provider-id>    a workload-federation-trust decoy under an existing provider; requires --workload-fed-condition
+  --workload-fed-provider-id <provider-id>    a workload-federation-trust decoy under an existing provider; requires --workload-fed-condition and --workload-fed-service-principal-user-id
 
 Refused with exit 2 before a request is sent:
   - none, or more than one, of the four selector flags above
   - --access-token-expires without --access-token-subject-user-id
   - --workload-fed-condition or --workload-fed-service-principal-user-id without --workload-fed-provider-id
-  - --workload-fed-provider-id without --workload-fed-condition
+  - --workload-fed-provider-id without --workload-fed-condition or --workload-fed-service-principal-user-id
+  - a missing --display-name (unless --body-file supplies it)
   - a malformed --annotation (not key=value, or a control character in the key)
 
 Alternatively, pass the complete DecoyServiceCreateRequest body with
---body-file (mutually exclusive with every flag above); it is sent verbatim.
+--body-file (mutually exclusive with every flag above); it is sent verbatim,
+including its displayName, and the user-id lookup below is not applied to ids
+inside it.
 
 Prints the new decoy as pretty JSON, unwrapped like "decoys get" (jq -er
 .id), with the vended secret under .material, shaped by kind:
@@ -100,13 +103,14 @@ func buildDecoyCreateBody(cmd *cobra.Command) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := requireNonEmpty(cmd, "display-name"); err != nil {
+		return nil, fmt.Errorf("%w (or pass --body-file with displayName)", err)
+	}
 	body := map[string]any{}
 	for k, v := range input {
 		body[k] = v
 	}
-	if flagGiven(cmd, "display-name") {
-		body["displayName"] = mustGetString(cmd, "display-name")
-	}
+	body["displayName"] = mustGetString(cmd, "display-name")
 	if flagGiven(cmd, "description") {
 		body["description"] = mustGetString(cmd, "description")
 	}
@@ -172,12 +176,13 @@ func buildDecoyCreateInput(cmd *cobra.Command) (map[string]any, error) {
 		if err := requireNonEmpty(cmd, "workload-fed-condition"); err != nil {
 			return nil, fmt.Errorf("%w (required with --workload-fed-provider-id)", err)
 		}
-		wf := map[string]any{
-			"providerId":          mustGetString(cmd, "workload-fed-provider-id"),
-			"conditionExpression": mustGetString(cmd, "workload-fed-condition"),
+		if err := requireNonEmpty(cmd, "workload-fed-service-principal-user-id"); err != nil {
+			return nil, fmt.Errorf("%w (required with --workload-fed-provider-id)", err)
 		}
-		if flagGiven(cmd, "workload-fed-service-principal-user-id") {
-			wf["servicePrincipalUserId"] = mustGetString(cmd, "workload-fed-service-principal-user-id")
+		wf := map[string]any{
+			"providerId":             mustGetString(cmd, "workload-fed-provider-id"),
+			"conditionExpression":    mustGetString(cmd, "workload-fed-condition"),
+			"servicePrincipalUserId": mustGetString(cmd, "workload-fed-service-principal-user-id"),
 		}
 		return map[string]any{"workloadFed": wf}, nil
 	}
@@ -197,7 +202,7 @@ func refuseOtherCompanions(cmd *cobra.Command, names ...string) error {
 func init() {
 	c := decoysCreateCmd
 	f := c.Flags()
-	f.String("display-name", "", "Display name for the new decoy")
+	f.String("display-name", "", "Display name for the new decoy (required unless --body-file supplies one)")
 	f.String("description", "", "Description for the new decoy")
 	addRepeatableStringFlag(c, "annotation", decoyAnnotationFlagUsage)
 	f.String("user-client-credential-user-id", "", "Existing User ID to plant a client-credential decoy under (must be typ=HUMAN or typ=SERVICE)")
@@ -206,9 +211,10 @@ func init() {
 	f.Bool("connector-client", false, "Plant a connector-shaped credential decoy; the server allocates its placement")
 	f.String("workload-fed-provider-id", "", "Existing WorkloadFederationProvider ID to bind the decoy Trust under")
 	f.String("workload-fed-condition", "", "CEL boolean evaluated against the presented JWT's claims map (required with --workload-fed-provider-id), e.g. claims.sub.startsWith(\"repo:acme/fake-infra:\")")
-	f.String("workload-fed-service-principal-user-id", "", "Existing SERVICE-typed User the Trust would act-as on match; requires --workload-fed-provider-id")
+	f.String("workload-fed-service-principal-user-id", "", "Existing SERVICE-typed User the Trust would act-as on match (required with --workload-fed-provider-id)")
 	f.String("body-file", "", "Complete DecoyServiceCreateRequest JSON object, sent verbatim (file, or \"-\" for stdin); mutually exclusive with every flag above")
 	markUserRefChecked(c, decoyUserRefFlags...)
+	c.Long += "\n\nA --body-file is sent verbatim; its ids are not pre-read."
 	markMutating(c)
 	decoysCmd.AddCommand(c)
 }

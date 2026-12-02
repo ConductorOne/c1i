@@ -14,8 +14,9 @@ kind, display name, description, or annotations.
 
 Prints the decoy as pretty JSON, unwrapped like "decoys get": the id is .id,
 beside .material shaped like "decoys create" — the new secret cannot be read
-again after this response; run "decoys rotate" again for another. Honors
---dry-run.`,
+again after this response; run "decoys rotate" again for another. A
+workload-federation decoy has no server-vended secret and cannot be rotated
+(the server returns FailedPrecondition). Honors --dry-run.`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return sendMutation(cmd, mutation{Method: http.MethodPost, Path: decoyRotatePath(args[0])},
