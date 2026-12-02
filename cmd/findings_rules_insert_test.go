@@ -428,8 +428,8 @@ func TestFindingRuleCreateInsertAtRefusesPaginatedList(t *testing.T) {
 
 	body := writeTempJSON(t, "body.json", `{"displayName":"New"}`)
 	r := runCLI(t, nil, nil, "findings", "routing-rules", "create", "--body-file", body, "--insert-at", "1")
-	if r.err == nil || !strings.Contains(r.err.Error(), "cannot follow a cursor") {
-		t.Fatalf("error = %v, want the pagination refusal", r.err)
+	if r.exit != exitServer || r.err == nil || !strings.Contains(r.err.Error(), "cannot follow a cursor") {
+		t.Fatalf("exit = %d, err = %v, want exit %d with the pagination refusal", r.exit, r.err, exitServer)
 	}
 	paths, _ := s.requests()
 	if len(paths) != 1 || paths[0] != "GET /api/v1/findings/routing-rules" {
