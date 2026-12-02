@@ -173,6 +173,11 @@ Two families need a workflow entry point rather than id lookup alone:
 `findings` (13 verbs) mutates through `--body-file` JSON; its `bulk-state` and
 `bulk-create-tasks` are asynchronous and print a `bulkActionId` c1i cannot read
 back, and `create-task --policy-id` looks the policy up first (unknown exits 4).
+`routing-rules create` and `transformation-rules create` accept `--insert-at N`
+to shift every rule at or after N down one before creating; N is 1-999 (the
+server's order range, so a rule at 999 blocks a shift), the shift is
+multi-request and is not rolled back, and a failure names the rules already
+moved.
 `role-mining config update --body-file` REPLACES the whole config, and
 `role-mining access-profiles create --body-file` is a multi-operation write;
 read the current config/profile and verify afterwards.
@@ -540,16 +545,19 @@ Two things are irreversible in ways their `--help` doesn't make obvious:
 A blank `--display-name` (empty, whitespace or invisible-only, such as a lone
 U+200B) exits 2 on every create and update, before any request is sent.
 
-One command sends more than one write: `entitlements create` POSTs a resource
-type, a resource, then the entitlement, skipping the steps whose id you supply
-via `--resource-type-id`/`--resource-id`. Its `--dry-run` previews all three in
+More than one command sends multiple writes. `entitlements create` POSTs a
+resource type, a resource, then the entitlement, skipping the steps whose id
+you supply via `--resource-type-id`/`--resource-id`. Its `--dry-run` previews all three in
 `requests[]`, with `NEW_APP_RESOURCE_TYPE_ID`/`NEW_APP_RESOURCE_ID` literal in
 the url and body. It prints the entitlement unwrapped (`jq -er .id`); on a
 failure `applied` is `true` once any step was written, and `steps` lists them.
 There is no rollback, so a failure part-way through leaves the earlier objects
 behind; the error names them, the flags that reuse them, and the create-only
 flags the retry has to drop, and re-running without those flags creates
-duplicates. Only a `CUSTOM` resource type can repeat on one app: a second
+duplicates. `findings routing-rules|transformation-rules create --insert-at N`
+also sends a list read, one shift write per rule at or after N, then the create;
+its `--dry-run` previews every write but still performs the authenticated list
+read, and a failure names the rules already shifted. Only a `CUSTOM` resource type can repeat on one app: a second
 `--resource-type` of any other kind fails with a 500 (exit `6`, though
 retrying never helps) saying `app resource type already exists` -- reuse the
 existing type with `--resource-type-id` and drop both `--resource-type` and
