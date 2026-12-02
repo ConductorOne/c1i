@@ -81,7 +81,7 @@ resources. Pass a returned path to "docs endpoint" for its full schema.`,
 		var endpoints []endpoint
 		for path, methods := range spec.Paths {
 			for method, op := range methods {
-				if method == "parameters" {
+				if !slices.Contains(docsPathOperationKeys, method) {
 					continue
 				}
 				e := endpoint{
