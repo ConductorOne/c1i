@@ -6,6 +6,55 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+- `access-profiles bundle-automation create|set` now accept the API's `cel`
+  conditions object in the `--body-file` body:
+  `{"cel":{"expression":"<CEL>"}}`. `cel` and `entitlements` are mutually
+  exclusive alternatives for the required conditions; exactly one is required.
+  A bare-string `cel`, an empty `expression`, or both fields together exits `2`.
+  The tenant must have the bundle-automation CEL feature enabled.
+- `access-profiles create` and `access-profiles update` accept `--type
+  birthright|catalog|hybrid` (also `role` as an alias for `birthright`),
+  mapping to the `type` field on the `RequestCatalog` API object. The flag is
+  omitted when not supplied, so the server default (Hybrid) applies as before.
+  `unspecified` is create-only; update accepts only the three named types.
+  Birthright (Role) profiles do not support entitlement requests or profile
+  membership requests: c1i rejects a true `--published` and a true
+  `--request-bundle` combined with `--type birthright` client-side (exit 2),
+  quoting the server's own error message. A true `--request-bundle` also
+  requires a hybrid profile; the server refuses it on catalog profiles.
+  Enrollment and unenrollment behavior flags are accepted on Birthright.
+  Changing a published profile to `--type birthright` returns `400 "turn off
+  requests before changing the profile type to Birthright"`. A profile with
+  profile membership requests enabled (`requestBundle`) must have
+  `--request-bundle=false` applied in a separate update first.
+- `docs endpoint <path> --method get|post|put|patch|delete` (case-insensitive)
+  scopes the printed schema to one HTTP method instead of every method the
+  path defines, keeping path-level parameters and metadata. An unknown value is
+  a usage error listing the accepted methods; a supported method the path
+  doesn't define is a usage error listing the methods it does define. Default
+  behavior (every method) is unchanged when `--method` is omitted.
+- `findings routing-rules|transformation-rules create --insert-at N` puts the
+  new rule at priority/evaluation_order N, shifting every existing rule at or
+  after N down one first (highest order first, so none collide mid-move)
+  instead of 400ing on `create`'s own collision. `--insert-at` overrides any
+  `priority`/`evaluationOrder` already in `--body-file`; a failure part-way
+  through names exactly which rules already shifted (nothing is rolled
+  back). N is 1-999, the server's order range.
+- `decoys list|get|search|create|update|rotate|delete` manages decoy
+  credentials (honeytokens): `create` takes exactly one selector
+  (`--user-client-credential-user-id`, `--access-token-subject-user-id`,
+  `--connector-client`, or `--workload-fed-provider-id` with
+  `--workload-fed-condition`) or a complete `--body-file`. `create` and
+  `rotate` are the only place the vended secret appears, under `.material`,
+  exactly once; it cannot be read again (a workload-federation decoy has no
+  rotatable secret and cannot be rotated). `create` requires `--display-name`
+  unless `--body-file` supplies one; the workload-federation arm also requires
+  `--workload-fed-service-principal-user-id`. `update`'s `--annotation
+  key=value` follows the server's per-key PATCH semantics (overwrite, leave
+  unchanged, or delete with `key=`); `search` filters by `--kind`, `--status`,
+  and `--has-been-used`.
+
 ### Fixed
 
 - `access-profiles requestable-entitlements add` now translates three known
@@ -13,15 +62,9 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   instead of passing through opaque API text: C1 app automation-managed
   entitlements, Role membership entitlements, and Catalog/Hybrid membership
   entitlements. Unknown and non-400 responses pass through unchanged.
-
-### Added
-
-- `access-profiles bundle-automation create|set` now accept the API's `cel`
-  conditions object in the `--body-file` body:
-  `{"cel":{"expression":"<CEL>"}}`. `cel` and `entitlements` are mutually
-  exclusive alternatives for the required conditions; exactly one is required.
-  A bare-string `cel`, an empty `expression`, or both fields together exits `2`.
-  The tenant must have the bundle-automation CEL feature enabled.
+- `findings routing-rules|transformation-rules create`'s collision 400
+  ("order N is already used by another rule") now points at the new
+  `--insert-at` instead of leaving the caller to free the order by hand.
 
 ## [0.12.0] - 2026-11-20
 

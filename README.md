@@ -2092,12 +2092,12 @@ c1i findings bulk-create-tasks --body-file <file|->
 
 c1i findings routing-rules list [--limit N]
 c1i findings routing-rules get <rule-id>
-c1i findings routing-rules create --body-file <file|->
+c1i findings routing-rules create --body-file <file|-> [--insert-at N]
 c1i findings routing-rules update <rule-id> --body-file <file|->
 c1i findings routing-rules delete <rule-id>
 c1i findings transformation-rules list [--limit N]
 c1i findings transformation-rules get <rule-id>
-c1i findings transformation-rules create --body-file <file|->
+c1i findings transformation-rules create --body-file <file|-> [--insert-at N]
 c1i findings transformation-rules update <rule-id> --body-file <file|->
 c1i findings transformation-rules delete <rule-id>
 c1i findings settings show
@@ -2133,6 +2133,14 @@ The rule-list endpoints do not currently expose public filtering or paging; use
 `priority` (a real integer the API sends), while a transformation row adds
 `evaluation_order` (its application sequence, not a rank) and `transform_count`
 and has no `priority` — `--fields priority` therefore matches nothing there.
+`priority`/`evaluation_order` is an exact, unique order: `create` 400s on a
+collision ("order N is already used by another rule") unless `--insert-at N`
+is given, which shifts every existing rule at or after N down one first
+(highest first, so none collide mid-move), then creates the new rule at N;
+it overrides any `priority`/`evaluationOrder` already in `--body-file`. N is
+1-999 (the server's order range); a rule already at 999 cannot be shifted
+down. A failure part-way through names exactly which rules already shifted
+(nothing is rolled back).
 Use JSON files for oneof actions, custom
 finding targets, and nested rules; the commands insert positional IDs into the
 request. `findings create-task` accepts an optional `--policy-id`, looked up first (no
@@ -2541,8 +2549,8 @@ user can request, derived from the access profiles they belong to.
 ```sh
 c1i access-profiles list [--page-size N] [--page-token TOKEN] [--limit N]
 c1i access-profiles get <access-profile-id>
-c1i access-profiles create --display-name <name> [--description <text>] [--published] [--visible-to-everyone] [--request-bundle] [--enrollment-behavior bypass|enforce] [--unenrollment-behavior leave-access-as-is|revoke-all|revoke-unjustified] [--unenrollment-entitlement-behavior bypass|enforce]
-c1i access-profiles update <access-profile-id> [--display-name <name>] [--description <text>] [--published] [--visible-to-everyone] [--request-bundle] [--enrollment-behavior bypass|enforce] [--unenrollment-behavior leave-access-as-is|revoke-all|revoke-unjustified] [--unenrollment-entitlement-behavior bypass|enforce]
+c1i access-profiles create --display-name <name> [--description <text>] [--type birthright|catalog|hybrid] [--published] [--visible-to-everyone] [--request-bundle] [--enrollment-behavior bypass|enforce] [--unenrollment-behavior leave-access-as-is|revoke-all|revoke-unjustified] [--unenrollment-entitlement-behavior bypass|enforce]
+c1i access-profiles update <access-profile-id> [--display-name <name>] [--description <text>] [--type birthright|catalog|hybrid] [--published] [--visible-to-everyone] [--request-bundle] [--enrollment-behavior bypass|enforce] [--unenrollment-behavior leave-access-as-is|revoke-all|revoke-unjustified] [--unenrollment-entitlement-behavior bypass|enforce]
 c1i access-profiles delete <access-profile-id>
 
 c1i access-profiles requestable-entitlements list <access-profile-id> [--page-size N] [--page-token TOKEN] [--limit N]
@@ -2568,6 +2576,26 @@ omitted unless explicitly passed; explicit `false` still reaches the API.
 `update` derives its field mask from the flags supplied, so an explicit
 `--description ""` clears it while omitted fields remain untouched. Behavior
 flags accept short values shown above or the full `REQUEST_CATALOG_*` API enum.
+
+`--type` sets the access profile type: `catalog` (Catalog in the UI),
+`birthright` or `role` (displayed as Role; `role` is an alias), or `hybrid`
+(the create default when omitted; update leaves the stored type unchanged).
+`unspecified` is create-only (it means the server default); update accepts only
+the three named types. Your tenant must have
+access profile types enabled. Birthright profiles do not support entitlement
+requests or profile membership requests: the server returns
+`400 "access profile type Birthright does not support entitlement request
+settings"` for a true `--published`, and `400 "access profile type Birthright
+does not support profile membership requests"` for a true `--request-bundle`;
+c1i rejects both client-side (exit 2) when `--type birthright` is in the same
+request. A true `--request-bundle` also requires a hybrid profile: the server
+refuses it on catalog profiles too. Enrollment and unenrollment behavior flags
+are accepted on Birthright. Changing a published profile to `--type birthright`
+returns `400 "turn off requests before changing the profile type to Birthright"`;
+unpublish the profile first. A profile with profile membership requests enabled
+(`requestBundle`) must have `--request-bundle=false` applied in a separate
+update before changing to birthright; the server returns `400 "turn off profile
+membership requests before changing the profile type"`.
 
 `delete` is a soft delete (see [Soft delete](#soft-delete)).
 
@@ -2968,6 +2996,52 @@ both together must both match. The search index lags writes: a new webhook was
 missing from an unfiltered search for a few seconds, and a deleted one may
 still be found briefly, so use `list`/`get` for the current state.
 
+### Decoys
+
+Decoys are planted honey-credentials (honeytokens): fake credentials that
+exist only to be stolen, which raise a Finding the moment anything tries to
+use them.
+
+```sh
+c1i decoys list [--page-size N] [--page-token TOKEN] [--limit N]
+c1i decoys get <decoy-id>
+c1i decoys search [--query TEXT] [--kind KIND]... [--status active|disabled]... [--has-been-used] [--page-size N] [--page-token TOKEN] [--limit N]
+c1i decoys create --display-name NAME --user-client-credential-user-id <user-id> [--description TEXT] [--annotation key=value]...
+c1i decoys create --display-name NAME --access-token-subject-user-id <user-id> [--access-token-expires 1h]
+c1i decoys create --display-name NAME --connector-client
+c1i decoys create --display-name NAME --workload-fed-provider-id <provider-id> --workload-fed-condition 'claims.sub == "x"' --workload-fed-service-principal-user-id <user-id>
+c1i decoys update <decoy-id> [--display-name NAME] [--description TEXT] [--disabled] [--annotation key=value]...
+c1i decoys rotate <decoy-id>
+c1i decoys delete <decoy-id>
+```
+
+`create` takes exactly one selector flag, which picks the decoy's kind:
+`--user-client-credential-user-id` (a client-credential decoy under an
+existing HUMAN/SERVICE user), `--access-token-subject-user-id` (a session
+access-token decoy, `--access-token-expires` sets its lifetime),
+`--connector-client` (a connector-shaped credential, no further flags), or
+`--workload-fed-provider-id` (a workload-federation-trust decoy, requiring both
+`--workload-fed-condition` and `--workload-fed-service-principal-user-id`).
+`--display-name` is required unless `--body-file` supplies one. None, or more
+than one, selector exits `2`. A complete request body may be passed with
+`--body-file` instead, mutually exclusive with every flag above; it is sent
+verbatim, and the flag form's user-id lookup does not apply to ids inside it.
+
+`create` and `rotate` are the only place the vended secret appears: under
+`.material`, shaped by kind (`.material.clientCredential.clientSecret`,
+`.material.accessToken.accessToken`, or
+`.material.workloadFederation.workloadFederationTrustId`, which has no
+server-vended secret). It cannot be read again; run `decoys rotate` for a
+fresh one, except for a workload-federation decoy, which has no server-vended
+secret and cannot be rotated. `decoys get`/`list`/`search` never show it.
+
+`update`'s `--annotation key=value` (repeatable) follows the server's own
+per-key PATCH semantics: a key you pass overwrites that key, an omitted key
+stays, and `key=` (an empty value) deletes it. `search`'s `--kind` and
+`--status` are each repeatable and OR within themselves; `--has-been-used`
+filters to decoys that have fired at least once (there is no "never used"
+filter).
+
 ### Hooks
 
 Hooks are customer-configured interception points for tool calls: an event
@@ -3180,6 +3254,7 @@ c1i docs endpoints --filter task
 
 # Show full request/response schema for an endpoint
 c1i docs endpoint /api/v1/search/tasks
+c1i docs endpoint /api/v1/search/tasks --method post
 
 # Dump the raw OpenAPI spec
 c1i docs openapi
@@ -3201,6 +3276,8 @@ version and family/command/leaf counts; `--json` carries them too, plus full
 paths and aliases. `-o/--output` writes to a file.
 
 `docs openapi`, `docs endpoints`, and `docs endpoint` use the current public API contract at `https://www.c1.ai/api/openapi.yaml`, including MCP server, tool, and toolset operations. The spec is cached for 24 hours at `~/.c1i/cache/api-openapi.yaml`; fetch failures fall back to that cache, however old, with a one-line warning on stderr naming its age. A response over 32 MiB counts as a failed fetch. With a cache to fall back on, a fetch makes one attempt unless you set `--max-retries` or `C1I_MAX_RETRIES`. With no cache, a failed fetch exits `4` for a `404`, `5` for a `429`, `6` for a `5xx`, and `8` for anything else, such as an unreachable host, a refused redirect or a redirect loop.
+
+`docs endpoint --method get|post|put|patch|delete` (case-insensitive) scopes the schema to one HTTP method instead of every method the path defines, keeping the path's shared parameters and other path-level metadata. An unknown value exits `2` and lists the accepted methods; a supported method the path doesn't define exits `2` and lists the methods it does define.
 
 `docs search` and `docs page` send your query to a third-party documentation
 search API (`api.mintlify.com`), not to the C1 API. The docs site is
