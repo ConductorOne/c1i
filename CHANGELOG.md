@@ -19,7 +19,9 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   requires a hybrid profile; the server refuses it on catalog profiles.
   Enrollment and unenrollment behavior flags are accepted on Birthright.
   Changing a published profile to `--type birthright` returns `400 "turn off
-  requests before changing the profile type to Birthright"`.
+  requests before changing the profile type to Birthright"`. A profile with
+  profile membership requests enabled (`requestBundle`) must have
+  `--request-bundle=false` applied in a separate update first.
 
 ## [0.12.0] - 2026-11-20
 

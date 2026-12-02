@@ -2584,7 +2584,10 @@ request. A true `--request-bundle` also requires a hybrid profile: the server
 refuses it on catalog profiles too. Enrollment and unenrollment behavior flags
 are accepted on Birthright. Changing a published profile to `--type birthright`
 returns `400 "turn off requests before changing the profile type to Birthright"`;
-unpublish the profile first.
+unpublish the profile first. A profile with profile membership requests enabled
+(`requestBundle`) must have `--request-bundle=false` applied in a separate
+update before changing to birthright; the server returns `400 "turn off profile
+membership requests before changing the profile type"`.
 
 `delete` is a soft delete (see [Soft delete](#soft-delete)).
 
