@@ -2973,7 +2973,7 @@ use them.
 ```sh
 c1i decoys list [--page-size N] [--page-token TOKEN] [--limit N]
 c1i decoys get <decoy-id>
-c1i decoys search [--query TEXT] [--kind KIND]... [--status active|disabled]... [--annotation-key KEY]... [--has-been-used]
+c1i decoys search [--query TEXT] [--kind KIND]... [--status active|disabled]... [--has-been-used]
 c1i decoys create --user-client-credential-user-id <user-id> [--display-name NAME] [--description TEXT] [--annotation key=value]...
 c1i decoys create --access-token-subject-user-id <user-id> [--access-token-expires 1h]
 c1i decoys create --connector-client
@@ -3003,8 +3003,7 @@ fresh one. `decoys get`/`list`/`search` never show it.
 `update`'s `--annotation key=value` (repeatable) follows the server's own
 per-key PATCH semantics: a key you pass overwrites that key, an omitted key
 stays, and `key=` (an empty value) deletes it. `search`'s `--kind` and
-`--status` are each repeatable and OR within themselves; `--annotation-key`
-matches a decoy carrying at least one of the given keys; `--has-been-used`
+`--status` are each repeatable and OR within themselves; `--has-been-used`
 filters to decoys that have fired at least once (there is no "never used"
 filter).
 

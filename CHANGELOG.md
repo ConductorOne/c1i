@@ -15,8 +15,8 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `rotate` are the only place the vended secret appears, under `.material`,
   exactly once; it cannot be read again. `update`'s `--annotation key=value`
   follows the server's per-key PATCH semantics (overwrite, leave unchanged,
-  or delete with `key=`); `search` filters by `--kind`, `--status`,
-  `--annotation-key`, and `--has-been-used`.
+  or delete with `key=`); `search` filters by `--kind`, `--status`, and
+  `--has-been-used`.
 
 ## [0.12.0] - 2026-11-20
 

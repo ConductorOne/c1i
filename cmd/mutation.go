@@ -673,10 +673,12 @@ func previewProbeIfDryRun(cmd *cobra.Command, baseURL, path string, body map[str
 }
 
 // maskValue reports whether the value under key k (folded sk) is a credential.
-// An object under an auth-arm key or a "credential(s)" key is a container, not
-// a payload: it is recursed into so its own credential fields are masked.
+// An object under an auth-arm key, a "credential(s)" key, or a decoy create arm
+// (which names ids and lifetimes, not secrets) is a container, not a payload:
+// it is recursed into so its own credential fields are masked.
 func maskValue(k, sk string, v any) bool {
-	container := authArmKeys[sk] || sk == "credential" || sk == "credentials"
+	container := authArmKeys[sk] || sk == "credential" || sk == "credentials" ||
+		sk == "accesstoken" || sk == "userclientcredential"
 	if isScalar(v) {
 		return authArmKeys[sk] || redact.IsSecretKey(k)
 	}

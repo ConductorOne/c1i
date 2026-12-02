@@ -106,6 +106,8 @@ func liveRefBody(r *http.Request) (body string, ok bool) {
 		return `{"role":{"id":` + q(seg[2]) + `,"deletedAt":null}}`, true
 	case len(seg) == 2 && seg[0] == "service_principals":
 		return `{"servicePrincipal":{"id":` + q(seg[1]) + `}}`, true
+	case len(seg) == 2 && seg[0] == "decoys":
+		return `{"decoy":{"id":` + q(seg[1]) + `,"displayName":"zz-decoy-a"}}`, true
 	}
 	return "", false
 }

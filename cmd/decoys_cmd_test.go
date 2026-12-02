@@ -144,13 +144,74 @@ func TestDecoysCreateBodyFileSentVerbatim(t *testing.T) {
 	}
 }
 
+// --connector-client=false is not a selector: it must not mint a connector
+// decoy, block another kind, or conflict with --body-file.
+func TestDecoysCreateConnectorFalseIsNotASelector(t *testing.T) {
+	withCatalogDryRun(t, false)
+	srv, reqs := webhooksServer(t, tblDecoy)
+	_, err := runWebhookCmd(t, srv, decoysCreateCmd, nil, map[string]string{"connector-client": "false"})
+	if code := exitCode(err); code != exitUsage {
+		t.Errorf("exit = %d, want %d (err: %v)", code, exitUsage, err)
+	}
+	if len(*reqs) != 0 {
+		t.Errorf("sent %d request(s), want none", len(*reqs))
+	}
+
+	srv, reqs = webhooksServer(t, tblDecoy)
+	if _, err := runWebhookCmd(t, srv, decoysCreateCmd, nil, map[string]string{
+		"connector-client":             "false",
+		"access-token-subject-user-id": "u-2",
+	}); err != nil {
+		t.Fatalf("RunE: %v", err)
+	}
+	if len(*reqs) != 2 {
+		t.Fatalf("requests = %d, want 2 (user pre-read + write)", len(*reqs))
+	}
+	want := map[string]any{"accessToken": map[string]any{"subjectUserId": "u-2"}}
+	if got := (*reqs)[1].body; !reflect.DeepEqual(got, want) {
+		t.Errorf("body = %#v, want %#v", got, want)
+	}
+
+	srv, reqs = webhooksServer(t, tblDecoy)
+	if _, err := runWebhookCmd(t, srv, decoysCreateCmd, nil, map[string]string{
+		"body-file":        mustWriteTempJSON(t, `{"connectorClient":{}}`),
+		"connector-client": "false",
+	}); err != nil {
+		t.Fatalf("RunE: %v", err)
+	}
+	if len(*reqs) != 1 || (*reqs)[0].path != "/api/v1/decoys" {
+		t.Errorf("requests = %#v, want one body-file POST", *reqs)
+	}
+}
+
+// The access-token create arm carries ids and a lifetime, not a secret: the
+// dry-run preview must show them instead of masking the whole arm.
+func TestDecoysCreateAccessTokenDryRunShowsFields(t *testing.T) {
+	withCatalogDryRun(t, true)
+	srv, _ := webhooksServer(t, tblDecoy)
+	out, err := runWebhookCmd(t, srv, decoysCreateCmd, nil, map[string]string{
+		"access-token-subject-user-id": "u-2",
+		"access-token-expires":         "1h",
+	})
+	if err != nil {
+		t.Fatalf("RunE: %v", err)
+	}
+	if !strings.Contains(out, `"subjectUserId": "u-2"`) || !strings.Contains(out, `"expiresIn": "3600s"`) {
+		t.Errorf("preview = %s, want the access-token arm's fields", out)
+	}
+	if strings.Contains(out, "[redacted]") {
+		t.Errorf("preview masked a non-secret arm: %s", out)
+	}
+}
+
 func TestDecoysUpdateMask(t *testing.T) {
 	withCatalogDryRun(t, false)
 	cases := []struct {
-		name  string
-		flags map[string]string
-		decoy map[string]any
-		mask  string
+		name     string
+		flags    map[string]string
+		decoy    map[string]any
+		mask     string
+		preReads int
 	}{
 		{
 			name:  "display name and disabled",
@@ -159,10 +220,18 @@ func TestDecoysUpdateMask(t *testing.T) {
 			mask:  "displayName,disabled",
 		},
 		{
-			name:  "annotation overwrite and delete",
-			flags: map[string]string{"annotation": "env=prod", "description": ""},
-			decoy: map[string]any{"id": "d-1", "description": "", "annotations": map[string]any{"env": "prod"}},
-			mask:  "description,annotations",
+			name:     "annotation overwrite and delete",
+			flags:    map[string]string{"annotation": "env=prod", "description": ""},
+			decoy:    map[string]any{"id": "d-1", "displayName": "zz-decoy-a", "description": "", "annotations": map[string]any{"env": "prod"}},
+			mask:     "description,annotations",
+			preReads: 1,
+		},
+		{
+			name:     "disabled only reads the stored display name",
+			flags:    map[string]string{"disabled": "true"},
+			decoy:    map[string]any{"id": "d-1", "displayName": "zz-decoy-a", "disabled": true},
+			mask:     "disabled",
+			preReads: 1,
 		},
 	}
 	for _, tc := range cases {
@@ -171,10 +240,15 @@ func TestDecoysUpdateMask(t *testing.T) {
 			if _, err := runWebhookCmd(t, srv, decoysUpdateCmd, []string{"d-1"}, tc.flags); err != nil {
 				t.Fatalf("RunE: %v", err)
 			}
-			if len(*reqs) != 1 {
-				t.Fatalf("requests = %d, want 1", len(*reqs))
+			if len(*reqs) != 1+tc.preReads {
+				t.Fatalf("requests = %d, want %d", len(*reqs), 1+tc.preReads)
 			}
-			got := (*reqs)[0]
+			if tc.preReads == 1 {
+				if got := (*reqs)[0]; got.method != http.MethodGet || got.path != "/api/v1/decoys/d-1" {
+					t.Errorf("pre-read = %s %s", got.method, got.path)
+				}
+			}
+			got := (*reqs)[len(*reqs)-1]
 			if got.method != http.MethodPatch || got.path != "/api/v1/decoys/d-1" {
 				t.Errorf("request = %s %s", got.method, got.path)
 			}
@@ -265,7 +339,6 @@ func TestDecoysSearchBody(t *testing.T) {
 		"query", "zz",
 		"kind", "user-client-credential",
 		"status", "active",
-		"annotation-key", "env",
 		"has-been-used", "true",
 	)
 	if err != nil {
@@ -275,12 +348,11 @@ func TestDecoysSearchBody(t *testing.T) {
 		t.Fatalf("requests = %#v", *reqs)
 	}
 	want := map[string]any{
-		"query":          "zz",
-		"kinds":          []any{"DECOY_KIND_USER_CLIENT_CREDENTIAL"},
-		"statuses":       []any{"DECOY_STATUS_FILTER_ACTIVE"},
-		"annotationKeys": []any{"env"},
-		"hasBeenUsed":    true,
-		"pageSize":       float64(50),
+		"query":       "zz",
+		"kinds":       []any{"DECOY_KIND_USER_CLIENT_CREDENTIAL"},
+		"statuses":    []any{"DECOY_STATUS_FILTER_ACTIVE"},
+		"hasBeenUsed": true,
+		"pageSize":    float64(50),
 	}
 	if got := (*reqs)[0].body; !reflect.DeepEqual(got, want) {
 		t.Errorf("body = %#v\nwant %#v", got, want)

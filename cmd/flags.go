@@ -247,6 +247,21 @@ func flagGiven(cmd *cobra.Command, name string) bool {
 	return true
 }
 
+// flagOn reports whether a flag is effectively on. A non-bool flag counts as
+// on when it was given; a bool counts only when its value is true, so
+// --selector=false does not select a branch.
+func flagOn(cmd *cobra.Command, name string) bool {
+	f := cmd.Flags().Lookup(name)
+	if f == nil {
+		f = cmd.PersistentFlags().Lookup(name)
+	}
+	if f == nil || f.Value.Type() != "bool" {
+		return true
+	}
+	on, _ := cmd.Flags().GetBool(name)
+	return on
+}
+
 // annotateRequired appends "(required)" to each named flag's usage WITHOUT
 // enabling cobra's pre-run required-flag validation. Use it when the command,
 // not cobra, enforces presence in RunE (via requireNonEmpty or its own check),

@@ -89,7 +89,7 @@ func decoyCreateFlagNames() []string {
 func buildDecoyCreateBody(cmd *cobra.Command) (map[string]any, error) {
 	if flagGiven(cmd, "body-file") {
 		for _, n := range decoyCreateFlagNames() {
-			if flagGiven(cmd, n) {
+			if flagGiven(cmd, n) && flagOn(cmd, n) {
 				return nil, &usageError{fmt.Errorf("--body-file is mutually exclusive with --%s", n)}
 			}
 		}
@@ -132,7 +132,7 @@ const decoySelectorHint = "--user-client-credential-user-id, --access-token-subj
 func buildDecoyCreateInput(cmd *cobra.Command) (map[string]any, error) {
 	var set []string
 	for _, n := range decoySelectorFlags {
-		if flagGiven(cmd, n) {
+		if flagGiven(cmd, n) && flagOn(cmd, n) {
 			set = append(set, "--"+n)
 		}
 	}
@@ -160,7 +160,7 @@ func buildDecoyCreateInput(cmd *cobra.Command) (map[string]any, error) {
 			at["expiresIn"] = v
 		}
 		return map[string]any{"accessToken": at}, nil
-	case flagGiven(cmd, "connector-client"):
+	case flagGiven(cmd, "connector-client") && flagOn(cmd, "connector-client"):
 		if err := refuseOtherCompanions(cmd, "access-token-expires", "workload-fed-condition", "workload-fed-service-principal-user-id"); err != nil {
 			return nil, err
 		}
@@ -202,7 +202,7 @@ func init() {
 	addRepeatableStringFlag(c, "annotation", decoyAnnotationFlagUsage)
 	f.String("user-client-credential-user-id", "", "Existing User ID to plant a client-credential decoy under (must be typ=HUMAN or typ=SERVICE)")
 	f.String("access-token-subject-user-id", "", "Existing User ID whose subject claim the access-token decoy references")
-	addProtoDurationFlag(c, "access-token-expires", "Lifetime of the access-token decoy as a protobuf duration (3600s) or a Go duration (1h), sent in seconds; requires --access-token-subject-user-id")
+	addProtoDurationFlag(c, "access-token-expires", "Lifetime of the access-token decoy as a protobuf duration (3600s) or a Go duration (1h), sent as a duration string; requires --access-token-subject-user-id")
 	f.Bool("connector-client", false, "Plant a connector-shaped credential decoy; the server allocates its placement")
 	f.String("workload-fed-provider-id", "", "Existing WorkloadFederationProvider ID to bind the decoy Trust under")
 	f.String("workload-fed-condition", "", "CEL boolean evaluated against the presented JWT's claims map (required with --workload-fed-provider-id), e.g. claims.sub.startsWith(\"repo:acme/fake-infra:\")")
