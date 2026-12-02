@@ -234,3 +234,34 @@ func TestValidateBlankFlagsRejectsWhitespace(t *testing.T) {
 		}
 	}
 }
+
+func TestFlagOn(t *testing.T) {
+	cmd := &cobra.Command{Use: "test"}
+	cmd.Flags().Bool("b", false, "")
+	cmd.Flags().String("s", "", "")
+
+	if flagOn(cmd, "missing") {
+		t.Error("missing flag should be off")
+	}
+	if flagOn(cmd, "b") {
+		t.Error("unset bool should be off")
+	}
+	if err := cmd.Flags().Set("b", "false"); err != nil {
+		t.Fatal(err)
+	}
+	if flagOn(cmd, "b") {
+		t.Error("explicit false bool should be off")
+	}
+	if err := cmd.Flags().Set("b", "true"); err != nil {
+		t.Fatal(err)
+	}
+	if !flagOn(cmd, "b") {
+		t.Error("true bool should be on")
+	}
+	if err := cmd.Flags().Set("s", "x"); err != nil {
+		t.Fatal(err)
+	}
+	if !flagOn(cmd, "s") {
+		t.Error("given string flag should be on")
+	}
+}

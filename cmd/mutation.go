@@ -722,7 +722,9 @@ func redactSecrets(v any) any {
 // previewArmFields are the non-secret create-arm fields a dry-run preview may
 // show. The arm key itself is secret-named (it ends in token/credential), and
 // --body-file is verbatim, so every other key under it is masked rather than
-// printed just because its parent looks like a decoy input.
+// printed just because its parent looks like a decoy input. These names are
+// secret-shaped, so a non-decoy body that uses one is conservatively reduced
+// to the same allow-list rather than printed.
 var previewArmFields = map[string]map[string]bool{
 	"accesstoken":          {"subjectuserid": true, "expiresin": true},
 	"userclientcredential": {"userid": true},

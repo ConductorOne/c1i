@@ -131,6 +131,16 @@ func TestDecoysCreateBodyFileSentVerbatim(t *testing.T) {
 		t.Errorf("body = %#v\nwant %#v", got, want)
 	}
 
+	srv3, reqs3 := webhooksServer(t, tblDecoy)
+	if _, err := runWebhookCmd(t, srv3, decoysCreateCmd, nil, map[string]string{
+		"body-file": writeTempJSON(t, "body.json", `{"connectorClient":{}}`),
+	}); err != nil {
+		t.Fatalf("body-file without displayName should be sent verbatim: %v", err)
+	}
+	if got := (*reqs3)[0].body; !reflect.DeepEqual(got, map[string]any{"connectorClient": map[string]any{}}) {
+		t.Errorf("verbatim body = %#v", got)
+	}
+
 	srv2, reqs2 := webhooksServer(t, tblDecoy)
 	_, err := runWebhookCmd(t, srv2, decoysCreateCmd, nil, map[string]string{
 		"body-file":        writeTempJSON(t, "body.json", `{"displayName":"zz","connectorClient":{}}`),
