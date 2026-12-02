@@ -13,6 +13,7 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `{"cel":{"expression":"<CEL>"}}`. `cel` and `entitlements` are mutually
   exclusive alternatives for the required conditions; exactly one is required.
   A bare-string `cel`, an empty `expression`, or both fields together exits `2`.
+  The tenant must have the bundle-automation CEL feature enabled.
 
 ## [0.12.0] - 2026-11-20
 

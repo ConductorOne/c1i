@@ -19,7 +19,8 @@ and cel. entitlements contains entitlementRefs (an array of objects with exactly
 appId and id). cel is a conditions object with a non-empty expression string:
 {"cel":{"expression":"<CEL>"}}. entitlements and cel are the two alternatives
 for the required conditions: pass exactly one. To disable via entitlements, pass
-an empty entitlementRefs list ({"entitlementRefs":[]}).
+{"entitlements":{"entitlementRefs":[]}}. The tenant must have the bundle-
+automation CEL feature enabled before the server accepts a cel condition.
 Run optionally takes --refs-file with the entitlement reference array.`,
 }
 
@@ -177,7 +178,7 @@ func validateBundleAutomationBody(body map[string]any) error {
 		}
 	}
 	if entValue == nil && celValue == nil {
-		return &usageError{fmt.Errorf("entitlements or cel is required: the server requires conditions to create or set bundle automation (pass {\"entitlementRefs\":[]} for no entitlements)")}
+		return &usageError{fmt.Errorf("entitlements or cel is required: the server requires conditions to create or set bundle automation (pass {\"entitlements\":{\"entitlementRefs\":[]}} for no entitlements)")}
 	}
 	if entValue != nil && celValue != nil {
 		return &usageError{fmt.Errorf("entitlements and cel are mutually exclusive: the server accepts exactly one conditions field")}

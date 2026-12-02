@@ -190,6 +190,7 @@ func TestBundleAutomationBodyFileValidatesPublishedRequestFields(t *testing.T) {
 			}`,
 		},
 		{name: "reject null body", body: `null`, wantErr: "JSON object"},
+		{name: "reject bare entitlementRefs", body: `{"entitlementRefs":[]}`, wantErr: "unsupported bundle automation field"},
 		{
 			name: "accept cel expression object",
 			body: `{"cel":{"expression":"size(direct_groups) > 0"}}`,

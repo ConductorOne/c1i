@@ -2605,8 +2605,9 @@ and sends `createTasks`, `disableCircuitBreaker`, `enabled`, `entitlements`, and
 non-empty expression string: `{"cel":{"expression":"<CEL>"}}`. `entitlements`
 and `cel` are the two alternatives for the required conditions; pass exactly one
 (the server refuses a body without conditions, and rejects both together). Pass
-`{"entitlementRefs":[]}` to disable via entitlements (exit 2 client-side if
-neither is present). `run --refs-file` takes that entitlement reference array
+`{"entitlements":{"entitlementRefs":[]}}` to disable via entitlements (exit 2
+client-side if neither is present). The tenant must have the bundle-automation
+CEL feature enabled before the server accepts a `cel` condition. `run --refs-file` takes that entitlement reference array
 and limits a run to those references.
 
 `access-profiles list` rows do **not** carry a member count: the list endpoint reports
