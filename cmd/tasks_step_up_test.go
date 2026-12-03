@@ -191,3 +191,42 @@ func TestPlainApproveTreatsARedirectAsPending(t *testing.T) {
 		t.Errorf("stderr = %q, want the redirect URL", r.stderr)
 	}
 }
+
+// A server-sourced numericId reaches the printed URL: it must stay one
+// escaped path segment and print no control characters.
+func TestApproveEscapesAHostileTaskURL(t *testing.T) {
+	t.Setenv("C1I_URL", mutTestURL)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodGet {
+			_, _ = w.Write([]byte(`{"taskView":{"task":{"id":"` + stepUpTaskID + `","numericId":"../x?y#\u001b[2J","state":"open","policy":{"current":{"id":"` + stepUpStepID + `","approval":{}}}}}}`))
+			return
+		}
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(stepUpRefusal))
+	}))
+	t.Cleanup(srv.Close)
+	r := runMutationCLI(t, srv, 0, nil, "tasks", "approve", stepUpTaskID)
+	if r.exit != exitError {
+		t.Fatalf("exit = %d (%v), want %d", r.exit, r.err, exitError)
+	}
+	if strings.ContainsRune(r.stderr, 0x1b) {
+		t.Errorf("stderr = %q, prints a raw control character", r.stderr)
+	}
+	if !strings.Contains(r.stderr, "/task/..%2Fx%3Fy%23%1B%5B2J") {
+		t.Errorf("stderr = %q, want the id as one escaped path segment", r.stderr)
+	}
+}
+
+func TestTaskWebURLEscapesTheSegment(t *testing.T) {
+	tests := []struct{ body, id, want string }{
+		{`{}`, "a/b c", "https://t.example/task/a%2Fb%20c"},
+		{`{}`, "..", "https://t.example/task/%2E%2E"},
+		{`{"taskView":{"task":{"numericId":"."}}}`, "x", "https://t.example/task/%2E"},
+	}
+	for _, tt := range tests {
+		if got := taskWebURL("https://t.example", []byte(tt.body), tt.id); got != tt.want {
+			t.Errorf("taskWebURL(%s, %q) = %q, want %q", tt.body, tt.id, got, tt.want)
+		}
+	}
+}

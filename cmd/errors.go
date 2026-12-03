@@ -78,7 +78,7 @@ type stepUpRequiredError struct {
 func (e *stepUpRequiredError) Error() string {
 	where := "the task page in C1.ai"
 	if e.taskURL != "" {
-		where = e.taskURL
+		where = printable(e.taskURL)
 	}
 	retry := "c1i tasks approve " + printable(e.taskID)
 	if e.policyStepID != "" {

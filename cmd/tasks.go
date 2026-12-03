@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"strings"
 
 	"github.com/ConductorOne/c1i/internal/client"
@@ -241,9 +242,15 @@ func taskWebURL(baseURL string, data []byte, taskID string) string {
 		}
 	}
 	if numeric == "" || numeric == "0" {
-		// The SPA accepts the canonical API id too (verified against c1dev);
-		// without a numeric id, link the id the caller used.
+		// The task page accepts the canonical API id too; without a numeric
+		// id, link the id the caller used.
 		numeric = taskID
 	}
-	return strings.TrimRight(baseURL, "/") + "/task/" + numeric
+	// Both ids are untrusted: keep each one path segment, and a dot segment
+	// from resolving away.
+	segment := url.PathEscape(numeric)
+	if segment == "." || segment == ".." {
+		segment = strings.ReplaceAll(segment, ".", "%2E")
+	}
+	return strings.TrimRight(baseURL, "/") + "/task/" + segment
 }
