@@ -1684,7 +1684,7 @@ c1i automations update <automation-id> --body-file automation.json --update-mask
 c1i automations delete <automation-id>
 c1i automations create --display-name NAME [--description TEXT] [--enabled[=false]] [--steps-file steps.json] [--triggers-file triggers.json]
 c1i automations create --body-file automation.json
-c1i automations execute <automation-id> [--context-file context.json] [--wait [--wait-timeout 4m]]
+c1i automations execute <automation-id> [--context-file context.json | --body-file request.json] [--wait [--wait-timeout 4m]]
 c1i automations circuit-breaker clear <automation-id> [--decision run|cancel] [--reason TEXT]
 c1i automations circuit-breaker resolve-paused <automation-id> --decision run|cancel [--reason TEXT]
 c1i automations cancel-pending <automation-id> [--reason TEXT]
@@ -1727,7 +1727,9 @@ spelling, `--steps-file` or `--body-file`) before sending anything,
 by CreateRevokeTasksV2") rather than running them.
 
 `automations execute` prints `{"executionId": "..."}`; `--context-file` is a
-JSON object sent as the execution's context. `--wait` polls
+JSON object sent as the execution's context. `--body-file` instead sends the
+full request verbatim (`{"context":{"context":{...}}}`); giving both exits
+`2`. `--wait` polls
 `automations executions get` until the execution ends, printing the id first and
 progress on stderr. An execution that ends in `AUTOMATION_EXECUTION_STATE_ERROR`
 or `_TERMINATE`, or is paused by the circuit breaker, exits `1` with an error

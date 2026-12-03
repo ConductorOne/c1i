@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"time"
@@ -31,7 +32,10 @@ Read the execution with "automations executions get <execution-id>"; stop it
 with "automations executions terminate <execution-id>".
 
 --context-file is a JSON object sent as the execution's context (the request's
-context.context), the values the automation's steps read.
+context.context), the values the automation's steps read. --body-file is the
+full ExecuteAutomation request, sent verbatim like every other --body-file, so
+a context there goes under {"context":{"context":{...}}}. The two are
+mutually exclusive.
 
 --wait polls "automations executions get" until the execution ends. The
 executionId is printed as soon as the execution is accepted; progress goes to
@@ -50,7 +54,15 @@ Example:
 			return err
 		}
 		body := map[string]any{}
-		if path := mustGetString(cmd, "context-file"); path != "" {
+		if flagGiven(cmd, "body-file") {
+			if flagGiven(cmd, "context-file") {
+				return &usageError{errors.New("--body-file is mutually exclusive with --context-file")}
+			}
+			body, err = readJSONFile[map[string]any](cmd, "body-file", mustGetString(cmd, "body-file"))
+			if err != nil {
+				return err
+			}
+		} else if path := mustGetString(cmd, "context-file"); path != "" {
 			ctxObj, err := readJSONFile[map[string]any](cmd, "context-file", path)
 			if err != nil {
 				return err
@@ -109,9 +121,8 @@ func executionDoneWaitOp(c *client.Client, id string, timeout time.Duration) wai
 
 func init() {
 	f := automationsExecuteCmd.Flags()
-	p := f.String("context-file", "", "JSON object sent as the execution's context (file, or \"-\" for stdin)")
-	f.StringVar(p, "body-file", "", "") // hidden alias for --context-file
-	_ = f.MarkHidden("body-file")
+	f.String("context-file", "", "JSON object sent as the execution's context (file, or \"-\" for stdin)")
+	f.String("body-file", "", "Full ExecuteAutomation request JSON object, sent verbatim (file, or \"-\" for stdin); mutually exclusive with --context-file")
 	addWaitFlags(automationsExecuteCmd, "GET /api/v1/automation_executions/{id} until the execution ends", 4*time.Minute)
 	markMutating(automationsExecuteCmd)
 	automationsCmd.AddCommand(automationsExecuteCmd)
