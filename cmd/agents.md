@@ -62,7 +62,8 @@ too unless `--keep-previous` is given (a failed revoke there only warns).
 `c1i auth logout` revokes the personal client c1i created and then removes the
 stored credential; if the revoke fails it removes nothing and exits with the
 API error's code (for example 3 or 6), so rerun it, or revoke the client in C1.ai and
-then log out. A credential C1.ai no longer accepts is removed with a note. `c1i auth status` reports
+then log out. A credential C1.ai no longer accepts (token request 401 or 400
+`invalid_client`, or a call 401) is removed with a note. `c1i auth status` reports
 the credential class and expiry. `C1I_REFUSE_FILE_CREDENTIAL=1` makes a
 missing OS keyring an error instead of falling back to a 0600 file.
 `c1i auth login` to authenticate; then `c1i auth whoami` before doing

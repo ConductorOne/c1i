@@ -99,18 +99,24 @@ func TestLogoutKeepsCredentialWhenRevokeFails(t *testing.T) {
 }
 
 // tokenRejected fails every request the way a client_credentials grant
-// refused with status does.
-type tokenRejected struct{ status int }
-
-func (r tokenRejected) RoundTrip(*http.Request) (*http.Response, error) {
-	return nil, &tokensource.TokenError{StatusCode: r.status}
+// answered with status and body does.
+type tokenRejected struct {
+	status int
+	body   string
 }
 
-func stubTokenRejected(t *testing.T, status int) {
+func (r tokenRejected) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, tokensource.ParseTokenError(r.status, []byte(r.body))
+}
+
+// deletedClientBody is C1's answer to a token request from a deleted client.
+const deletedClientBody = `{"error":"invalid_client","error_description":"client authentication failed (16)","error_details":{"code":16,"message":"client authentication failed"}}`
+
+func stubTokenRejected(t *testing.T, status int, body string) {
 	t.Helper()
 	orig := newCredentialClient
 	newCredentialClient = func(_ *cobra.Command, _, _, _ string) (*client.Client, error) {
-		return client.NewForTesting(p0TestBase, &http.Client{Transport: tokenRejected{status}}, client.WithMaxRetries(0)), nil
+		return client.NewForTesting(p0TestBase, &http.Client{Transport: tokenRejected{status, body}}, client.WithMaxRetries(0)), nil
 	}
 	t.Cleanup(func() { newCredentialClient = orig })
 }
@@ -123,7 +129,8 @@ func TestLogoutRemovesAnAlreadyInvalidCredential(t *testing.T) {
 		{"read 401", func(t *testing.T) {
 			stubLogoutServer(t, 401, `{"code":16,"message":"unauthenticated"}`, 200)
 		}},
-		{"token rejected 401", func(t *testing.T) { stubTokenRejected(t, http.StatusUnauthorized) }},
+		{"token rejected 401", func(t *testing.T) { stubTokenRejected(t, http.StatusUnauthorized, "") }},
+		{"token 400 invalid_client", func(t *testing.T) { stubTokenRejected(t, http.StatusBadRequest, deletedClientBody) }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -255,13 +262,25 @@ func TestStoredIdentitiesFailsOnAnUnreadableStore(t *testing.T) {
 	}
 }
 
-// A 400 or 403 from the token endpoint (a WAF, an IP allow-list,
-// invalid_scope) says nothing about whether the client is still live.
+// A 403, or a 400 other than invalid_client (a WAF, an IP allow-list,
+// invalid_scope), says nothing about whether the client is still live.
 func TestLogoutKeepsCredentialWhenTheMintIsRefusedOtherwise(t *testing.T) {
-	for _, status := range []int{http.StatusForbidden, http.StatusBadRequest} {
-		t.Run(http.StatusText(status), func(t *testing.T) {
+	tests := []struct {
+		name   string
+		status int
+		body   string
+	}{
+		{"403", http.StatusForbidden, ""},
+		{"403 invalid_client", http.StatusForbidden, `{"error":"invalid_client"}`},
+		{"400 empty", http.StatusBadRequest, ""},
+		{"400 invalid_scope", http.StatusBadRequest, `{"error":"invalid_scope"}`},
+		{"400 invalid_request", http.StatusBadRequest, `{"error":"invalid_request"}`},
+		{"400 non-JSON", http.StatusBadRequest, `<html>blocked</html>`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
 			p0Clear(t)
-			stubTokenRejected(t, status)
+			stubTokenRejected(t, tt.status, tt.body)
 			t.Setenv("C1I_URL", p0TestBase)
 			p0Store(t, "cid", "secret", &keychain.Meta{ClientID: "cid", ID: "pc-1", Kind: keychain.MetaKindPersonalClient})
 
@@ -292,9 +311,13 @@ func TestLogoutGuidesAScopedCredentialThatCannotRevokeItself(t *testing.T) {
 	if !strings.Contains(r.stderr, "scoped credential may be unable to revoke itself") || !strings.Contains(r.stderr, "pc-1") {
 		t.Errorf("stderr = %q, want the scoped-credential guidance", r.stderr)
 	}
+	if n := strings.Count(r.stderr, "in C1.ai"); n != 1 {
+		t.Errorf("stderr = %q, gives the revoke-in-C1.ai advice %d times, want once", r.stderr, n)
+	}
 	credentialAndMetaKept(t)
 
-	stubTokenRejected(t, http.StatusUnauthorized)
+	// C1 answers a deleted client's token request with 400 invalid_client.
+	stubTokenRejected(t, http.StatusBadRequest, deletedClientBody)
 	r = runCLI(t, nil, nil, "auth", "logout")
 	if r.exit != 0 {
 		t.Fatalf("rerun exit = %d, want 0 (err %v)", r.exit, r.err)

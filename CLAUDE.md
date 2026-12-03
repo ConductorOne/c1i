@@ -448,7 +448,10 @@ tracked root file outside its allowlist. Stage explicit paths rather than `-A`.
 `stepUpRequiredError` marks a plain approval C1 refused because the step
 requires step-up; it exits 1 and names the task URL plus the retry flag.
 `logoutRevokeError` marks a logout whose revoke failed, so nothing was removed;
-it keeps the API error's exit code, because a rerun can still revoke.
+it keeps the API error's exit code, because a rerun can still revoke. Only a
+token request answering 401, or 400 `invalid_client` (C1's answer for a
+deleted client), or an API 401 makes logout treat the credential as already
+invalid and remove it.
 
   Keep 6 and 8 distinct: 6 is worth retrying later, 8 usually is not. Wrap
   client errors with `%w` so `errors.As` can classify them, and wrap a bad

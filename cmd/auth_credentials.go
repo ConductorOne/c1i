@@ -150,12 +150,13 @@ type revokeOutcome struct {
 }
 
 // credentialRejected reports whether err means C1 no longer accepts the
-// credential itself: its token mint or a request answered 401. A mint 400 or
+// credential itself: its token mint answered invalid_client (see
+// TokenError.InvalidClient) or a request answered 401. Any other mint 400 or
 // 403 (a WAF, an IP allow-list, invalid_scope) says nothing about the client.
 func credentialRejected(err error) bool {
 	var tokErr *tokensource.TokenError
 	if errors.As(err, &tokErr) {
-		return tokErr.StatusCode == http.StatusUnauthorized
+		return tokErr.InvalidClient()
 	}
 	var apiErr *client.APIError
 	return errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusUnauthorized

@@ -154,7 +154,9 @@ replaced; if the revoke fails, the old credential stays active and the command
 exits non-zero, naming it. If `c1i auth logout` cannot revoke, it removes
 nothing and exits with the API error's code (for example `3` or `6`): rerun it, or
 revoke the client in C1.ai and then log out. A stored credential C1.ai no
-longer accepts (expired or deleted) is removed with a note. Revocation only
+longer accepts (its token request answers `401`, or `400` `invalid_client`,
+as for a deleted or expired client, or a call answers `401`) is removed with
+a note. Revocation only
 covers credentials c1i created and recorded: a credential stored by an older
 c1i (or supplied with `--client-id`) has no record, and `auth login`/`auth
 logout`/`auth rotate` warn instead of deleting it.
