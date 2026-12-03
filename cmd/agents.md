@@ -474,7 +474,10 @@ body-file `priority`/`evaluationOrder`. Paging
 keys have no exception. `findings search`, `findings audits search`, `findings
 shadow-mcp-occurrences search`, `role-mining suggestions search` and
 `role-mining suggestions users` refuse `pageToken`, `pageSize`, `page_token` and
-`page_size`; use `--page-token` (one page) and `--page-size`. The positional-id
+`page_size`; use `--page-token` (one page) and `--page-size`. The findings
+`search` commands also accept `list` as a hidden alias (`findings list`,
+`findings audits list`, `findings shadow-mcp-occurrences list`); the alias is
+hidden from the parent command list, and `search` remains canonical. The positional-id
 keys are: `findingId`/`finding_id` (`findings state|assignee`),
 `suggestionId`/`suggestion_id` (`role-mining suggestions users`),
 `templateId`/`template_id` (`mcp classifiers templates add-rule|instantiate`),

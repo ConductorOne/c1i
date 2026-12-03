@@ -47,6 +47,10 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   back). It reads the rule list first (authenticated, even with `--dry-run`);
   a list that returns another page exits `6`, and a rule already at 999 blocks
   the shift. N is 1-999, the server's order range.
+- `findings list`, `findings audits list`, and `findings shadow-mcp-occurrences
+  list` are aliases for their `search` commands (same flags and endpoint); the
+  aliases are hidden from their parents' command lists (they appear under
+  `Aliases:` in each command's own `--help`), and each `search` remains canonical.
 - `decoys list|get|search|create|update|rotate|delete` manages decoy
   credentials (honeytokens): `create` takes exactly one selector
   (`--user-client-credential-user-id`, `--access-token-subject-user-id`,
