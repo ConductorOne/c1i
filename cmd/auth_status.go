@@ -102,7 +102,7 @@ func writeCredentialMeta(out io.Writer, baseURL string) error {
 		}
 		expiry := "no expiry"
 		if m.ExpiresTime != "" {
-			expiry = "expires " + m.ExpiresTime
+			expiry = "expires " + printable(m.ExpiresTime)
 		}
 		if _, err := fmt.Fprintf(out, "Credential: personal client %s (%s)\n", printable(name), expiry); err != nil {
 			return err

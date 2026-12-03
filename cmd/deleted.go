@@ -23,7 +23,7 @@ func isRevokedAt(v json.RawMessage) bool {
 	}
 	var ts string
 	if json.Unmarshal(v, &ts) != nil {
-		return true
+		return false
 	}
 	parsed, err := time.Parse(time.RFC3339Nano, ts)
 	return err == nil && parsed.Unix() > 0
