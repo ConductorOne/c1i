@@ -288,6 +288,7 @@ func TestUsageErrorsForExpiryFlags(t *testing.T) {
 
 func TestBrowserLoginSendsExpiry(t *testing.T) {
 	p0Clear(t)
+	freshContext(t)
 	tenant := &stubTenant{t: t}
 	r := runLoginWithExpiry(t, tenant, loginScope{}, "", false, nil, "2592000s")
 	if r.err != nil {

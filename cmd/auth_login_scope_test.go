@@ -1205,7 +1205,9 @@ func TestOfferSaveURLWarnsOnUnparseableConfig(t *testing.T) {
 	restoreCmdWriters(t)
 	authLoginCmd.SetOut(&out)
 	authLoginCmd.SetContext(t.Context())
-	t.Cleanup(func() { authLoginCmd.SetOut(nil) })
+	// t.Context() is canceled when the test ends; don't leave it on the
+	// shared command.
+	t.Cleanup(func() { authLoginCmd.SetOut(nil); authLoginCmd.SetContext(context.Background()) })
 
 	offerSaveURL(authLoginCmd, newLineReader(strings.NewReader("y\n")), "https://acme.example.invalid")
 	if !strings.Contains(out.String(), "Warning: the URL was not saved") || !strings.Contains(out.String(), path) {
