@@ -48,6 +48,7 @@ revoke leaves it active and exits non-zero.
 			return fmt.Errorf("no OS keyring is available and C1I_REFUSE_FILE_CREDENTIAL is set; refusing to start a login that cannot store the credential")
 		}
 
+		removeUnusableAliases(cmd, baseURL)
 		previous, havePrevious, err := firstStoredIdentity(baseURL)
 		if err != nil {
 			return fmt.Errorf("reading the previous credential: %w", err)

@@ -144,9 +144,13 @@ had in C1. A browser login records the new credential's id and expiry locally,
 so `c1i auth status` can report them and `c1i auth logout` can revoke it.
 `c1i auth rotate` does the same login and then revokes the credential it
 replaced; if the revoke fails, the old credential stays active and the command
-exits non-zero, naming it. Revocation only covers credentials c1i created and
-recorded: a credential stored by an older c1i (or supplied with `--client-id`)
-has no record, and `auth logout`/`auth rotate` warn instead of deleting it.
+exits non-zero, naming it. If `c1i auth logout` cannot revoke, it removes
+nothing and exits with the API error's code (for example `3` or `6`): rerun it, or
+revoke the client in C1.ai and then log out. A stored credential C1.ai no
+longer accepts (expired or deleted) is removed with a note. Revocation only
+covers credentials c1i created and recorded: a credential stored by an older
+c1i (or supplied with `--client-id`) has no record, and `auth
+logout`/`auth rotate` warn instead of deleting it.
 
 - **Which roles.** A scoped credential keeps only the overlap between its roles
   and your own access. The menu and role names offer the roles you hold, Basic

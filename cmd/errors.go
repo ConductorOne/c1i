@@ -41,13 +41,20 @@ type usageError struct{ err error }
 func (e *usageError) Error() string { return e.err.Error() }
 func (e *usageError) Unwrap() error { return e.err }
 
-// logoutRevokeError reports a revoke that failed after the local credential was
-// already removed. A retry cannot help (the metadata is gone), so it exits 1
-// rather than the API error's class.
-type logoutRevokeError struct{ err error }
+// logoutRevokeError reports a revoke that failed before logout removed
+// anything. It keeps the API error's exit code: a rerun can still revoke.
+type logoutRevokeError struct {
+	ids []string
+	err error
+}
 
 func (e *logoutRevokeError) Error() string {
-	return fmt.Sprintf("local credentials were removed, but the C1 credential was not revoked: %v; delete it under personal clients in C1.ai (a retry cannot revoke it)", e.err)
+	ids := make([]string, len(e.ids))
+	for i, id := range e.ids {
+		ids[i] = printable(id)
+	}
+	which := strings.Join(ids, ", ")
+	return fmt.Sprintf("the C1 personal client %s was not revoked (%v), so nothing was removed; rerun 'c1i auth logout', or revoke client %s in C1.ai and then run 'c1i auth logout'", which, e.err, which)
 }
 
 func (e *logoutRevokeError) Unwrap() error { return e.err }
@@ -270,10 +277,6 @@ func exitCode(err error) int {
 	}
 	var stepUp *stepUpRequiredError
 	if errors.As(err, &stepUp) {
-		return exitError
-	}
-	var logoutRevoke *logoutRevokeError
-	if errors.As(err, &logoutRevoke) {
 		return exitError
 	}
 	var rn *refNotFoundError

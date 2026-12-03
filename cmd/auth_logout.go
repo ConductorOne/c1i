@@ -19,6 +19,9 @@ Environment variables (C1I_CLIENT_ID, C1I_CLIENT_SECRET) are not affected.
 Logout also revokes the personal client c1i created at login. A credential
 stored by an older c1i (or supplied with --client-id) has no recorded owner,
 so it is left alone with a warning; delete it under personal clients in C1.ai.
+If the revoke fails, nothing is removed and logout exits with the API error's
+code; rerun it, or revoke the client in C1.ai and then log out. A credential
+C1.ai no longer accepts (expired or deleted) is removed with a note.
 
 --dry-run is rejected (exit 2): a logout cannot be previewed, and it deletes
 the stored credential.`,
@@ -31,13 +34,25 @@ the stored credential.`,
 			return err
 		}
 		warnPartialEnvCredentials(cmd)
+		removeUnusableAliases(cmd, baseURL)
 		// Revoke before deleting: revokeStoredCredentials reads the stored
 		// identity and ignores env credentials.
 		identities, err := storedIdentities(baseURL)
 		if err != nil {
 			return fmt.Errorf("logout: %w", err)
 		}
-		revokedIDs, provided, revokeErr := revokeStoredCredentials(cmd, baseURL, identities)
+		revoke := revokeStoredCredentials(cmd, baseURL, identities)
+		out := cmd.OutOrStdout()
+		if revoke.err != nil {
+			// Keep the credential and its metadata so a rerun can still
+			// revoke it.
+			for _, id := range revoke.revoked {
+				if _, err := fmt.Fprintf(out, "Revoked the C1 personal client %s.\n", printable(id)); err != nil {
+					return wrapOutputErr(err)
+				}
+			}
+			return &logoutRevokeError{ids: revoke.failed, err: revoke.err}
+		}
 		for _, identity := range identities {
 			client.ClearCachedTokenFor(baseURL, identity.clientID, identity.clientSecret)
 		}
@@ -58,7 +73,6 @@ the stored credential.`,
 			return fmt.Errorf("logout: %w", firstErr)
 		}
 
-		out := cmd.OutOrStdout()
 		if removed {
 			if _, err := fmt.Fprintf(out, "Removed credentials for %s.\n", baseURL); err != nil {
 				return wrapOutputErr(err)
@@ -68,21 +82,23 @@ the stored credential.`,
 				return wrapOutputErr(err)
 			}
 		}
-		for _, id := range revokedIDs {
+		for _, id := range revoke.revoked {
 			if _, err := fmt.Fprintf(out, "Revoked the C1 personal client %s.\n", printable(id)); err != nil {
 				return wrapOutputErr(err)
 			}
 		}
-		if provided {
+		for _, id := range revoke.invalid {
+			if _, err := fmt.Fprintf(out, "Note: C1.ai no longer accepts the credential for personal client %s (it was already invalid: expired or deleted), so there was nothing to revoke.\n", printable(id)); err != nil {
+				return wrapOutputErr(err)
+			}
+		}
+		if revoke.provided {
 			notice(cmd, noticeInfo, "Warning: the stored credential was provided with --client-id; c1i cannot revoke it. Delete it under personal clients in C1.ai if needed", nil)
 		}
 		if keychain.EnvCredentialsSet() {
 			if _, err := fmt.Fprintln(out, "Note: C1I_CLIENT_ID/C1I_CLIENT_SECRET are still set in your environment and take precedence; unset them to fully log out."); err != nil {
 				return wrapOutputErr(err)
 			}
-		}
-		if revokeErr != nil {
-			return &logoutRevokeError{err: revokeErr}
 		}
 		return nil
 	},

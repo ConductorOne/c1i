@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"time"
 
 	"github.com/ConductorOne/c1i/internal/client"
 	"github.com/ConductorOne/c1i/internal/config"
 	"github.com/ConductorOne/c1i/internal/keychain"
 	"github.com/ConductorOne/c1i/internal/login"
+	"github.com/ConductorOne/c1i/internal/tokensource"
 	"github.com/spf13/cobra"
 )
 
@@ -34,12 +36,15 @@ func (s storedIdentity) metaMatches() bool {
 func storedIdentities(baseURL string) ([]storedIdentity, error) {
 	var out []storedIdentity
 	var firstErr error
-	for _, service := range config.KeychainServices(baseURL) {
+	for i, service := range config.KeychainServices(baseURL) {
 		id, sec, _, err := keychain.LoadStored(service)
 		if err != nil {
 			// A readable store with no credential is normal; an unreachable
 			// keyring is not, and must not make logout claim there was nothing.
-			if !errors.Is(err, keychain.ErrNoCredentials) && firstErr == nil {
+			// An unusable alias file is not the credential in use, so it must
+			// not block acting on the primary one.
+			skip := errors.Is(err, keychain.ErrNoCredentials) || (i > 0 && errors.Is(err, keychain.ErrCorruptCredential))
+			if !skip && firstErr == nil {
 				firstErr = err
 			}
 			continue
@@ -56,6 +61,22 @@ func storedIdentities(baseURL string) ([]storedIdentity, error) {
 		})
 	}
 	return out, firstErr
+}
+
+// removeUnusableAliases deletes an alias key's unparseable or incomplete
+// credential file, which storedIdentities skips, so it is not left behind.
+func removeUnusableAliases(cmd *cobra.Command, baseURL string) {
+	for _, service := range config.KeychainServices(baseURL)[1:] {
+		_, _, _, err := keychain.LoadStored(service)
+		if !errors.Is(err, keychain.ErrCorruptCredential) {
+			continue
+		}
+		if _, derr := keychain.Delete(service); derr != nil {
+			notice(cmd, noticeInfo, fmt.Sprintf("Warning: skipped an unusable stored credential for %s (%v) and could not remove it: %v", service, err, derr), nil)
+			continue
+		}
+		notice(cmd, noticeInfo, fmt.Sprintf("Warning: removed an unusable stored credential for %s (%v)", service, err), nil)
+	}
 }
 
 // firstStoredIdentity returns the first alias holding a credential.
@@ -113,18 +134,48 @@ func personalClientMatches(ctx context.Context, c *client.Client, id, clientID s
 	return true, resp.Client.ClientID == clientID, nil
 }
 
+// revokeOutcome is what revokeStoredCredentials did. err holds only failures
+// that leave the credential usable; one C1 no longer accepts is in invalid.
+type revokeOutcome struct {
+	revoked  []string
+	invalid  []string
+	failed   []string
+	provided bool
+	err      error
+}
+
+// credentialRejected reports whether err means C1 no longer accepts the
+// credential itself: its token mint was refused or a request answered 401.
+func credentialRejected(err error) bool {
+	var tokErr *tokensource.TokenError
+	if errors.As(err, &tokErr) {
+		return true
+	}
+	var apiErr *client.APIError
+	return errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusUnauthorized
+}
+
 // revokeStoredCredentials deletes the personal clients c1i recorded as its own.
 // A credential supplied with --client-id is not c1i's to revoke, and one with
 // no metadata (created before metadata existed) is left alone with a warning.
-func revokeStoredCredentials(cmd *cobra.Command, baseURL string, identities []storedIdentity) (revoked []string, provided bool, err error) {
+func revokeStoredCredentials(cmd *cobra.Command, baseURL string, identities []storedIdentity) revokeOutcome {
+	var o revokeOutcome
 	seen := map[string]bool{}
+	fail := func(id storedIdentity, err error) {
+		if credentialRejected(err) {
+			o.invalid = append(o.invalid, id.meta.ID)
+			return
+		}
+		o.failed = append(o.failed, id.meta.ID)
+		o.err = errors.Join(o.err, err)
+	}
 	for _, id := range identities {
 		switch {
 		case !id.hasMeta:
 			notice(cmd, noticeInfo, fmt.Sprintf("Warning: the stored credential (client id %s) has no recorded metadata, so c1i did not revoke it; delete it under personal clients in C1.ai if needed", printable(id.clientID)), nil)
 			continue
 		case id.meta.Kind == keychain.MetaKindProvided:
-			provided = true
+			o.provided = true
 			continue
 		case id.meta.Kind != keychain.MetaKindPersonalClient || !id.metaMatches() || id.meta.ID == "":
 			notice(cmd, noticeInfo, fmt.Sprintf("Warning: the recorded metadata does not match the stored credential (client id %s), so c1i did not revoke it", printable(id.clientID)), nil)
@@ -136,12 +187,12 @@ func revokeStoredCredentials(cmd *cobra.Command, baseURL string, identities []st
 		seen[id.meta.ID] = true
 		c, berr := newCredentialClient(cmd, baseURL, id.clientID, id.clientSecret)
 		if berr != nil {
-			err = errors.Join(err, berr)
+			fail(id, berr)
 			continue
 		}
 		exists, ok, oerr := personalClientMatches(cmd.Context(), c, id.meta.ID, id.clientID)
 		if oerr != nil {
-			err = errors.Join(err, fmt.Errorf("checking personal client %s: %w", printable(id.meta.ID), oerr))
+			fail(id, fmt.Errorf("checking personal client %s: %w", printable(id.meta.ID), oerr))
 			continue
 		}
 		if !exists {
@@ -153,10 +204,10 @@ func revokeStoredCredentials(cmd *cobra.Command, baseURL string, identities []st
 			continue
 		}
 		if derr := deletePersonalClient(cmd.Context(), c, id.meta.ID); derr != nil {
-			err = errors.Join(err, derr)
+			fail(id, derr)
 			continue
 		}
-		revoked = append(revoked, id.meta.ID)
+		o.revoked = append(o.revoked, id.meta.ID)
 	}
-	return revoked, provided, err
+	return o
 }

@@ -59,6 +59,7 @@ var outOfScopeSelectors = map[string]string{
 	"cmd/api.go:apiCmd c.Request":                                              "the raw escape hatch",
 	"cmd/auth_login_roles.go:deletePersonalClient c.Delete":                    "cleans up the credential login created",
 	"cmd/auth_logout.go:authLogoutCmd keychain.Delete":                         "removes a local credential, not an HTTP call",
+	"cmd/auth_credentials.go:removeUnusableAliases keychain.Delete":            "removes an unusable local credential file, not an HTTP call",
 	"cmd/docs_openapi.go:fetchOpenAPISpec hc.Do":                               "a GET that fetches the spec",
 	"cmd/docs_search.go:postDocs hc.Do":                                        "a POST that only carries a docs query or path; no auth",
 	"internal/keychain/keychain.go:Delete keyring.Delete":                      "removes a local OS keyring entry",

@@ -48,6 +48,11 @@ const (
 // errors.Is, so it wraps this sentinel.
 var ErrNoCredentials = errors.New("no credentials found")
 
+// ErrCorruptCredential marks a credential file that was read but cannot be
+// used (unparseable or missing a field), as opposed to a store that cannot be
+// read at all.
+var ErrCorruptCredential = errors.New("unusable credential file")
+
 // ErrPartialEnv means exactly one of C1I_CLIENT_ID/C1I_CLIENT_SECRET is set.
 // Falling through to stored credentials would act as a different identity than
 // the one the caller half-configured.
@@ -377,10 +382,10 @@ func loadFile(service string) (string, string, error) {
 	}
 	var c fileCreds
 	if err := json.Unmarshal(b, &c); err != nil {
-		return "", "", fmt.Errorf("parsing credentials: %w", err)
+		return "", "", fmt.Errorf("%w: parsing credentials: %w", ErrCorruptCredential, err)
 	}
 	if c.ClientID == "" || c.ClientSecret == "" {
-		return "", "", fmt.Errorf("credentials file %s is incomplete", p)
+		return "", "", fmt.Errorf("%w: credentials file %s is incomplete", ErrCorruptCredential, p)
 	}
 	return c.ClientID, c.ClientSecret, nil
 }

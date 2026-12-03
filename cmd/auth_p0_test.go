@@ -150,15 +150,14 @@ func TestLogoutReportsARejectedRevoke(t *testing.T) {
 	p0Store(t, "cid", "secret", &keychain.Meta{ClientID: "cid", ID: "pc-1", Kind: keychain.MetaKindPersonalClient})
 
 	r := runCLI(t, nil, nil, "auth", "logout")
-	if r.exit != exitError {
-		t.Fatalf("exit = %d, want %d (err %v)", r.exit, exitError, r.err)
+	if r.exit != exitServer {
+		t.Fatalf("exit = %d, want %d (err %v)", r.exit, exitServer, r.err)
 	}
-	if !strings.Contains(r.stderr, "was not revoked") {
-		t.Errorf("stderr = %q, want a revoke failure", r.stderr)
+	if !strings.Contains(r.stderr, "was not revoked") || !strings.Contains(r.stderr, "nothing was removed") {
+		t.Errorf("stderr = %q, want a revoke failure that removed nothing", r.stderr)
 	}
-	if _, _, _, err := keychain.LoadStored(config.KeychainService(p0TestBase)); err == nil {
-		t.Error("local credential was not removed after a failed revoke")
-	}
+	// The credential and its metadata stay, so a rerun can still revoke.
+	credentialAndMetaKept(t)
 }
 
 func TestLogoutSkipsProvidedCredential(t *testing.T) {

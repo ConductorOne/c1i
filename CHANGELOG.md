@@ -92,12 +92,19 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the task URL instead of a bare `412` usage error, and
   `--step-up-transaction-id` retries through approve-with-step-up.
 - `c1i auth logout` revokes the personal client c1i created, not just the local
-  copy; a failed revoke exits non-zero and names the credential.
+  copy. A failed revoke removes nothing and exits with the API error's code
+  (for example `3` or `6`), so a rerun can still revoke it; a stored credential C1.ai
+  no longer accepts (expired or deleted) is removed with a note.
 - `c1i mcp gateway` re-mints its bearer once when the gateway answers 401, so a
   long session survives the API token's TTL.
 
 ### Fixed
 
+- A failed credential store leaves the previous credential and its metadata
+  intact, instead of dropping the metadata (file store) or half of the
+  id/secret pair (OS keyring).
+- An unparseable or incomplete credential file under an older key name no
+  longer blocks `auth logout` and `auth rotate`; it is removed with a warning.
 - `mcp gateway call` now puts a short summary of the tool's first non-empty
   text content block on stderr for either exit-7 case (`isError: true` or a
   malformed non-null `isError`), so a script that captures stderr separately
