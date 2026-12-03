@@ -215,6 +215,7 @@ var ownedBodyKeyCommands = []struct {
 	{name: "c1i access-reviews templates scope set-excluded", args: []string{"access-reviews", "templates", "scope", "set-excluded", "t1"}, keys: []string{"accessReviewTemplateId", "access_review_template_id"}, positionals: []string{"t1"}},
 	{name: "c1i access-reviews templates scope set-by-resource-type", args: []string{"access-reviews", "templates", "scope", "set-by-resource-type", "t1"}, keys: []string{"accessReviewTemplateId", "access_review_template_id"}, positionals: []string{"t1"}},
 	{name: "c1i automations update", args: []string{"automations", "update", "a1", "--update-mask", "enabled"}, keys: []string{"id"}, positionals: []string{"a1"}, extra: `"enabled":true`},
+	{name: "c1i automations execute", args: []string{"automations", "execute", "a1"}, keys: []string{"id"}, positionals: []string{"a1"}, extra: `"context":{}`},
 	{name: "c1i access-reviews templates update", args: []string{"access-reviews", "templates", "update", "t1", "--update-mask", "description"}, keys: []string{"id"}, positionals: []string{"t1"}, extra: `"description":"d","displayName":"n","policyId":"p"`},
 	{name: "c1i access-reviews update", args: []string{"access-reviews", "update", "c1", "--update-mask", "displayName"}, keys: []string{"id"}, positionals: []string{"c1"}, extra: `"displayName":"d"`},
 	{name: "c1i policies update", args: []string{"policies", "update", "p1", "--update-mask", "description"}, keys: []string{"id"}, positionals: []string{"p1"}, extra: `"description":"d"`},

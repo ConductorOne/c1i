@@ -34,8 +34,9 @@ with "automations executions terminate <execution-id>".
 --context-file is a JSON object sent as the execution's context (the request's
 context.context), the values the automation's steps read. --body-file is the
 full ExecuteAutomation request, sent verbatim, so a context there goes under
-{"context":{"context":{...}}}. The request has one field, context. The two
-flags are mutually exclusive.
+{"context":{"context":{...}}}. The automation id comes from the positional
+argument; a body id must be absent or equal that argument (exit 2), and other
+top-level keys are refused. The two flags are mutually exclusive.
 
 --wait polls "automations executions get" until the execution ends. The
 executionId is printed as soon as the execution is accepted; progress goes to
@@ -61,6 +62,11 @@ Example:
 			body, err = readJSONFile[map[string]any](cmd, "body-file", mustGetString(cmd, "body-file"))
 			if err != nil {
 				return err
+			}
+			for key := range body {
+				if key != "context" && key != "id" {
+					return &usageError{fmt.Errorf("--body-file must be the full ExecuteAutomation request (only context and an id matching the positional); for a context object use --context-file")}
+				}
 			}
 		} else if path := mustGetString(cmd, "context-file"); path != "" {
 			ctxObj, err := readJSONFile[map[string]any](cmd, "context-file", path)
@@ -123,6 +129,7 @@ func init() {
 	f := automationsExecuteCmd.Flags()
 	f.String("context-file", "", "JSON object sent as the execution's context (file, or \"-\" for stdin)")
 	f.String("body-file", "", "Full ExecuteAutomation request JSON object, sent verbatim (file, or \"-\" for stdin); mutually exclusive with --context-file")
+	ownBodyKeys(automationsExecuteCmd, "body-file", argBodyKeys(0, "<automation-id>", "id"))
 	addWaitFlags(automationsExecuteCmd, "GET /api/v1/automation_executions/{id} until the execution ends", 4*time.Minute)
 	markMutating(automationsExecuteCmd)
 	automationsCmd.AddCommand(automationsExecuteCmd)

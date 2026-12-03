@@ -7,9 +7,11 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Added
-- `automations execute --body-file` sends the full execute request verbatim,
-  so a context goes under `{"context":{"context":{...}}}`. It is mutually
-  exclusive with `--context-file` (exit `2`), which is unchanged.
+- `automations execute --body-file` sends the full ExecuteAutomation request
+  verbatim; a context goes under `{"context":{"context":{...}}}`. The automation
+  id comes from the positional, so a body id must be absent or equal it; a plain
+  context object passed to `--body-file` exits `2` with a pointer to
+  `--context-file`. The two flags are mutually exclusive.
 - `access-profiles bundle-automation create|set` now accept the API's `cel`
   conditions object in the `--body-file` body:
   `{"cel":{"expression":"<CEL>"}}`. `cel` and `entitlements` are mutually

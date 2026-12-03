@@ -1102,7 +1102,9 @@ resource with `--resource-id` likewise means you drop
   `automations execute <automation-id>` starts a run, even of a disabled
   automation, and prints `{"executionId"}`. `--context-file` is a JSON object
   sent as the run's context; `--body-file` is the full request, verbatim
-  (`{"context":{"context":{...}}}`), and exits `2` with `--context-file`.
+  (`{"context":{"context":{...}}}`), but its `id` must be absent or equal the
+  positional, and a plain context object is refused with a pointer to
+  `--context-file`; the two flags are mutually exclusive.
   With `--wait`, an end state of ERROR or TERMINATE, or a circuit-breaker
   pause, exits `1` with `applied: true`; so does a timeout.
   `automations executions get <execution-id>` reads one execution (`.state`);
