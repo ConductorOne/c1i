@@ -44,7 +44,7 @@ func TestOperationalHelpStatesDecisionBoundaries(t *testing.T) {
 		{
 			name: "MCP gateway tool-error exit code",
 			text: mcpGatewayCmd.Long,
-			want: []string{"isError: true exits 7", "short summary to stderr"},
+			want: []string{"isError: true", "malformed isError", "exits 7", "short summary to stderr"},
 		},
 		{
 			name: "MCP gateway call tool-error diagnostic",

@@ -19,8 +19,9 @@ jobs:
         with:
           version: v2.15.0
           args: --timeout=3m
-      # goreleaser runs `go mod tidy` before building. If that changes anything,
-      # the release build's tree is dirty and Go stamps the version "+dirty".
+      # go.mod and go.sum must be tidy before a release. The shared release
+      # workflow enforces that with its source-hygiene step, and a dirty tree
+      # would otherwise stamp the binary's version as "+dirty".
       - name: Verify go.mod is tidy
         run: |
           go mod tidy

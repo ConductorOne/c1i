@@ -399,6 +399,10 @@ something up so the previewed body is exact:
 - `mcp servers update-credentials` for a hosted server without `--catalog-id`
   reads the server to resolve its catalog id;
 - `requests create grant`/`revoke` without `--user-id` resolve the caller;
+- `findings routing-rules`/`transformation-rules create --insert-at` read the
+  existing rules to compute the shift;
+- `decoys update` without `--display-name` reads the decoy to resend its
+  current name;
 - the pre-send existence checks (a `--user-id`, `--owner-id` or `--to-user-id`
   user on a write (`remove-owner` excepted), a policy id on `apps` and `entitlements` writes, the policy type
   `policies update` looks up) run on a preview too, so it refuses what a real
@@ -603,6 +607,8 @@ always exit `4`:
   `access-profiles get` still returns it with `deletedAt` populated.
 - `webhooks delete`: the webhook leaves `webhooks list`, but `webhooks get`
   still returns it at exit `0` with `deletedAt` set.
+- `decoys delete`: soft-deletes the decoy and disables the paired credential
+  row; the credential is not erased.
 - `attribute-mappings delete`: reflected immediately. `attribute-mappings get`
   exits `4` and the list omits it; deleting again exits `0`.
 - `service-principals delete`: reflected immediately. `service-principals get`
@@ -716,7 +722,7 @@ branch on without parsing text:
 | `4` | API returned `404` (not found), or a referenced id (`--user-id`, a policy id) that does not exist, whether the server or a c1i pre-check catches it |
 | `5` | API returned `429` (rate limited — back off and retry) |
 | `6` | C1 failed: the API returned `5xx`, a redirect chain never settled, it answered `200` with a body that isn't JSON or a usable token, a list command's pagination cursor stopped advancing, a list page in a shape the command doesn't recognize, or a `get` answered `200` without the object it reads |
-| `7` | `mcp gateway call` completed, but the tool itself reported an error (`isError: true` in its result) |
+| `7` | `mcp gateway call` completed, but the tool itself reported an error (`isError: true`, or a malformed `isError` value other than `null`, in its result) |
 | `8` | a system beyond C1, or the MCP protocol layer, failed — an upstream connector was unreachable or errored, the gateway itself was unreachable (DNS failure, refused connection), `mcp servers test-connection` reported an EXTERNAL server unreachable (its JSON is still printed), or the gateway returned another protocol-level JSON-RPC error (`invalid params`, `-32602`, is exit `2`) |
 
 Exit `1` with `writing output:` means stdout failed (e.g. a full disk). On a
@@ -1843,7 +1849,7 @@ use `list`/`search` for them.
 
 ### MCP
 
-Drive the MCP admin surface (servers, tools, toolsets, and bindings). Most commands take `--app-id`; `mcp servers` commands take the server's `<connector-id>` positionally, while tool/toolset/binding commands scope to a server with `--connector-id`.
+Drive the MCP admin surface (servers, tools, toolsets, bindings, gateway, and classifiers). Most commands take `--app-id`; `mcp servers` commands take the server's `<connector-id>` positionally, while tool/toolset/binding commands scope to a server with `--connector-id`.
 
 Every paginated list below except `mcp gateway list-tools` also takes `--page-token`.
 
@@ -2017,13 +2023,13 @@ its toolsets.
 first and reports it on stderr as `Resolved catalog id: …`, also under
 `--dry-run`. History endpoints return records newest-first.
 
-**`mcp gateway`** closes the configure-then-verify loop: after registering a server and approving its tools, `list-tools` runs the MCP handshake against the live gateway and shows what's actually callable, and `call` invokes a tool and prints its result. The gateway URL defaults to the `-mcp` host derived from `--url` (e.g. `acme.conductor.one` → `acme-mcp.conductor.one/v1`); override with `--gateway-url`. Your standard C1 token is accepted by the gateway, so no extra auth is needed. `call` always prints the full result, but exits `7` (not `0`) when the result itself reports `isError: true` — the call succeeded, the tool didn't; when the result has error text, stderr carries a short summary of it.
+**`mcp gateway`** closes the configure-then-verify loop: after registering a server and approving its tools, `list-tools` runs the MCP handshake against the live gateway and shows what's actually callable, and `call` invokes a tool and prints its result. The gateway URL defaults to the `-mcp` host derived from `--url` (e.g. `acme.conductor.one` → `acme-mcp.conductor.one/v1`); override with `--gateway-url`. Your standard C1 token is accepted by the gateway, so no extra auth is needed. `call` always prints the full result, but exits `7` (not `0`) when the result itself reports `isError: true` (or a malformed `isError` value other than `null`) — the call succeeded, the tool didn't; when the result has error text, stderr carries a short summary of it.
 
 ### Access Requests
 
 ```sh
-c1i requests create grant --app-id <id> --entitlement-id <eid> [--user-id <uid> | --app-user-id <auid>] [--description <text>] [--duration <duration>] [--emergency] [--wait [--wait-min N] [--wait-stable N] [--wait-timeout D]]
-c1i requests create revoke --app-id <id> --entitlement-id <eid> [--user-id <uid> | --app-user-id <auid>] [--description <text>]
+c1i requests create grant --app-id <id> --entitlement-id <eid> [--user-id <uid>] [--app-user-id <auid>] [--description <text>] [--duration <duration>] [--emergency] [--wait [--wait-min N] [--wait-stable N] [--wait-timeout D]]
+c1i requests create revoke --app-id <id> --entitlement-id <eid> [--user-id <uid>] [--app-user-id <auid>] [--description <text>]
 c1i requests create action --action-id <id> [--description <text>] [--form-values-file <path|->] [--group-only]
 c1i requests create resource-action --action-id <id> [--form-values-file <path|->]
 c1i requests list [--user-id <id> | --all] [--app-id <id>] [--entitlement-id <id>] [--state open|closed] [--type grant|revoke] [--page-size N] [--page-token TOKEN] [--limit N]
@@ -2108,10 +2114,11 @@ c1i findings shadow-mcp-occurrences search --body-file <file|-> [--page-size N] 
 
 A `--body-file` key that the command itself sets must be absent: any value,
 including `null`, exits 2 before any request, and the error lists every
-offending key. The one exception is a key set from a positional id, which may
+offending key. The first exception is a key set from a positional id, which may
 be present when it equals that positional exactly (a string), so a saved `get`
 round-trips into `update`; any other value is refused with the key, its value
-and the positional named. On `findings search`, `findings audits search` and
+and the positional named. The second is `--insert-at`, which intentionally
+overrides a body-file `priority`/`evaluationOrder` (see below). On `findings search`, `findings audits search` and
 `findings shadow-mcp-occurrences search` the keys are `pageToken`, `pageSize`
 and their snake_case spellings `page_token` and `page_size`; use `--page-token`
 (it fetches that one page) and `--page-size`. Paging keys have no exception.
@@ -2137,10 +2144,11 @@ and has no `priority` — `--fields priority` therefore matches nothing there.
 collision ("order N is already used by another rule") unless `--insert-at N`
 is given, which shifts every existing rule at or after N down one first
 (highest first, so none collide mid-move), then creates the new rule at N;
-it overrides any `priority`/`evaluationOrder` already in `--body-file`. N is
-1-999 (the server's order range); a rule already at 999 cannot be shifted
-down. A failure part-way through names exactly which rules already shifted
-(nothing is rolled back).
+it overrides any `priority`/`evaluationOrder` already in `--body-file`. It
+reads the rule list first (authenticated, even with `--dry-run`); a list that
+returns another page exits `6`. N is 1-999 (the server's order range); a rule
+already at 999 cannot be shifted down. A failure part-way through names exactly
+which rules already shifted (nothing is rolled back).
 Use JSON files for oneof actions, custom
 finding targets, and nested rules; the commands insert positional IDs into the
 request. `findings create-task` accepts an optional `--policy-id`, looked up first (no
@@ -2580,8 +2588,9 @@ flags accept short values shown above or the full `REQUEST_CATALOG_*` API enum.
 `--type` sets the access profile type: `catalog` (Catalog in the UI),
 `birthright` or `role` (displayed as Role; `role` is an alias), or `hybrid`
 (the create default when omitted; update leaves the stored type unchanged).
-`unspecified` is create-only (it means the server default); update accepts only
-the three named types. Your tenant must have
+`unspecified` is create-only (it means the server default). Update accepts
+the named types (or their full enum names), refuses `UNSPECIFIED` and
+`PROFILE`, and passes any other `REQUEST_CATALOG_TYPE_*` value through. Your tenant must have
 access profile types enabled. Birthright profiles do not support entitlement
 requests or profile membership requests: the server returns
 `400 "access profile type Birthright does not support entitlement request
@@ -3022,8 +3031,9 @@ access-token decoy, `--access-token-expires` sets its lifetime),
 `--connector-client` (a connector-shaped credential, no further flags), or
 `--workload-fed-provider-id` (a workload-federation-trust decoy, requiring both
 `--workload-fed-condition` and `--workload-fed-service-principal-user-id`).
-`--display-name` is required unless `--body-file` supplies one. None, or more
-than one, selector exits `2`. A complete request body may be passed with
+`--display-name` is required in flag form. With `--body-file` the body is sent
+verbatim, so the server validates its `displayName`. None, or more than one,
+selector exits `2`. A complete request body may be passed with
 `--body-file` instead, mutually exclusive with every flag above; it is sent
 verbatim, and the flag form's user-id lookup does not apply to ids inside it.
 
@@ -3037,7 +3047,9 @@ secret and cannot be rotated. `decoys get`/`list`/`search` never show it.
 
 `update`'s `--annotation key=value` (repeatable) follows the server's own
 per-key PATCH semantics: a key you pass overwrites that key, an omitted key
-stays, and `key=` (an empty value) deletes it. `search`'s `--kind` and
+stays, and `key=` (an empty value) deletes it. Without `--display-name`,
+`update` first reads the decoy and resends its current display name; that read
+runs with `--dry-run` too and needs decoy read access. `search`'s `--kind` and
 `--status` are each repeatable and OR within themselves; `--has-been-used`
 filters to decoys that have fired at least once (there is no "never used"
 filter).

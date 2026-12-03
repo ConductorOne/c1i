@@ -71,7 +71,7 @@ func init() {
 	f.String("display-name", "", "New display name (omit to leave unchanged; "+displayNameRule+")")
 	f.String("description", "", `New description; "" clears it (omit to leave unchanged)`)
 	allowEmpty(accessProfilesUpdateCmd, emptyIsSent, "description")
-	f.String("type", "", "New access profile type: birthright, catalog, or hybrid (or a full REQUEST_CATALOG_TYPE_* name; unspecified is create-only) (omit to leave unchanged; not supported by all tenants; birthright profiles reject true --published and --request-bundle)")
+	f.String("type", "", "New access profile type: birthright, catalog, or hybrid (or a full REQUEST_CATALOG_TYPE_* name; unspecified is create-only and PROFILE is refused) (omit to leave unchanged; not supported by all tenants; birthright profiles reject true --published and --request-bundle)")
 	f.Bool("published", false, "Publish or unpublish the access profile (omit to leave unchanged; true is not allowed with --type birthright)")
 	f.Bool("visible-to-everyone", false, "Set whether every user can see the access profile (omit to leave unchanged)")
 	f.Bool("request-bundle", false, "Set whether all profile entitlements can be requested together (omit to leave unchanged; true requires a hybrid profile, the stored type when --type is omitted; the server refuses it on birthright and catalog)")

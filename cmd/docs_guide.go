@@ -61,8 +61,11 @@ instead of hand-writing the config JSON:
     c1i mcp servers register --print-config-template --auth oauth2 --type hosted > config.json
     # edit config.json, replacing the <placeholders>
 
-Pass the edited file back in step 4 via --hosted-config-file config.json (or
---external-config-file config.json for EXTERNAL).
+For an EXTERNAL server, generate the template with --type external instead;
+the hosted template carries mcpServerCatalogId, while the external one carries
+url/transportType. Pass the edited file back in step 4 via
+--hosted-config-file config.json (or --external-config-file config.json for
+EXTERNAL).
 
 ## 4. Register the server
 
@@ -168,7 +171,7 @@ delay.
 
 ## 4. Enumerate every user to grant
 
-    c1i users list --status enabled
+    c1i users list --status enabled --origin all
 
 ## 5. Request the entitlement for every user
 
@@ -260,7 +263,8 @@ withholding a toolset has no effect on them. (This is about exposure/listing
 only; whether execution of a c1_* tool is similarly unconfined has not been
 verified.) Resolve the toolset for an entitlement, then check the grant:
 
-    c1i mcp toolsets get-by-entitlement "$AEID" --app-id "$APP_ID"
+    ENTITLEMENT_ID=<id of the toolset entitlement>
+    c1i mcp toolsets get-by-entitlement "$ENTITLEMENT_ID" --app-id "$APP_ID"
     c1i grants list --app-id "$APP_ID" --entitlement-id "$ENTITLEMENT_ID"
 
 ## 4. Call it through the gateway
@@ -276,7 +280,8 @@ Confirm "$TOOL_NAME" appears, then invoke it. Arguments are a JSON object via
 
     c1i mcp gateway call "$TOOL_NAME" --args '{"key":"value"}'
 
-A tool result with isError: true exits 7; the full result is on stdout, and
+A tool result with isError: true (or a malformed isError value other than
+null) exits 7; the full result is on stdout, and
 when it has a text content block stderr repeats a short summary of the first
 one. A JSON-RPC-level failure (the call itself failed, not the tool) is
 classified by its code: an unknown tool name or bad params (-32602) exits 2,
@@ -537,6 +542,7 @@ matters.
 
 Next: grant the entitlement you just created:
 
+    USER_ID=<id of the user who should receive access>
     c1i requests create grant --app-id "$APP_ID" --entitlement-id "$ENT_ID" --user-id "$USER_ID"
 
 Or see "c1i docs guide delegate-entitlement-provisioning" if access to this
@@ -750,8 +756,9 @@ access that way unless you already know how you'd take it back.
    A 403 here (target
    user is not allowed to request that resource) means the entitlement
    isn't reachable through any request catalog for this user — a
-   console/catalog setting, not something a flag fixes. This is common, not
-   exceptional: plenty of real, synced entitlements fail this way.
+   catalog/access-profile setting, not something a flag on this request fixes.
+   This is common, not exceptional: plenty of real, synced entitlements fail
+   this way.
 
 3. Find the task if you didn't capture its id. As the requester (your own
    opens/subjects):
@@ -821,7 +828,7 @@ Run c1i tasks with no subcommand for the full list and each command's preconditi
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| 403 target user is not allowed to request that resource (exit 3) | The entitlement isn't reachable through any request catalog for this user | Configure it in the C1 console (App > Access requests), or target an entitlement that already allows requests |
+| 403 target user is not allowed to request that resource (exit 3) | The entitlement isn't reachable through any request catalog for this user | Make it requestable through a published access profile the user can see (see the prerequisites above), or target an entitlement that already allows requests |
 | 409 duplicate ticket found, with a task id in the error details (exit 2) | An open task for this exact app + entitlement + user already exists | Act on that task id ("tasks list --state open") instead of creating another |
 | required flag(s) "app-id", "entitlement-id" not set (exit 2) | Both are required on "requests create grant"/"revoke" | Fix the invocation |
 | An auth failure resolving the caller's own id when "--user-id" is omitted (exit 3) | Surfaces before the request call itself runs | Re-authenticate rather than retry as-is |
@@ -1061,6 +1068,11 @@ in scope, then read or export the result. The API calls the object an
 Use a certify policy id (unknown exits 4, a non-certify policy 2) and at least
 one owner user id. A template or campaign made without scope starts empty.
 
+    POLICY_ID=<id of the certify policy from the list above>
+    OWNER_ID=<id of the owner user from the users list above>
+    APP_ID=<id of the app to review>
+    ENTITLEMENT_ID=<id of the entitlement to review>
+
 ## 2. (Optional) Create a reusable template
 
 There is no route that lists templates; keep the id create prints.
@@ -1070,7 +1082,8 @@ There is no route that lists templates; keep the id create prints.
 Give it a scope and its entitlement selection. Both files are the request body;
 the positional template id owns its own key.
 
-    printf '%s\n' '{"scope":{"specificResources":{}},"entitlements":[{"appId":"APP_ID","appEntitlementId":"ENTITLEMENT_ID"}]}' > template-scope.json
+    jq -n --arg appId "$APP_ID" --arg entitlementId "$ENTITLEMENT_ID" \
+      '{scope:{specificResources:{}},entitlements:[{appId:$appId,appEntitlementId:$entitlementId}]}' > template-scope.json
     c1i access-reviews templates scope set "$TEMPLATE_ID" --body-file template-scope.json
     c1i access-reviews templates scope get "$TEMPLATE_ID"
 
@@ -1080,7 +1093,8 @@ Campaign create takes the complete request body. At least one ownerIds entry
 and a 27-character policyId are required; scopeV2.specificResources makes it
 entitlement-scoped.
 
-    printf '%s\n' '{"displayName":"Q4 access review","ownerIds":["OWNER_ID"],"policyId":"CERTIFY_POLICY_ID","scopeV2":{"specificResources":{}}}' > campaign.json
+    jq -n --arg ownerId "$OWNER_ID" --arg policyId "$POLICY_ID" \
+      '{displayName:"Q4 access review",ownerIds:[$ownerId],policyId:$policyId,scopeV2:{specificResources:{}}}' > campaign.json
     CAMPAIGN_ID=$(c1i access-reviews create --body-file campaign.json | jq -er .id)
 
 Add or remove specific entitlements. add sets specificResources on a campaign
@@ -1207,6 +1221,8 @@ access profile, then map a client to it. The object family is "xaa"; every
 object is scoped under --app-id except client-audience mappings, which are
 scoped by --resource-server-id.
 
+    APP_ID=<id of the app that owns the resource server>
+
 ## 1. Check the tenant switch
 
     c1i settings cross-app-access show
@@ -1228,6 +1244,7 @@ only through --body-file.
     c1i xaa resource-servers resync-scopes "$RS_ID" --app-id "$APP_ID"
     c1i xaa resource-servers get "$RS_ID" --app-id "$APP_ID"
     c1i xaa scopes list --app-id "$APP_ID" --limit 100
+    SCOPE_ID=<id of the scope to approve>
 
 resync-scopes starts discovery; its outcome is scopeDiscoveryStatus on the
 resource server. New scopes start pending-review. Approve them:
