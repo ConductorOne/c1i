@@ -196,8 +196,9 @@ logout`/`auth rotate` warn instead of deleting it.
   deleted before yours is created. If it isn't deleted, login names it. If
   yours was stored, login exits 1; otherwise it exits with the login's own
   failure code and stores nothing.
-- A browser login that replaces a stored credential names it; it stays active
-  in C1.ai.
+- A browser login that replaces a credential supplied with `--client-id`, a
+  legacy credential without metadata, or one kept with `--keep-previous` names
+  it; it stays active in C1.ai. A c1i-managed client is revoked.
 
 `c1i auth token` prints just the access token, newline-terminated, so it
 composes into `curl -H "Authorization: Bearer $(c1i auth token)" ...`. `auth

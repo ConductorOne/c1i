@@ -86,12 +86,11 @@ func (a taskAction) runTaskAction(cmd *cobra.Command, args []string) error {
 	if a.verb == "approve" {
 		// A 200 with a redirect means C1 wants the user at the provider: the
 		// approval is not confirmed, on either the plain or the retry path.
-		opts = append(opts, withResponseValidation(func(resp []byte) error {
+		opts = append(opts, withResponseValidation(func(baseURL string, resp []byte) error {
 			var r struct {
 				RedirectURL string `json:"redirectUrl"`
 			}
 			if json.Unmarshal(resp, &r) == nil && r.RedirectURL != "" {
-				baseURL, _ := GetBaseURL()
 				return &stepUpRequiredError{
 					taskID: taskID, taskURL: taskWebURL(baseURL, taskData, taskID),
 					redirectURL: r.RedirectURL, policyStepID: resolvedStepID, comment: comment,

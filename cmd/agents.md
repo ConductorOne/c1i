@@ -275,11 +275,13 @@ fields); `c1i roles get <role-id>` adds a role's `serviceRoles` and
 `permissions`.
 
 Every flag sent to the API as a duration (`--duration-grant`, `--duration`,
-`--expires`, `--callback-timeout`, the `settings ... update` lifetimes and
-intervals) takes a whole-number Go (`8h`, `1h30m`) or
-protobuf (`28800s`) duration, with no sign and no decimals, and is sent in
-seconds. Anything else (`-1h`, `+1h`, `1.5h`, `01h`, empty) exits `2` before
-sending; zero is sent, and the server decides.
+`service-principals credentials create --expires`, `--callback-timeout`, the
+`settings ... update` lifetimes and intervals) takes a whole-number Go (`8h`,
+`1h30m`) or protobuf (`28800s`) duration, with no sign and no decimals, and is
+sent in seconds. Anything else (`-1h`, `+1h`, `1.5h`, `01h`, empty) exits `2`
+before sending; zero is sent, and the server decides. `auth login` and `auth
+rotate --expires` are the exception: they accept day counts, decimals, and
+`none`; see the auth section above.
 
 The cobra tree never drifts from what's implemented. Step down it with
 `--help` at each level:

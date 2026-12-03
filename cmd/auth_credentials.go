@@ -93,9 +93,16 @@ func envUses(clientID string) bool {
 func firstStoredIdentity(baseURL string) (storedIdentity, bool, error) {
 	ids, err := storedIdentities(baseURL)
 	if len(ids) == 0 {
+		// "No credential stored" is distinguishable from a real read failure.
+		// A keyring that is unavailable while the file store is empty is still
+		// a no-previous-credential state for login/rotate/status; logout uses
+		// storedIdentities directly so it can report the keyring diagnosis.
+		if errors.Is(err, keychain.ErrNoCredentials) {
+			return storedIdentity{}, false, nil
+		}
 		return storedIdentity{}, false, err
 	}
-	return ids[0], true, err
+	return ids[0], true, nil
 }
 
 // rememberCredential records non-secret metadata beside the stored credential.

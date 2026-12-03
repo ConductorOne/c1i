@@ -104,7 +104,7 @@ type mutationOpts struct {
 	printWaitResult bool
 	secret          secretKind
 	mapErr          func(baseURL string, err error) error
-	validate        func([]byte) error
+	validate        func(baseURL string, resp []byte) error
 	batchVerb       string
 	batchNoun       string
 }
@@ -151,7 +151,7 @@ func withWaitResultOutput() mutationOpt {
 // withResponseValidation runs before a successful write is printed, for a 2xx
 // whose body shows the change was not confirmed. The applied state is unknown:
 // the server may have acted, so callers must re-read before retrying.
-func withResponseValidation(f func([]byte) error) mutationOpt {
+func withResponseValidation(f func(baseURL string, resp []byte) error) mutationOpt {
 	return func(o *mutationOpts) { o.validate = f }
 }
 
@@ -222,7 +222,7 @@ func sendMutation(cmd *cobra.Command, m mutation, opts ...mutationOpt) error {
 		return &mutationError{err: wrapped, applied: classifyApplied(err)}
 	}
 	if o.validate != nil {
-		if verr := o.validate(data); verr != nil {
+		if verr := o.validate(baseURL, data); verr != nil {
 			return &mutationError{err: verr, applied: appliedUnknown}
 		}
 	}
