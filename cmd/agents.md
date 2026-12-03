@@ -1101,8 +1101,12 @@ resource with `--resource-id` likewise means you drop
   longer allowed. It is replaced by CreateRevokeTasksV2").
   `automations execute <automation-id>` starts a run, even of a disabled
   automation, and prints `{"executionId"}`. `--context-file` is a JSON object
-  sent as the run's context. With `--wait`, an end state of ERROR or TERMINATE,
-  or a circuit-breaker pause, exits `1` with `applied: true`; so does a timeout.
+  sent as the run's context; `--body-file` is the full request, verbatim
+  (`{"context":{"context":{...}}}`), but its `id` must be absent or equal the
+  positional, and a plain context object is refused with a pointer to
+  `--context-file`; the two flags are mutually exclusive.
+  With `--wait`, an end state of ERROR or TERMINATE, or a circuit-breaker
+  pause, exits `1` with `applied: true`; so does a timeout.
   `automations executions get <execution-id>` reads one execution (`.state`);
   `executions terminate` prints `{}`, and the state becomes
   `AUTOMATION_EXECUTION_STATE_TERMINATE` shortly after. `automations

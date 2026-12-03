@@ -413,6 +413,7 @@ var spellingExempt = map[string]string{
 	"automations create --body-file":                            "sent verbatim, no guard reads it",
 	"automations create --steps-file":                           "sent verbatim, no guard reads it",
 	"automations create --triggers-file":                        "sent verbatim, no guard reads it",
+	"automations execute --body-file":                           "owned id key is checked by the positional automation-id",
 	"automations execute --context-file":                        "free-form context map: its keys are data",
 	"automations update --body-file":                            "sent verbatim; the owned id key is covered by findings state",
 	"connectors sync-compare --body-file":                       "sent verbatim, no guard reads it",
