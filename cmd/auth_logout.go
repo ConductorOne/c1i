@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/ConductorOne/c1i/internal/client"
@@ -16,6 +17,16 @@ var authLogoutCmd = &cobra.Command{
 keyring and the file fallback, including older copies of the same tenant's
 credentials (a :443 name, the legacy *.conductor.one short name).
 Environment variables (C1I_CLIENT_ID, C1I_CLIENT_SECRET) are not affected.
+Logout also revokes the personal client c1i created at login. A credential
+stored by an older c1i (or supplied with --client-id) has no recorded owner,
+so it is left alone with a warning; delete it under personal clients in C1.ai.
+If the revoke fails, nothing is removed and logout exits with the API error's
+code; rerun it, or revoke the client in C1.ai and then log out. A personal
+client the credential cannot find (404) is kept, and logout exits 4: check it
+in C1.ai. An expired or deleted credential (its token request answers 400
+invalid_client or 401) is removed as already invalid. The client C1I_CLIENT_ID
+names is not revoked; its stored copy is removed with a note.
+
 --dry-run is rejected (exit 2): a logout cannot be previewed, and it deletes
 the stored credential.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -27,7 +38,36 @@ the stored credential.`,
 			return err
 		}
 		warnPartialEnvCredentials(cmd)
+		removeUnusableAliases(cmd, baseURL)
+		// Revoke before deleting: revokeStoredCredentials reads the stored
+		// identity and ignores env credentials.
+		identities, err := storedIdentities(baseURL)
+		if err != nil {
+			// A keyring that is temporarily unavailable must not hide usable
+			// file-backed credentials, but it must still block a logout that
+			// has nothing else to act on.
+			if len(identities) == 0 || !errors.Is(err, keychain.ErrKeyringUnavailable) {
+				return fmt.Errorf("logout: %w", err)
+			}
+			notice(cmd, noticeInfo, "Warning: the OS keyring is unavailable; continuing with file-backed credentials", nil)
+		}
+		revoke := revokeStoredCredentials(cmd, baseURL, identities)
+		out := cmd.OutOrStdout()
+		if revoke.err != nil {
+			// Keep the credential and its metadata so a rerun can still
+			// revoke it.
+			for _, id := range revoke.revoked {
+				if _, err := fmt.Fprintf(out, "Revoked the C1 personal client %s.\n", printable(id)); err != nil {
+					return wrapOutputErr(err)
+				}
+			}
+			return &logoutRevokeError{ids: revoke.failed, selfDeleteDenied: revoke.selfDeleteDenied, err: revoke.err}
+		}
+		for _, identity := range identities {
+			client.ClearCachedTokenFor(baseURL, identity.clientID, identity.clientSecret)
+		}
 		client.ClearCachedToken(baseURL)
+
 		// Every key the credentials may live under, or a fallback would log
 		// the next command straight back in. One line, whichever were removed.
 		removed := false
@@ -43,7 +83,6 @@ the stored credential.`,
 			return fmt.Errorf("logout: %w", firstErr)
 		}
 
-		out := cmd.OutOrStdout()
 		if removed {
 			if _, err := fmt.Fprintf(out, "Removed credentials for %s.\n", baseURL); err != nil {
 				return wrapOutputErr(err)
@@ -52,6 +91,24 @@ the stored credential.`,
 			if _, err := fmt.Fprintf(out, "No stored credentials to remove for %s.\n", baseURL); err != nil {
 				return wrapOutputErr(err)
 			}
+		}
+		for _, id := range revoke.revoked {
+			if _, err := fmt.Fprintf(out, "Revoked the C1 personal client %s.\n", printable(id)); err != nil {
+				return wrapOutputErr(err)
+			}
+		}
+		for _, id := range revoke.invalid {
+			if _, err := fmt.Fprintf(out, "Note: C1.ai no longer accepts the credential for personal client %s (it was already invalid: expired or deleted), so there was nothing to revoke.\n", printable(id)); err != nil {
+				return wrapOutputErr(err)
+			}
+		}
+		for _, id := range revoke.envKept {
+			if _, err := fmt.Fprintf(out, "Note: C1I_CLIENT_ID uses personal client %s, so c1i did not revoke it; it is still active in C1.ai.\n", printable(id)); err != nil {
+				return wrapOutputErr(err)
+			}
+		}
+		if revoke.provided {
+			notice(cmd, noticeInfo, "Warning: the stored credential was provided with --client-id; c1i cannot revoke it. Delete it under personal clients in C1.ai if needed", nil)
 		}
 		if keychain.EnvCredentialsSet() {
 			if _, err := fmt.Fprintln(out, "Note: C1I_CLIENT_ID/C1I_CLIENT_SECRET are still set in your environment and take precedence; unset them to fully log out."); err != nil {

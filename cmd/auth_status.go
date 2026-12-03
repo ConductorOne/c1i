@@ -3,6 +3,7 @@ package cmd
 import (
 	"errors"
 	"fmt"
+	"io"
 
 	"github.com/ConductorOne/c1i/internal/config"
 	"github.com/ConductorOne/c1i/internal/keychain"
@@ -67,9 +68,62 @@ var authStatusCmd = &cobra.Command{
 					}
 				}
 			}
+			if backend != keychain.BackendEnv {
+				if err := writeCredentialMeta(out, baseURL); err != nil {
+					return wrapOutputErr(err)
+				}
+			} else if _, err := fmt.Fprintln(out, "Credential: environment variables (no managed expiry)"); err != nil {
+				return wrapOutputErr(err)
+			}
 		}
 		return nil
 	},
+}
+
+// writeCredentialMeta reports the credential's class and expiry. Logins made
+// before metadata existed have none; the credential still works.
+func writeCredentialMeta(out io.Writer, baseURL string) error {
+	id, ok, err := firstStoredIdentity(baseURL)
+	if err != nil || !ok || !id.hasMeta {
+		return nil
+	}
+	if !id.metaMatches() {
+		if _, err := fmt.Fprintln(out, "Credential: stored client (recorded metadata does not match; re-run 'c1i auth login')"); err != nil {
+			return err
+		}
+		return nil
+	}
+	m := id.meta
+	switch m.Kind {
+	case keychain.MetaKindPersonalClient:
+		name := m.ID
+		if name == "" {
+			name = m.ClientID
+		}
+		expiry := "no expiry"
+		if m.ExpiresTime != "" {
+			expiry = "expires " + printable(m.ExpiresTime)
+		} else if m.RequestedExpiry != "" {
+			expiry = "expiry requested (" + printable(m.RequestedExpiry) + "); server returned no timestamp"
+		}
+		if _, err := fmt.Fprintf(out, "Credential: personal client %s (%s)\n", printable(name), expiry); err != nil {
+			return err
+		}
+	case keychain.MetaKindProvided:
+		if _, err := fmt.Fprintln(out, "Credential: client credentials provided at login (no managed expiry)"); err != nil {
+			return err
+		}
+	default:
+		if _, err := fmt.Fprintln(out, "Credential: stored client (class not recorded)"); err != nil {
+			return err
+		}
+	}
+	if m.CreatedAt != "" {
+		if _, err := fmt.Fprintf(out, "Created: %s\n", printable(m.CreatedAt)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func init() {

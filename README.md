@@ -85,6 +85,11 @@ c1i docs endpoints --filter task
 > register` exit `4` (unknown) or `2` (deleted) and run under `--dry-run`, so
 > a preview needs credentials; several raw reads refuse `--fields` with exit
 > `2`; and a checked `--*-file` field in both spellings is refused.
+>
+> **Upgrading from 0.12.0?** Browser credentials now expire after 30 days by
+> default; `auth login`, `auth logout`, and `auth rotate` also revoke the
+> managed personal client, and a step-up approval exits `1` instead of `2`. See "Upgrading from
+> 0.12.0" in [CHANGELOG.md](CHANGELOG.md).
 
 ## Authentication
 
@@ -95,6 +100,14 @@ c1i auth login
 # Limit the browser-login credential to chosen roles
 c1i auth login --choose-roles                  # pick from a menu after approving
 c1i auth login --scoped-role basic-user        # repeatable; a role name or id
+
+# Set how long the credential lives (default 30 days; --no-expiry opts out)
+c1i auth login --expires 30d
+c1i auth login --expires 12h
+
+# A browser login revokes the personal client c1i created at the previous login;
+# --keep-previous leaves it active
+c1i auth login --keep-previous
 
 # Or store credentials directly
 c1i auth login --client-id <id> --client-secret <secret>
@@ -116,7 +129,12 @@ c1i auth whoami --url https://example.conductor.one --fields tenant
 # Mint a short-lived bearer token for driving raw API calls yourself
 c1i auth token            # add --json for token type and absolute expiry (RFC3339)
 
-# Remove stored credentials (--dry-run is rejected: the delete cannot be previewed)
+# Replace the stored credential and revoke the previous one
+c1i auth rotate
+c1i auth rotate --expires 30d --scoped-role basic-user
+
+# Remove stored credentials and revoke the personal client c1i created
+# (--dry-run is rejected: the delete cannot be previewed)
 c1i auth logout
 ```
 
@@ -126,6 +144,38 @@ a terminal) or `--scoped-role <role>` (repeatable). The two can't be combined,
 and neither applies to `--client-id`/`--client-secret` (exit 2). When no
 credential is stored for the tenant, a terminal login asks which you want:
 Enter keeps all of your roles, and `--choose-roles=false` skips the question.
+
+The credential expires after 30 days by default. `--expires` takes a Go
+duration (`720h`), days (`30d`), or `none`; `--no-expiry` creates a credential
+that never expires (use it only for an offline install). Both apply only to
+browser login; a credential stored with `--client-id` has whatever lifetime it
+had in C1. A browser login records the new credential's id and expiry locally,
+so `c1i auth status` can report them and `c1i auth logout` can revoke it. After
+a browser login or rotate, c1i prints the issued credential's expiry, or
+explicitly says that it does not expire.
+A browser login over a personal client c1i created for the same URL revokes
+that client once the new credential is stored (`--keep-previous` keeps it); if
+that revoke fails, the login still succeeds and warns with the old client id.
+`c1i auth rotate` does the same login and then revokes the credential it
+replaced; if the revoke fails, the old credential stays active and the command
+exits non-zero, naming it. A previous client already revoked is noted. One the
+approving user cannot find (`404`: deleted, or a different user approved) may
+still be active: login warns, and rotate exits `1`. Neither revokes the client
+`C1I_CLIENT_ID` names when `C1I_CLIENT_SECRET` is set too. If the previous
+credential is in the OS keyring and the keyring fails before the new one is
+stored, they delete the new client and change nothing: a file copy would be
+shadowed by the keyring copy. If `c1i auth logout` cannot revoke, it removes nothing
+and exits with the API error's code (for example `3` or `6`): rerun it, or
+revoke the client in C1.ai and then log out. A personal client the stored
+credential cannot find (`404`) is kept, and logout exits `4`: check it in
+C1.ai. An expired or deleted credential (its token request answers `400`
+`invalid_client` or `401`, or a call answers `401`) is removed as already
+invalid, with a note. Logout does not revoke the client `C1I_CLIENT_ID` names;
+it removes the stored copy and notes that the env credential still uses it.
+Revocation only
+covers credentials c1i created and recorded: a credential stored by an older
+c1i (or supplied with `--client-id`) has no record, and `auth login`/`auth
+logout`/`auth rotate` warn instead of deleting it.
 
 - **Which roles.** A scoped credential keeps only the overlap between its roles
   and your own access. The menu and role names offer the roles you hold, Basic
@@ -146,8 +196,9 @@ Enter keeps all of your roles, and `--choose-roles=false` skips the question.
   deleted before yours is created. If it isn't deleted, login names it. If
   yours was stored, login exits 1; otherwise it exits with the login's own
   failure code and stores nothing.
-- A browser login that replaces a stored credential names it; it stays active
-  in C1.ai.
+- A browser login that replaces a credential supplied with `--client-id`, a
+  legacy credential without metadata, or one kept with `--keep-previous` names
+  it; it stays active in C1.ai. A c1i-managed client is revoked.
 
 `c1i auth token` prints just the access token, newline-terminated, so it
 composes into `curl -H "Authorization: Bearer $(c1i auth token)" ...`. `auth
@@ -160,7 +211,7 @@ disk.
 
 1. **Environment variables** — set `C1I_CLIENT_ID` and `C1I_CLIENT_SECRET`
    (alongside `C1I_URL`) for non-interactive / CI use. Both must be set;
-   setting only one exits `2` (`auth login` and `auth logout` still run and
+   setting only one exits `2` (`auth login`, `auth logout` and `auth rotate` still run and
    warn on stderr).
 2. **OS keyring** — Keychain on macOS, Credential Manager on Windows, Secret
    Service (e.g. gnome-keyring, KeePassXC) on Linux. Used by default when
@@ -173,7 +224,13 @@ disk.
 
 `c1i auth login` writes to the OS keyring when it can and falls back to the
 file backend transparently. `c1i auth status` tells you which source served
-the active credentials. If the config directory resolves to a relative path,
+the active credentials, plus the credential class (a personal client c1i
+created, or credentials supplied with `--client-id`) and its expiry.
+
+A user credential in the file fallback is readable by anything running as you,
+so set `C1I_REFUSE_FILE_CREDENTIAL=1` to make a missing OS keyring a hard
+failure instead (exit 1) rather than storing it in a file. CI and containers
+should prefer the environment variables above. If the config directory resolves to a relative path,
 from a relative `HOME`, `%AppData%` or `XDG_CONFIG_HOME`, the file fallback
 fails with an error and the token cache below skips its file, rather than
 writing under the working directory.
@@ -384,9 +441,9 @@ confirm an id exists, read it with the family's `get` or `list` command.
 It applies to every REST write command and to non-GET `api` calls, and never
 sends that mutation. `mcp gateway call` rejects both `--dry-run` and
 `C1I_DRY_RUN`: c1i cannot preview or suppress a gateway tool's side effects, so
-inspect the tool and treat its invocation as live. `auth login` and
-`auth logout` reject both too: c1i cannot preview or suppress storing or
-deleting a credential, and a previewed logout used to delete it.
+inspect the tool and treat its invocation as live. `auth login`, `auth
+logout` and `auth rotate` reject both too: c1i cannot preview or suppress
+storing, rotating or deleting a credential.
 
 A preview resolves the URL first, so it needs one configured (exit `2`
 without), and it applies the same id guard as a real send: an empty, `.` or
@@ -549,14 +606,17 @@ U+200B) exits 2 on every create and update, before any request is sent.
 ### Durations
 
 Every duration flag (`--duration-grant`, `requests create grant --duration`,
-`tasks update-grant-duration --duration`, `--expires`, `--callback-timeout`, and
-the `settings ... update` lifetimes, intervals and timeouts)
+`tasks update-grant-duration --duration`, `service-principals credentials create
+--expires`, `--callback-timeout`, and the `settings ... update` lifetimes,
+intervals and timeouts)
 takes a whole-number Go (`8h`, `1h30m`) or protobuf (`3600s`) duration and sends
 it in seconds. There is no sign, no decimal and no `d` unit: `-1h`, `1.5h` and
 `7d` exit `2`, as does an empty value. `0s` is accepted by c1i and sent as is;
 whether the server takes it is its call (it stores it for `--duration-grant` and
 `tasks update-grant-duration`, and refuses it for `requests create grant`).
-Ranges beyond that are the server's too and are noted per flag.
+Ranges beyond that are the server's too and are noted per flag. `auth login`
+and `auth rotate --expires` are the exception: they accept day counts (`30d`),
+`none`/`never`/`no`, and a minimum of one minute; see Authentication.
 
 ### Update masks
 
@@ -716,8 +776,8 @@ branch on without parsing text:
 | Code | Meaning |
 |------|---------|
 | `0` | success |
-| `1` | generic / unclassified error |
-| `2` | usage error (bad flags or arguments, an empty, `.` or `..` id, a blank flag or positional, a missing, malformed, `null` or wrong-shape `--*-file` input, a non-object element in an array `--*-file` or `--body-file`, a referenced id that exists but is soft-deleted or of the wrong kind (a deleted or wrong-type policy), a control character in a path flag, header or `--config-field` key (see [Raw API](#raw-api)), a refused redirect (but `upgrade` and the `docs` commands exit `8`), `mcp gateway call`'s request was rejected with JSON-RPC `-32602` (invalid params, e.g. an unknown tool), or the API returned any `4xx` other than `401`/`403`/`404`/`408`/`429`/`499`) |
+| `1` | generic / unclassified error; also a step-up-required approval, which needs a human at the task URL |
+| `2` | usage error (bad flags or arguments, an empty, `.` or `..` id, a blank flag or positional, a missing, malformed, `null` or wrong-shape `--*-file` input, a non-object element in an array `--*-file` or `--body-file`, a referenced id that exists but is soft-deleted or of the wrong kind (a deleted or wrong-type policy), a control character in a path flag, header or `--config-field` key (see [Raw API](#raw-api)), a refused redirect (but `upgrade` and the `docs` commands exit `8`), `mcp gateway call`'s request was rejected with JSON-RPC `-32602` (invalid params, e.g. an unknown tool), or the API returned any `4xx` other than `401`/`403`/`404`/`408`/`429`/`499`; a `400` C1 marks `step_up_required` is exit `1` with the task URL) |
 | `3` | not authenticated, or API returned `401`/`403` (including a `400`/`401`/`403` from the token endpoint; any other token-endpoint failure is classified like an API response: `404` exits 4, `429` 5, `5xx` or a `200` that is not a token 6) |
 | `4` | API returned `404` (not found), or a referenced id (`--user-id`, a policy id) that does not exist, whether the server or a c1i pre-check catches it |
 | `5` | API returned `429` (rate limited — back off and retry) |
@@ -1423,7 +1483,7 @@ An unknown app, entitlement or account, or an account without the grant, exits
 ```sh
 c1i tasks list [--state open|closed] [--query <text>] [--assigned-to-me] [--page-size N] [--page-token TOKEN] [--limit N]
 c1i tasks get <task-id>
-c1i tasks approve <task-id> [--policy-step-id <id>] [--comment <text>]
+c1i tasks approve <task-id> [--policy-step-id <id>] [--comment <text>] [--step-up-transaction-id <id>]
 c1i tasks deny <task-id> [--policy-step-id <id>] [--comment <text>]
 c1i tasks comment <task-id> --comment <text>
 c1i tasks close <task-id> [--comment <text>]
@@ -1492,8 +1552,19 @@ read first, because the audit endpoint answers an unknown task with an empty
 list: an unknown id exits `4`. That read accepts a numeric task id, and the id
 it returns is the one sent.
 
-`approve-with-step-up` is not wrapped (it returns a browser `redirectUrl` to
-finish step-up authentication interactively); reach it through `c1i api`.
+A policy step can require step-up authentication. C1 refuses a plain approval
+of such a step with HTTP `400` (gRPC code `9`) carrying a
+`google.rpc.ErrorInfo` with domain `stepup` and reason `step_up_required`
+(`this approval step requires step-up authentication; use ApproveWithStepUp`);
+`tasks approve` exits `1` on it and prints the task's C1.ai URL. Complete the
+step-up there. The task page may already have applied the approval on load, so
+run `c1i tasks get <task-id>` first, and only if the step is still open re-run
+`c1i tasks approve <task-id> --policy-step-id <step-id> --step-up-transaction-id <id>`,
+where `<id>` is the `step_up_txn` value in the page URL; it applies the
+approval through the step-up action. A retry after the page applied it is
+refused with `requested policy step ID doesn't match current step`. If C1
+instead returns a step-up redirect URL the command exits `1` with that URL.
+Other `400` refusals keep the normal exit `2`.
 
 `approve`/`deny`/`reassign`/`restart`/`skip-step` target a specific policy step, fetched
 when `--policy-step-id` is omitted. `approve`, `skip-step` and `reassign`

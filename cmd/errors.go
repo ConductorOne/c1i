@@ -41,6 +41,65 @@ type usageError struct{ err error }
 func (e *usageError) Error() string { return e.err.Error() }
 func (e *usageError) Unwrap() error { return e.err }
 
+// logoutRevokeError reports a revoke that failed before logout removed
+// anything. It keeps the API error's exit code: a rerun can still revoke.
+type logoutRevokeError struct {
+	ids              []string
+	selfDeleteDenied bool
+	err              error
+}
+
+func (e *logoutRevokeError) Error() string {
+	ids := make([]string, len(e.ids))
+	for i, id := range e.ids {
+		ids[i] = printable(id)
+	}
+	which := strings.Join(ids, ", ")
+	if e.selfDeleteDenied {
+		return fmt.Sprintf("the C1 personal client %s was not revoked (%v), so nothing was removed; a scoped credential may be unable to revoke itself: revoke client %s in C1.ai, then rerun 'c1i auth logout'", which, e.err, which)
+	}
+	return fmt.Sprintf("the C1 personal client %s was not revoked (%v), so nothing was removed; rerun 'c1i auth logout', or revoke client %s in C1.ai and then run 'c1i auth logout'", which, e.err, which)
+}
+
+func (e *logoutRevokeError) Unwrap() error { return e.err }
+
+// stepUpRequiredError says a plain approval was refused because C1 requires
+// step-up authentication for the policy step. It exits 1 (not the server's 400
+// usage class): the command needs a human action, not a flag fix.
+type stepUpRequiredError struct {
+	taskID       string
+	taskURL      string
+	redirectURL  string
+	policyStepID string
+	comment      string
+	err          error
+}
+
+func (e *stepUpRequiredError) Error() string {
+	where := "the task page in C1.ai"
+	if e.taskURL != "" {
+		where = printable(e.taskURL)
+	}
+	retry := "c1i tasks approve " + printable(e.taskID)
+	if e.policyStepID != "" {
+		retry += " --policy-step-id " + printable(e.policyStepID)
+	}
+	if e.comment != "" {
+		retry += " --comment <same comment>"
+	}
+	retry += " --step-up-transaction-id <step_up_txn>"
+	if e.redirectURL != "" {
+		where := printable(e.redirectURL)
+		if e.taskURL != "" {
+			where += " (task: " + printable(e.taskURL) + ")"
+		}
+		return fmt.Sprintf("this approval needs step-up authentication: complete it at %s; C1 may apply the approval when you return, and if the task is still open re-run '%s' with the transaction id from the page URL", where, retry)
+	}
+	return fmt.Sprintf("this approval step requires step-up authentication: complete the step-up at %s; C1 may apply the approval when you return, and if the task is still open re-run '%s' with the transaction id from the page URL", where, retry)
+}
+
+func (e *stepUpRequiredError) Unwrap() error { return e.err }
+
 // toolExecutionError marks an MCP tool call (`mcp gateway call`) whose result
 // carried isError:true — the JSON-RPC request succeeded (and, if it went over
 // HTTP, so did that), but the tool itself reported a failure. This is a
@@ -224,6 +283,10 @@ func exitCode(err error) int {
 	if errors.As(err, &me) && me.exit != 0 {
 		return me.exit
 	}
+	var stepUp *stepUpRequiredError
+	if errors.As(err, &stepUp) {
+		return exitError
+	}
 	var rn *refNotFoundError
 	if errors.As(err, &rn) && rn.notFound == nil {
 		return exitNotFound
@@ -288,6 +351,9 @@ func exitCode(err error) int {
 	var stuckErr *stuckPaginationCursorError
 	if errors.As(err, &stuckErr) {
 		return exitServer
+	}
+	if errors.Is(err, keychain.ErrInvalidRefuseFileCredential) {
+		return exitUsage
 	}
 	var nonJSONErr *nonJSONResponseError
 	if errors.As(err, &nonJSONErr) || errors.Is(err, tokensource.ErrBadTokenResponse) {

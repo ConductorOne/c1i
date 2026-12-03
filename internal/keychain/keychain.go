@@ -15,6 +15,8 @@ import (
 	"strings"
 
 	"github.com/zalando/go-keyring"
+
+	"github.com/ConductorOne/c1i/internal/envbool"
 )
 
 // Backend identifies where credentials were read from or written to.
@@ -30,6 +32,11 @@ const (
 	envClientID     = "C1I_CLIENT_ID"
 	envClientSecret = "C1I_CLIENT_SECRET" // #nosec G101 -- env var name, not a credential value
 
+	// envRefuseFileCredential makes a missing OS keyring a hard failure instead
+	// of a silent fall back to the 0600 file store. Opt-in: headless Linux,
+	// containers and CI have no keyring and rely on the file store.
+	envRefuseFileCredential = "C1I_REFUSE_FILE_CREDENTIAL" // #nosec G101 -- env var name, not a credential value
+
 	acctClientID     = "client_id"
 	acctClientSecret = "client_secret"
 )
@@ -41,26 +48,74 @@ const (
 // errors.Is, so it wraps this sentinel.
 var ErrNoCredentials = errors.New("no credentials found")
 
+// ErrKeyringUnavailable marks LoadStored falling back from an OS keyring that
+// is currently unreachable. It is distinct from ErrNoCredentials: a credential
+// may exist in the keyring but be unreadable right now.
+var ErrKeyringUnavailable = errors.New("OS keyring is unavailable")
+
+// ErrInvalidRefuseFileCredential marks an unparsable
+// C1I_REFUSE_FILE_CREDENTIAL value. It is a usage error, not a generic failure.
+var ErrInvalidRefuseFileCredential = errors.New("invalid C1I_REFUSE_FILE_CREDENTIAL")
+
+// ErrCorruptCredential marks a credential file that was read but cannot be
+// used (unparseable or missing a field), as opposed to a store that cannot be
+// read at all.
+var ErrCorruptCredential = errors.New("unusable credential file")
+
 // ErrPartialEnv means exactly one of C1I_CLIENT_ID/C1I_CLIENT_SECRET is set.
 // Falling through to stored credentials would act as a different identity than
 // the one the caller half-configured.
+// ErrKeyringRequired is StoreKeyringOnly finding no usable keyring.
+var ErrKeyringRequired = errors.New("the OS keyring is unavailable")
+
 var ErrPartialEnv = errors.New("only one of " + envClientID + " and " + envClientSecret + " is set; set both or neither")
 
 // Store persists credentials. Tries the OS keyring first; falls back to a
 // 0600 file when no keyring is available. Env vars are never written.
-// Returns the backend used so callers can inform the user.
+// Returns the backend used so callers can inform the user. A failed Store
+// leaves the previous credential and its metadata as they were; the old copies
+// are removed only once the new credential is fully written.
 func Store(service, clientID, clientSecret string) (Backend, error) {
-	_, _ = Delete(service)
+	return store(service, clientID, clientSecret, true)
+}
 
+// StoreKeyringOnly is Store without the file fallback, for replacing a
+// credential held in the keyring: a file copy would be shadowed by the old
+// keyring copy once the keyring recovers. It fails with ErrKeyringRequired
+// and leaves everything as it was.
+func StoreKeyringOnly(service, clientID, clientSecret string) (Backend, error) {
+	return store(service, clientID, clientSecret, false)
+}
+
+func store(service, clientID, clientSecret string, allowFile bool) (Backend, error) {
+	refuse, err := refuseFileCredential()
+	if err != nil {
+		return "", err
+	}
+	// Try the keyring before deleting anything: a user who set
+	// C1I_REFUSE_FILE_CREDENTIAL must not lose a working file credential to a
+	// refused login.
 	if err := storeKeyring(service, clientID, clientSecret); err == nil {
+		_, _ = deleteFile(service)
+		_ = DeleteMeta(service)
 		return BackendKeyring, nil
 	} else if !isKeyringUnavailable(err) {
 		return "", fmt.Errorf("storing in keyring: %w", err)
+	} else if !allowFile {
+		return "", fmt.Errorf("%w: %v", ErrKeyringRequired, err)
+	}
+	if refuse {
+		return "", fmt.Errorf("no OS keyring is available and %s is set; refusing to store the credential in a 0600 file", envRefuseFileCredential)
 	}
 
+	// The rename replaces any older file copy. Clearing the keyring copy after
+	// is best-effort: the keyring is unavailable here, so it usually fails.
 	if err := storeFile(service, clientID, clientSecret); err != nil {
 		return "", err
 	}
+	_ = keyring.Delete(service, acctClientID)
+	_ = keyring.Delete(service, acctClientSecret)
+	_ = DeleteMeta(service)
 	return BackendFile, nil
 }
 
@@ -74,7 +129,13 @@ func Load(service string) (string, string, Backend, error) {
 	if envPartial(id, sec) {
 		return "", "", "", ErrPartialEnv
 	}
+	return LoadStored(service)
+}
 
+// LoadStored returns the keyring or file credential for service, ignoring
+// env-var credentials. Logout and rotate must act on the stored identity even
+// when C1I_CLIENT_ID/C1I_CLIENT_SECRET select a different one.
+func LoadStored(service string) (string, string, Backend, error) {
 	id, sec, keyringErr := loadKeyring(service)
 	unavailable := false
 	switch {
@@ -95,11 +156,11 @@ func Load(service string) (string, string, Backend, error) {
 	if fileErr != nil {
 		if unavailable && errors.Is(fileErr, ErrNoCredentials) {
 			return "", "", "", fmt.Errorf(
-				"no credentials found for %s in the file store, and the OS keyring is currently unavailable (%w) — "+
+				"no credentials found for %s in the file store, and the OS keyring is currently unavailable (%w; %w; %w) — "+
 					"if a credential was saved to the keyring earlier, it is unreachable until the keyring is "+
 					"available again; running 'c1i auth login' now stores a new credential in the file store, "+
 					"not the keyring",
-				service, keyringErr)
+				service, ErrNoCredentials, ErrKeyringUnavailable, keyringErr)
 		}
 		return "", "", "", fileErr
 	}
@@ -132,10 +193,35 @@ func Delete(service string) (bool, error) {
 		removed = true
 	}
 	fileRemoved, err := deleteFile(service)
+	if metaErr := DeleteMeta(service); metaErr != nil && err == nil {
+		err = metaErr
+	}
 	return removed || fileRemoved, err
 }
 
+// EnvClientID returns C1I_CLIENT_ID, which selects the credential in use when
+// both env vars are set.
+func EnvClientID() string { return os.Getenv(envClientID) }
+
+// DeleteFile removes only the file-backend credential for service, leaving its
+// keyring entry and metadata.
+func DeleteFile(service string) (bool, error) { return deleteFile(service) }
+
 func envPartial(id, sec string) bool { return (id != "") != (sec != "") }
+
+// refuseFileCredential reports whether the user forbade the file fallback.
+// An unparseable value is a hard error at the store, not a silent false.
+func refuseFileCredential() (bool, error) {
+	v := os.Getenv(envRefuseFileCredential)
+	if v == "" {
+		return false, nil
+	}
+	b, err := envbool.Parse(v)
+	if err != nil {
+		return false, fmt.Errorf("%w: %v", ErrInvalidRefuseFileCredential, err)
+	}
+	return b, nil
+}
 
 // EnvCredentialsPartial reports whether exactly one credential env var is set,
 // the state Load rejects with ErrPartialEnv.
@@ -186,12 +272,29 @@ func IsNotFound(err error) bool {
 	return errors.Is(err, keyring.ErrNotFound)
 }
 
+// keyringGet and keyringSet are vars so tests can fail one call.
+var (
+	keyringGet = keyring.Get
+	keyringSet = keyring.Set
+)
+
+// storeKeyring writes the id/secret pair. If the secret write fails, the id
+// is put back as it was, so a half-written pair never replaces a whole one.
 func storeKeyring(service, clientID, clientSecret string) error {
-	if err := keyring.Set(service, acctClientID, clientID); err != nil {
+	prevID, prevErr := keyringGet(service, acctClientID)
+	if prevErr != nil && !errors.Is(prevErr, keyring.ErrNotFound) {
+		// The previous id cannot be put back, so don't overwrite it.
+		return prevErr
+	}
+	if err := keyringSet(service, acctClientID, clientID); err != nil {
 		return err
 	}
-	if err := keyring.Set(service, acctClientSecret, clientSecret); err != nil {
-		_ = keyring.Delete(service, acctClientID)
+	if err := keyringSet(service, acctClientSecret, clientSecret); err != nil {
+		if prevErr == nil {
+			_ = keyringSet(service, acctClientID, prevID)
+		} else {
+			_ = keyring.Delete(service, acctClientID)
+		}
 		return err
 	}
 	return nil
@@ -320,10 +423,10 @@ func loadFile(service string) (string, string, error) {
 	}
 	var c fileCreds
 	if err := json.Unmarshal(b, &c); err != nil {
-		return "", "", fmt.Errorf("parsing credentials: %w", err)
+		return "", "", fmt.Errorf("%w: parsing credentials: %w", ErrCorruptCredential, err)
 	}
 	if c.ClientID == "" || c.ClientSecret == "" {
-		return "", "", fmt.Errorf("credentials file %s is incomplete", p)
+		return "", "", fmt.Errorf("%w: credentials file %s is incomplete", ErrCorruptCredential, p)
 	}
 	return c.ClientID, c.ClientSecret, nil
 }
@@ -342,4 +445,21 @@ func deleteFile(service string) (bool, error) {
 		return false, fmt.Errorf("deleting credentials: %w", err)
 	}
 	return true, nil
+}
+
+// FileCredentialRefused reports whether a login must fail before it starts:
+// the user forbade the file fallback and no OS keyring is usable.
+func FileCredentialRefused() (bool, error) {
+	refuse, err := refuseFileCredential()
+	if err != nil || !refuse {
+		return false, err
+	}
+	_, getErr := keyring.Get("c1i/__preflight__", "preflight")
+	if getErr == nil || errors.Is(getErr, keyring.ErrNotFound) {
+		return false, nil
+	}
+	if isKeyringUnavailable(getErr) {
+		return true, nil
+	}
+	return false, fmt.Errorf("checking the OS keyring: %w", getErr)
 }

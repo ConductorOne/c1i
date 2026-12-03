@@ -154,7 +154,7 @@ Prints the exporter unwrapped like "exporters get": the id is .exportId.`,
 		}
 		dsID := mustGetString(cmd, "datasource-id")
 		return sendMutation(cmd, mutation{Method: http.MethodPost, Path: "/api/v1/systemlog/exports", Body: body, Unwrap: byID("exportId")},
-			withErrorMap(func(err error) error { return datasourceNotFound(dsID, err) }))
+			withErrorMap(func(_ string, err error) error { return datasourceNotFound(dsID, err) }))
 	},
 }
 

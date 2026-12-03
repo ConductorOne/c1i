@@ -1,0 +1,356 @@
+package cmd
+
+import (
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/ConductorOne/c1i/internal/client"
+	"github.com/ConductorOne/c1i/internal/config"
+	"github.com/ConductorOne/c1i/internal/keychain"
+	"github.com/spf13/cobra"
+	"github.com/zalando/go-keyring"
+)
+
+func seedPrevious(t *testing.T, clientID string, meta *keychain.Meta) func(string) {
+	return func(baseURL string) {
+		service := config.KeychainService(baseURL)
+		if _, err := keychain.Store(service, clientID, "old-sec"); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = keychain.DeleteMeta(service) })
+		if meta != nil {
+			if err := keychain.StoreMeta(service, *meta); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}
+
+var oldPersonal = &keychain.Meta{ClientID: "old-1@tenant/pcc", ID: "pc-old", Kind: keychain.MetaKindPersonalClient}
+
+func TestLoginRevokesThePreviousPersonalClient(t *testing.T) {
+	freshContext(t)
+	tenant := &stubTenant{t: t, existing: map[string]string{"pc-old": "old-1@tenant/pcc"}}
+	r := runLogin(t, tenant, loginScope{}, "", false, seedPrevious(t, "old-1@tenant/pcc", oldPersonal))
+	if r.err != nil || r.leftover != nil {
+		t.Fatalf("login: err %v leftover %v", r.err, r.leftover)
+	}
+	if !hasEvent(tenant.events, "delete pc-old ") {
+		t.Errorf("events = %v, want the previous client deleted", tenant.events)
+	}
+	if !strings.Contains(r.out, "Revoked the previous C1 personal client pc-old.") {
+		t.Errorf("output = %q, want the revoke line", r.out)
+	}
+	if strings.Contains(r.out, "still active") {
+		t.Errorf("output = %q, still says the previous credential is active", r.out)
+	}
+	if got := storedFor(r.baseURL); got != "pc-1@tenant/pcc" {
+		t.Errorf("stored = %q, want the new credential", got)
+	}
+}
+
+func TestLoginKeepPreviousLeavesThePreviousClient(t *testing.T) {
+	freshContext(t)
+	tenant := &stubTenant{t: t, existing: map[string]string{"pc-old": "old-1@tenant/pcc"}}
+	r := runLoginOpts(t, tenant, loginScope{}, "", false, seedPrevious(t, "old-1@tenant/pcc", oldPersonal), "", true)
+	if r.err != nil {
+		t.Fatalf("login: %v", r.err)
+	}
+	if hasEvent(tenant.events, "delete pc-old ") {
+		t.Errorf("events = %v, --keep-previous still revoked", tenant.events)
+	}
+	if !strings.Contains(r.out, "is still active") {
+		t.Errorf("output = %q, want the still-active note", r.out)
+	}
+}
+
+func TestLoginWarnsWhenThePreviousRevokeFails(t *testing.T) {
+	freshContext(t)
+	tenant := &stubTenant{t: t, existing: map[string]string{"pc-old": "old-1@tenant/pcc"}, failDelete: map[string]bool{"pc-old": true}}
+	r := runLogin(t, tenant, loginScope{}, "", false, seedPrevious(t, "old-1@tenant/pcc", oldPersonal))
+	if r.err != nil || r.leftover != nil {
+		t.Fatalf("login: err %v leftover %v, want success", r.err, r.leftover)
+	}
+	if !strings.Contains(r.errOut, "old-1@tenant/pcc") || !strings.Contains(r.errOut, "not revoked") {
+		t.Errorf("stderr = %q, want a warning naming the previous client", r.errOut)
+	}
+	if got := storedFor(r.baseURL); got != "pc-1@tenant/pcc" {
+		t.Errorf("stored = %q, want the new credential", got)
+	}
+}
+
+func TestLoginNeverRevokesAProvidedPrevious(t *testing.T) {
+	freshContext(t)
+	tenant := &stubTenant{t: t, existing: map[string]string{"pc-old": "old-1@tenant/pcc"}}
+	provided := &keychain.Meta{ClientID: "old-1@tenant/pcc", Kind: keychain.MetaKindProvided}
+	r := runLogin(t, tenant, loginScope{}, "", false, seedPrevious(t, "old-1@tenant/pcc", provided))
+	if r.err != nil {
+		t.Fatalf("login: %v", r.err)
+	}
+	if hasEvent(tenant.events, "delete pc-old ") {
+		t.Errorf("events = %v, a provided credential was revoked", tenant.events)
+	}
+	if !strings.Contains(r.out, "is still active") {
+		t.Errorf("output = %q, want the still-active note", r.out)
+	}
+}
+
+func TestLoginEscapesThePreviousClientID(t *testing.T) {
+	freshContext(t)
+	r := runLogin(t, &stubTenant{t: t}, loginScope{}, "", false, seedPrevious(t, "old\x1b[2J@tenant/pcc", nil))
+	if r.err != nil {
+		t.Fatalf("login: %v", r.err)
+	}
+	if strings.ContainsRune(r.out, 0x1b) || !strings.Contains(r.out, "old[2J@tenant/pcc") {
+		t.Errorf("output = %q, want the previous id without control characters", r.out)
+	}
+}
+
+func hasEvent(events []string, prefix string) bool {
+	for _, e := range events {
+		if strings.HasPrefix(e, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// A previous client the approving user cannot see (already deleted, or a
+// different user approved) was not revoked, so login must not say it was.
+func TestLoginWarnsWhenThePreviousClientIsNotFound(t *testing.T) {
+	freshContext(t)
+	tenant := &stubTenant{t: t}
+	r := runLogin(t, tenant, loginScope{}, "", false, seedPrevious(t, "old-1@tenant/pcc", oldPersonal))
+	if r.err != nil || r.leftover != nil {
+		t.Fatalf("login: err %v leftover %v", r.err, r.leftover)
+	}
+	if strings.Contains(r.out, "Revoked") {
+		t.Errorf("output = %q, claims a revoke", r.out)
+	}
+	if !strings.Contains(r.errOut, "pc-old was not found as the approving user") || !strings.Contains(r.errOut, "different user") {
+		t.Errorf("stderr = %q, want the not-found warning", r.errOut)
+	}
+}
+
+func TestLoginNotesAnAlreadyDeletedPreviousClient(t *testing.T) {
+	freshContext(t)
+	tenant := &stubTenant{t: t, existing: map[string]string{"pc-old": "old-1@tenant/pcc"}, deleted: map[string]bool{"pc-old": true}}
+	r := runLogin(t, tenant, loginScope{}, "", false, seedPrevious(t, "old-1@tenant/pcc", oldPersonal))
+	if r.err != nil {
+		t.Fatalf("login: %v", r.err)
+	}
+	if strings.Contains(r.out, "Revoked") || strings.Contains(r.errOut, "different user") {
+		t.Errorf("out = %q err = %q, want neither a revoke nor the different-user warning", r.out, r.errOut)
+	}
+	if !strings.Contains(r.out+r.errOut, "already revoked") {
+		t.Errorf("out = %q err = %q, want an already-revoked note", r.out, r.errOut)
+	}
+}
+
+// An env credential that is the previous client keeps working only if login
+// leaves that client alone.
+func TestLoginKeepsThePreviousClientTheEnvUses(t *testing.T) {
+	freshContext(t)
+	t.Setenv("C1I_CLIENT_ID", "old-1@tenant/pcc")
+	t.Setenv("C1I_CLIENT_SECRET", "old-sec")
+	tenant := &stubTenant{t: t, existing: map[string]string{"pc-old": "old-1@tenant/pcc"}}
+	r := runLogin(t, tenant, loginScope{}, "", false, seedPrevious(t, "old-1@tenant/pcc", oldPersonal))
+	if r.err != nil {
+		t.Fatalf("login: %v", r.err)
+	}
+	if hasEvent(tenant.events, "delete pc-old ") {
+		t.Errorf("events = %v, revoked the client C1I_CLIENT_ID uses", tenant.events)
+	}
+	if !strings.Contains(r.out, "C1I_CLIENT_ID") {
+		t.Errorf("output = %q, want a note about the env credential", r.out)
+	}
+}
+
+// runRotate runs `auth rotate` against tenant with the stored previous
+// credential seed writes.
+func runRotate(t *testing.T, tenant *stubTenant, seed func(string), env ...string) (mutResult, string) {
+	t.Helper()
+	p0Clear(t)
+	for i := 0; i+1 < len(env); i += 2 {
+		t.Setenv(env[i], env[i+1])
+	}
+	// c1i requires https; trust the stub for the device flow's default transport.
+	srv := httptest.NewTLSServer(tenant)
+	t.Cleanup(srv.Close)
+	pool := x509.NewCertPool()
+	pool.AddCert(srv.Certificate())
+	dt := http.DefaultTransport.(*http.Transport)
+	origTLS := dt.TLSClientConfig
+	dt.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
+	t.Cleanup(func() { dt.TLSClientConfig = origTLS })
+	seed(srv.URL)
+	t.Cleanup(func() { _, _ = keychain.Delete(config.KeychainService(srv.URL)) })
+	origCred, origOpen, origTTY := newCredentialClient, openBrowser, isTerminal
+	newCredentialClient = func(_ *cobra.Command, _, clientID, _ string) (*client.Client, error) {
+		id, _, _ := strings.Cut(clientID, "@")
+		if tenant.clientFails[id] {
+			return nil, errors.New("invalid client secret")
+		}
+		hc := &http.Client{Transport: credentialTransport{id: id, base: srv.Client().Transport}}
+		return client.NewForTesting(srv.URL, hc, client.WithMaxRetries(0)), nil
+	}
+	openBrowser = func(string) error { return nil }
+	isTerminal = func() bool { return false }
+	t.Cleanup(func() { newCredentialClient, openBrowser, isTerminal = origCred, origOpen, origTTY })
+	t.Setenv("C1I_URL", srv.URL)
+	return runCLI(t, nil, nil, "auth", "rotate"), srv.URL
+}
+
+func TestRotateRevokesThePreviousPersonalClient(t *testing.T) {
+	tenant := &stubTenant{t: t, existing: map[string]string{"pc-old": "old-1@tenant/pcc"}}
+	r, _ := runRotate(t, tenant, seedPrevious(t, "old-1@tenant/pcc", oldPersonal))
+	if r.exit != 0 {
+		t.Fatalf("rotate: exit %d err %v", r.exit, r.err)
+	}
+	if !hasEvent(tenant.events, "delete pc-old ") || !strings.Contains(r.stdout, "Revoked the previous C1 personal client pc-old.") {
+		t.Errorf("events = %v stdout = %q, want the previous client revoked", tenant.events, r.stdout)
+	}
+}
+
+// A 404 may mean another account approved the rotation, leaving the old
+// client live, so rotate fails rather than report success.
+func TestRotateFailsWhenThePreviousClientIsNotFound(t *testing.T) {
+	tenant := &stubTenant{t: t}
+	r, baseURL := runRotate(t, tenant, seedPrevious(t, "old-1@tenant/pcc", oldPersonal))
+	if r.exit != exitError {
+		t.Fatalf("rotate: exit %d (err %v), want %d", r.exit, r.err, exitError)
+	}
+	if strings.Contains(r.stdout, "Revoked") {
+		t.Errorf("stdout = %q, claims a revoke", r.stdout)
+	}
+	if !strings.Contains(r.stderr, "pc-old was not found as the approving user") || !strings.Contains(r.stderr, "different user") {
+		t.Errorf("stderr = %q, want the not-found guidance", r.stderr)
+	}
+	if got := storedFor(baseURL); got != "pc-1@tenant/pcc" {
+		t.Errorf("stored = %q, want the new credential kept", got)
+	}
+}
+
+func TestRotateNotesAnAlreadyDeletedPreviousClient(t *testing.T) {
+	tenant := &stubTenant{t: t, existing: map[string]string{"pc-old": "old-1@tenant/pcc"}, deleted: map[string]bool{"pc-old": true}}
+	r, _ := runRotate(t, tenant, seedPrevious(t, "old-1@tenant/pcc", oldPersonal))
+	if r.exit != 0 {
+		t.Fatalf("rotate: exit %d err %v", r.exit, r.err)
+	}
+	if hasEvent(tenant.events, "delete pc-old ") || strings.Contains(r.stdout, "Revoked") {
+		t.Errorf("events = %v stdout = %q, want no revoke", tenant.events, r.stdout)
+	}
+	if !strings.Contains(r.stdout+r.stderr, "already revoked") {
+		t.Errorf("output = %q %q, want an already-revoked note", r.stdout, r.stderr)
+	}
+}
+
+func TestRotateKeepsThePreviousClientTheEnvUses(t *testing.T) {
+	tenant := &stubTenant{t: t, existing: map[string]string{"pc-old": "old-1@tenant/pcc"}}
+	r, baseURL := runRotate(t, tenant, seedPrevious(t, "old-1@tenant/pcc", oldPersonal), "C1I_CLIENT_ID", "old-1@tenant/pcc", "C1I_CLIENT_SECRET", "old-sec")
+	if r.exit != 0 {
+		t.Fatalf("rotate: exit %d err %v", r.exit, r.err)
+	}
+	if hasEvent(tenant.events, "delete pc-old ") {
+		t.Errorf("events = %v, revoked the client C1I_CLIENT_ID uses", tenant.events)
+	}
+	if !strings.Contains(r.stdout, "C1I_CLIENT_ID is the previous credential") {
+		t.Errorf("stdout = %q, want a note about the env credential", r.stdout)
+	}
+	if got := storedFor(baseURL); got != "pc-1@tenant/pcc" {
+		t.Errorf("stored = %q, want the new credential", got)
+	}
+}
+
+// breakKeyringAtFinalCheck makes the keyring unavailable after the previous
+// credential is read from it, just before the new one is stored.
+func breakKeyringAtFinalCheck(t *testing.T, tenant *stubTenant) {
+	t.Cleanup(keyring.MockInit)
+	tenant.onFinalCheck = func() { keyring.MockInitWithError(keyring.ErrUnsupportedPlatform) }
+}
+
+// refusedOverKeyring checks a login or rotate whose previous credential is in
+// a keyring that failed before the new one was stored: a file copy would be
+// shadowed by the keyring copy, so the new client is deleted and the previous
+// one, its metadata and the file store are left as they were.
+func refusedOverKeyring(t *testing.T, tenant *stubTenant, baseURL, stderr string) {
+	t.Helper()
+	if !hasEvent(tenant.events, "delete pc-1 ") || hasEvent(tenant.events, "delete pc-old ") {
+		t.Errorf("events = %v, want the new client deleted and the previous one kept", tenant.events)
+	}
+	service := config.KeychainService(baseURL)
+	if m, err := keychain.LoadMeta(service); err != nil || m.ClientID != "old-1@tenant/pcc" || m.ID != "pc-old" {
+		t.Errorf("meta = %+v (%v), want the previous credential's", m, err)
+	}
+	if path, _ := keychain.FilePath(service); fileExists(path) {
+		t.Errorf("a file credential was written at %s", path)
+	}
+	if !strings.Contains(stderr, "retry when the keyring is available") {
+		t.Errorf("stderr = %q, want the keyring guidance", stderr)
+	}
+}
+
+func fileExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
+
+func TestLoginRefusesAFileCopyOverAKeyringCredential(t *testing.T) {
+	freshContext(t)
+	tenant := &stubTenant{t: t, existing: map[string]string{"pc-old": "old-1@tenant/pcc"}}
+	breakKeyringAtFinalCheck(t, tenant)
+	r := runLogin(t, tenant, loginScope{}, "", false, seedPrevious(t, "old-1@tenant/pcc", oldPersonal))
+	if r.err == nil {
+		t.Fatalf("login succeeded; stdout %q", r.out)
+	}
+	refusedOverKeyring(t, tenant, r.baseURL, r.err.Error())
+}
+
+func TestRotateRefusesAFileCopyOverAKeyringCredential(t *testing.T) {
+	tenant := &stubTenant{t: t, existing: map[string]string{"pc-old": "old-1@tenant/pcc"}}
+	breakKeyringAtFinalCheck(t, tenant)
+	r, baseURL := runRotate(t, tenant, seedPrevious(t, "old-1@tenant/pcc", oldPersonal))
+	if r.exit == 0 {
+		t.Fatalf("rotate succeeded; stdout %q", r.stdout)
+	}
+	refusedOverKeyring(t, tenant, baseURL, r.stderr)
+}
+
+// On a host with no keyring (headless Linux, CI) the previous credential was
+// never in the keyring, so nothing can shadow the new one: revoke as usual.
+func noKeyring(t *testing.T) {
+	t.Cleanup(keyring.MockInit)
+	keyring.MockInitWithError(keyring.ErrUnsupportedPlatform)
+}
+
+func TestLoginRevokesThePreviousClientWithoutAKeyring(t *testing.T) {
+	freshContext(t)
+	noKeyring(t)
+	tenant := &stubTenant{t: t, existing: map[string]string{"pc-old": "old-1@tenant/pcc"}}
+	r := runLogin(t, tenant, loginScope{}, "", false, seedPrevious(t, "old-1@tenant/pcc", oldPersonal))
+	if r.err != nil || r.leftover != nil {
+		t.Fatalf("login: err %v leftover %v", r.err, r.leftover)
+	}
+	if !hasEvent(tenant.events, "delete pc-old ") || strings.Contains(r.errOut, "keyring copy") {
+		t.Errorf("events = %v stderr = %q, want the previous client revoked", tenant.events, r.errOut)
+	}
+}
+
+func TestRotateRevokesThePreviousClientWithoutAKeyring(t *testing.T) {
+	tenant := &stubTenant{t: t, existing: map[string]string{"pc-old": "old-1@tenant/pcc"}}
+	seed := seedPrevious(t, "old-1@tenant/pcc", oldPersonal)
+	// runRotate resets the keyring mock, so break it inside the seed.
+	r, _ := runRotate(t, tenant, func(baseURL string) { noKeyring(t); seed(baseURL) })
+	if r.exit != 0 {
+		t.Fatalf("rotate: exit %d err %v", r.exit, r.err)
+	}
+	if !hasEvent(tenant.events, "delete pc-old ") || strings.Contains(r.stderr, "keyring copy") {
+		t.Errorf("events = %v stderr = %q, want the previous client revoked", tenant.events, r.stderr)
+	}
+}

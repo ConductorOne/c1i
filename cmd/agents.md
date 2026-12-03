@@ -53,7 +53,28 @@ a hardened `0600` file fallback. `auth token` and `mcp gateway` always mint a
 fresh bearer and never persist it.
 `C1I_NO_TOKEN_CACHE=1`/`true` disables the REST-client cache (`0`/`false` keep
 it; any other value exits 2). Exactly one of `C1I_CLIENT_ID`/`C1I_CLIENT_SECRET`
-set also exits 2; `auth login` and `auth logout` still run and warn on stderr.
+set also exits 2; `auth login`, `auth logout` and `auth rotate` still run and warn on stderr.
+Browser login creates a credential that expires after 30 days by default.
+`--expires` takes `720h`, `30d`, or `none`, and `--no-expiry` opts out
+entirely; both apply only to browser login. After a browser login or rotate, c1i prints
+the issued credential's expiry, or explicitly says that it does not expire.
+`c1i auth rotate` creates a new credential and revokes the one it replaced; a browser `c1i auth login` does
+too unless `--keep-previous` is given (a failed revoke there only warns).
+Neither revokes the client `C1I_CLIENT_ID` names. A previous client the
+approving user cannot find (404) may still be active: login warns, rotate
+exits 1.
+`c1i auth logout` revokes the personal client c1i created and then removes the
+stored credential; if the revoke fails it removes nothing and exits with the
+API error's code (for example 3 or 6), so rerun it, or revoke the client in C1.ai and
+then log out. An expired or deleted credential (token request 400
+`invalid_client` or 401, or a call 401) is removed as already invalid, with a
+note. A personal client the credential cannot find (404) is kept and logout
+exits 4: check it in C1.ai. Logout does not revoke the client `C1I_CLIENT_ID`
+names (with `C1I_CLIENT_SECRET` set); it removes the stored copy with a note. If the previous credential is
+in the OS keyring and the keyring fails before the new one is stored, login
+and rotate delete the new client and change nothing. `c1i auth status` reports
+the credential class and expiry. `C1I_REFUSE_FILE_CREDENTIAL=1` makes a
+missing OS keyring an error instead of falling back to a 0600 file.
 `c1i auth login` to authenticate; then `c1i auth whoami` before doing
 anything else — it reports both the identity you're acting as (principleId,
 plus userId when the principal has one; email and displayName only when a
@@ -92,7 +113,7 @@ apply it for a whole session; the flag wins for a single invocation.
 |---|---|---|
 | `--url` | `C1I_URL` | tenant host — see above |
 | `--fields` | `C1I_FIELDS` | comma-separated dot-paths to keep in JSON output — see "Reading output" |
-| `--dry-run` | `C1I_DRY_RUN` | preview a mutation (a C1 REST write, or `upgrade`) as one JSON object (`.requests[]`: method, URL, body); it never has an `id`, and credential fields print as `[redacted]` (`upgrade --dry-run` adds an `.upgrade` object); unsupported for `mcp gateway call`, `auth login` and `auth logout` |
+| `--dry-run` | `C1I_DRY_RUN` | preview a mutation (a C1 REST write, or `upgrade`) as one JSON object (`.requests[]`: method, URL, body); it never has an `id`, and credential fields print as `[redacted]` (`upgrade --dry-run` adds an `.upgrade` object); unsupported for `mcp gateway call`, `auth login`, `auth logout` and `auth rotate` |
 | `--debug` | `C1I_DEBUG` | trace API HTTP requests (method, URL, status, timing) to stderr; a URL's username (except `git`), password and secret-named parameter values (names ending in `token`, including pagination cursors such as `page_token`; query, fragment and `;` path parameters) print as `[redacted]`, as in `--dry-run` |
 | `--max-retries` | `C1I_MAX_RETRIES` | retries for transient API failures (`429`/`5xx`); `0` disables; negative exits 2 (flag, env and config alike) |
 | `--error-format` | `C1I_ERROR_FORMAT` | `text` (default) or `json` |
@@ -254,11 +275,13 @@ fields); `c1i roles get <role-id>` adds a role's `serviceRoles` and
 `permissions`.
 
 Every flag sent to the API as a duration (`--duration-grant`, `--duration`,
-`--expires`, `--callback-timeout`, the `settings ... update` lifetimes and
-intervals) takes a whole-number Go (`8h`, `1h30m`) or
-protobuf (`28800s`) duration, with no sign and no decimals, and is sent in
-seconds. Anything else (`-1h`, `+1h`, `1.5h`, `01h`, empty) exits `2` before
-sending; zero is sent, and the server decides.
+`service-principals credentials create --expires`, `--callback-timeout`, the
+`settings ... update` lifetimes and intervals) takes a whole-number Go (`8h`,
+`1h30m`) or protobuf (`28800s`) duration, with no sign and no decimals, and is
+sent in seconds. Anything else (`-1h`, `+1h`, `1.5h`, `01h`, empty) exits `2`
+before sending; zero is sent, and the server decides. `auth login` and `auth
+rotate --expires` are the exception: they accept day counts, decimals, and
+`none`; see the auth section above.
 
 The cobra tree never drifts from what's implemented. Step down it with
 `--help` at each level:
@@ -407,8 +430,8 @@ APP_ID=$(c1i apps create --display-name "Example" | jq -er .id)
 | Code | Meaning | Do this |
 |---|---|---|
 | 0 | success | — |
-| 1 | generic / unclassified error | inspect the message; on a write, read `applied` (a `--wait` timeout or failed stdout write is `true`) before retrying |
-| 2 | usage error (bad flags/args, an empty, `.` or `..` id, a blank flag or positional, a control character in a path flag (`-o/--output`, `--out-dir`, `--file`, `--*-file`), an invalid header name or a control character in a header value (`api --header`, MCP `--header-name`/`--header-value`/`--bearer-token`, and those fields plus `awsSigv4` `accessKeyId`/`sessionToken` in a `--*-config-file`, either JSON spelling), a control character in a `--config-field` key, a missing, malformed, `null` or wrong-shape `--*-file` input, a non-object element in an array `--*-file` or `--body-file`, a referenced id that exists but is soft-deleted or of the wrong kind (a deleted or wrong-type policy), a refused redirect (but `upgrade` and the `docs` commands exit `8`), or any API `4xx` other than `401`/`403`/`404`/`408`/`429`/`499`) | fix the invocation, don't retry as-is — but read the message first: an API `4xx` can also be a state rejection (e.g. `task is closed`) rather than a bad argument |
+| 1 | generic / unclassified error; also a step-up-required approval (open the printed task URL, then retry with `--step-up-transaction-id`) | inspect the message; on a write, read `applied` (a `--wait` timeout or failed stdout write is `true`) before retrying |
+| 2 | usage error (bad flags/args, an empty, `.` or `..` id, a blank flag or positional, a control character in a path flag (`-o/--output`, `--out-dir`, `--file`, `--*-file`), an invalid header name or a control character in a header value (`api --header`, MCP `--header-name`/`--header-value`/`--bearer-token`, and those fields plus `awsSigv4` `accessKeyId`/`sessionToken` in a `--*-config-file`, either JSON spelling), a control character in a `--config-field` key, a missing, malformed, `null` or wrong-shape `--*-file` input, a non-object element in an array `--*-file` or `--body-file`, a referenced id that exists but is soft-deleted or of the wrong kind (a deleted or wrong-type policy), a refused redirect (but `upgrade` and the `docs` commands exit `8`), a `400` C1 marks `step_up_required` (exit `1` with the task URL), or any API `4xx` other than `401`/`403`/`404`/`408`/`429`/`499`) | fix the invocation, don't retry as-is — but read the message first: an API `4xx` can also be a state rejection (e.g. `task is closed`) rather than a bad argument |
 | 3 | not authenticated, or API `401`/`403` (including a `400`/`401`/`403` from the token endpoint; any other token-endpoint failure exits like an API response: `404` 4, `429` 5, `5xx` or a `200` that is not a token 6) | re-authenticate (`c1i auth login`); a scoped credential needs a role that covers the call |
 | 4 | API `404`, or a referenced id that does not exist, whether the server or a c1i pre-check catches it | stop — the resource/path doesn't exist |
 | 5 | API `429` | back off and retry |
@@ -892,6 +915,16 @@ resource with `--resource-id` likewise means you drop
   not permitted` at an approval step). Both resolve the current step like
   `approve` and send the id that read returns, so a numeric task id works;
   with `--policy-step-id` nothing is read and the 27-character id is needed.
+- `tasks approve` on a policy step that requires step-up exits 1 and prints the
+  task URL. C1's refusal is HTTP 400, gRPC code 9, with a
+  `google.rpc.ErrorInfo` of domain `stepup`, reason `step_up_required`.
+  Complete the step-up in C1.ai. The task page may already have applied the
+  approval on load, so run `c1i tasks get <id>` first, and only if the step is
+  still open re-run
+  `tasks approve <id> --policy-step-id <step-id> --step-up-transaction-id <step_up_txn>`
+  (the value in the page URL); a retry after the page applied it gets 400
+  `requested policy step ID doesn't match current step`. A 400 C1 does not
+  mark `step_up_required` stays exit 2.
 - The API describes `tasks update-request-data <task-id> --data-file <json>`
   as submitting the request form of a task at a form step (keys:
   `.policy.current.form.form.fields[].name`). Success was not observed: an
@@ -905,8 +938,7 @@ resource with `--resource-id` likewise means you drop
   `.currentState`, `.created`, `.userId` and one event key such as `.comment`
   or `.stateChange`. `--comments-only`/`--exclude-comments` filter comments
   (both together exit 2). The task is read first, so an unknown id exits 4 (the
-  audit endpoint alone returns an empty list) and a numeric id works. `approve-with-step-up` is not
-  wrapped: it hands back a browser `redirectUrl`; use `c1i api`.
+  audit endpoint alone returns an empty list) and a numeric id works.
 - `requests create action --action-id` (request action; `--description`,
   `--form-values-file`, `--group-only`) and `requests create resource-action
   --action-id` (connector resource-create, e.g. a group template;

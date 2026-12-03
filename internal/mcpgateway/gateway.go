@@ -48,11 +48,12 @@ var outboundRPCMethods = []string{
 // Client is a single-session MCP gateway client. Not safe for concurrent use;
 // each command builds one, runs its handshake, and discards it.
 type Client struct {
-	endpoint  string
-	token     string
-	transport *transport.Client
-	sessionID string
-	nextID    int
+	endpoint      string
+	token         string
+	tokenProvider func(context.Context) (string, error)
+	transport     *transport.Client
+	sessionID     string
+	nextID        int
 }
 
 // New returns a client targeting endpoint (the gateway's streamable-HTTP URL)
@@ -72,6 +73,35 @@ func New(endpoint, token string, httpClient *http.Client, opts ...transport.Opti
 		base = httpClient.Transport
 	}
 	return &Client{endpoint: endpoint, token: token, transport: transport.New(base, opts...)}
+}
+
+// NewWithTokenProvider is New for a long-lived client: the bearer is minted
+// lazily and re-minted once when the gateway answers 401. c1i backs the
+// provider with client.Token, so a gateway session that outlives the API
+// token's TTL recovers instead of failing until restart.
+func NewWithTokenProvider(endpoint string, provider func(context.Context) (string, error), httpClient *http.Client, opts ...transport.Option) *Client {
+	c := New(endpoint, "", httpClient, opts...)
+	c.tokenProvider = provider
+	return c
+}
+
+// bearer returns the cached token, or mints one through the provider.
+func (c *Client) bearer(ctx context.Context) (string, error) {
+	if c.token != "" {
+		return c.token, nil
+	}
+	if c.tokenProvider == nil {
+		return "", errors.New("no gateway bearer token")
+	}
+	tok, err := c.tokenProvider(ctx)
+	if err != nil {
+		return "", err
+	}
+	if tok == "" {
+		return "", errors.New("token provider returned an empty bearer")
+	}
+	c.token = tok
+	return tok, nil
 }
 
 // Tool is one entry from tools/list.
@@ -349,12 +379,59 @@ func (c *Client) notify(ctx context.Context, method string) error {
 // events, it is used to pick out the event that answers this specific
 // request.
 func (c *Client) post(ctx context.Context, rpcMethod string, payload []byte, wantID *int) (body []byte, sessionID string, err error) {
+	for attempt := range 2 {
+		req, err := c.newPostRequest(ctx, payload)
+		if err != nil {
+			return nil, "", err
+		}
+		resp, err := c.transport.Do(req)
+		if err != nil {
+			// Do returns an error here for a failure to complete the exchange at
+			// all: a dial/TLS failure, an empty-path or redirect-guard refusal
+			// (neither expected against the fixed gateway endpoint, but the
+			// shared transport applies them unconditionally), or a retry budget
+			// exhausted on a transport-level error. None of those produced an
+			// HTTP response, which is exactly what TransportError means.
+			return nil, "", &TransportError{RPCMethod: rpcMethod, Err: err}
+		}
+		if resp.StatusCode == http.StatusUnauthorized && attempt == 0 && c.tokenProvider != nil {
+			// A 401 is rejected before the RPC runs, so replaying the payload
+			// (including tools/call) is safe. The bearer outlived its TTL or
+			// was revoked; mint once and retry.
+			c.token = ""
+			continue
+		}
+		data := resp.Body
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return nil, "", &HTTPError{
+				StatusCode: resp.StatusCode,
+				Body:       strings.TrimSpace(string(data)),
+				Method:     req.Method,
+				Path:       req.URL.EscapedPath(),
+				RPCMethod:  rpcMethod,
+			}
+		}
+		sid := resp.Header.Get("Mcp-Session-Id")
+		if strings.Contains(resp.Header.Get("Content-Type"), "text/event-stream") {
+			data = extractSSEResponse(data, wantID)
+		}
+		return data, sid, nil
+	}
+	return nil, "", errors.New("gateway POST did not produce a response")
+}
+
+// newPostRequest builds one JSON-RPC POST with the current bearer and session.
+func (c *Client) newPostRequest(ctx context.Context, payload []byte) (*http.Request, error) {
+	bearer, err := c.bearer(ctx)
+	if err != nil {
+		return nil, err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint, bytes.NewReader(payload))
 	if err != nil {
 		redact.ErrorURL(err)
-		return nil, "", err
+		return nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+c.token)
+	req.Header.Set("Authorization", "Bearer "+bearer)
 	req.Header.Set("Content-Type", "application/json")
 	// Both media types are required, not just advertised as a preference: the
 	// C1 gateway rejects a request missing either with 400 "Accept must
@@ -365,33 +442,7 @@ func (c *Client) post(ctx context.Context, rpcMethod string, payload []byte, wan
 	if c.sessionID != "" {
 		req.Header.Set("Mcp-Session-Id", c.sessionID)
 	}
-
-	resp, err := c.transport.Do(req)
-	if err != nil {
-		// Do returns an error here for a failure to complete the exchange at
-		// all: a dial/TLS failure, an empty-path or redirect-guard refusal
-		// (neither expected against the fixed gateway endpoint, but the
-		// shared transport applies them unconditionally), or a retry budget
-		// exhausted on a transport-level error. None of those produced an
-		// HTTP response, which is exactly what TransportError means.
-		return nil, "", &TransportError{RPCMethod: rpcMethod, Err: err}
-	}
-	data := resp.Body
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, "", &HTTPError{
-			StatusCode: resp.StatusCode,
-			Body:       strings.TrimSpace(string(data)),
-			Method:     req.Method,
-			Path:       req.URL.EscapedPath(),
-			RPCMethod:  rpcMethod,
-		}
-	}
-
-	sid := resp.Header.Get("Mcp-Session-Id")
-	if strings.Contains(resp.Header.Get("Content-Type"), "text/event-stream") {
-		data = extractSSEResponse(data, wantID)
-	}
-	return data, sid, nil
+	return req, nil
 }
 
 // decodeMessage parses a single JSON-RPC response object. An empty body (e.g. a

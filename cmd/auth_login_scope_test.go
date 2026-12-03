@@ -440,7 +440,10 @@ type stubTenant struct {
 	cancelAtFinalCheck context.CancelFunc
 	clientFails        map[string]bool // credentials whose client can't be built
 	finalID            string
-	lostDelete         bool // the final credential's first delete commits but answers 500
+	lostDelete         bool              // the final credential's first delete commits but answers 500
+	existing           map[string]string // personal client id -> clientId, readable by GET
+	failDelete         map[string]bool   // personal client ids whose delete answers 403
+	deleted            map[string]bool   // existing personal client ids read back soft-deleted
 	introspectedBy     []string
 }
 
@@ -532,18 +535,35 @@ func (s *stubTenant) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if scope == nil || s.dropScope {
 			scope = []any{}
 		}
+		expiresTime := ""
+		if body["expires"] != nil {
+			expiresTime = "2027-01-01T00:00:00Z"
+		}
 		resp, _ := json.Marshal(map[string]any{
-			"client":       map[string]any{"id": fmt.Sprintf("pc-%d", n), "clientId": fmt.Sprintf("pc-%d@tenant/pcc", n), "scopedRoles": scope},
+			"client":       map[string]any{"id": fmt.Sprintf("pc-%d", n), "clientId": fmt.Sprintf("pc-%d@tenant/pcc", n), "scopedRoles": scope, "expiresTime": expiresTime},
 			"clientSecret": fmt.Sprintf("sec-%d", n),
 		})
 		_, _ = w.Write(resp)
+	case strings.HasPrefix(r.URL.Path, "/api/v1/iam/personal_clients/") && r.Method == http.MethodGet:
+		id := strings.TrimPrefix(r.URL.Path, "/api/v1/iam/personal_clients/")
+		cid, ok := s.existing[id]
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = fmt.Fprint(w, `{"code":5,"message":"not found"}`)
+			return
+		}
+		deletedAt := "null"
+		if s.deleted[id] {
+			deletedAt = `"2026-01-01T00:00:00Z"`
+		}
+		_, _ = fmt.Fprintf(w, `{"client":{"id":%q,"clientId":%q,"deletedAt":%s}}`, id, cid, deletedAt)
 	case strings.HasPrefix(r.URL.Path, "/api/v1/iam/personal_clients/") && r.Method == http.MethodDelete:
 		by := r.Header.Get(stubCredentialHeader)
 		if s.onDelete != nil {
 			s.onDelete()
 		}
 		id := strings.TrimPrefix(r.URL.Path, "/api/v1/iam/personal_clients/")
-		if s.deleteFail || (s.noAccess && by == s.finalID) {
+		if s.deleteFail || s.failDelete[id] || (s.noAccess && by == s.finalID) {
 			w.WriteHeader(http.StatusForbidden)
 			_, _ = fmt.Fprint(w, `{"code":7,"message":"Permission denied"}`)
 			return
@@ -578,6 +598,16 @@ type loginRun struct {
 // every credential client is a stub client; stdin feeds the prompts.
 func runLogin(t *testing.T, tenant *stubTenant, scope loginScope, stdin string, tty bool, seed func(baseURL string)) loginRun {
 	t.Helper()
+	return runLoginWithExpiry(t, tenant, scope, stdin, tty, seed, "")
+}
+
+func runLoginWithExpiry(t *testing.T, tenant *stubTenant, scope loginScope, stdin string, tty bool, seed func(baseURL string), expires string) loginRun {
+	t.Helper()
+	return runLoginOpts(t, tenant, scope, stdin, tty, seed, expires, false)
+}
+
+func runLoginOpts(t *testing.T, tenant *stubTenant, scope loginScope, stdin string, tty bool, seed func(baseURL string), expires string, keepPrevious bool) loginRun {
+	t.Helper()
 	srv := httptest.NewServer(tenant)
 	t.Cleanup(srv.Close)
 	if seed != nil {
@@ -606,7 +636,7 @@ func runLogin(t *testing.T, tenant *stubTenant, scope loginScope, stdin string, 
 	if authLoginCmd.Context() == nil {
 		authLoginCmd.SetContext(context.Background())
 	}
-	leftover, err := browserLogin(authLoginCmd, scannerOf(stdin), srv.URL, scope)
+	leftover, err := browserLogin(authLoginCmd, scannerOf(stdin), srv.URL, scope, expires, keepPrevious)
 	return loginRun{out: out.String(), errOut: errOut.String(), err: err, leftover: leftover, baseURL: srv.URL}
 }
 
@@ -1179,7 +1209,9 @@ func TestOfferSaveURLWarnsOnUnparseableConfig(t *testing.T) {
 	restoreCmdWriters(t)
 	authLoginCmd.SetOut(&out)
 	authLoginCmd.SetContext(t.Context())
-	t.Cleanup(func() { authLoginCmd.SetOut(nil) })
+	// t.Context() is canceled when the test ends; don't leave it on the
+	// shared command.
+	t.Cleanup(func() { authLoginCmd.SetOut(nil); authLoginCmd.SetContext(context.Background()) })
 
 	offerSaveURL(authLoginCmd, newLineReader(strings.NewReader("y\n")), "https://acme.example.invalid")
 	if !strings.Contains(out.String(), "Warning: the URL was not saved") || !strings.Contains(out.String(), path) {
@@ -1214,7 +1246,7 @@ func TestLoginDeviceFlowEscapesServerText(t *testing.T) {
 	authLoginCmd.SetErr(io.Discard)
 	t.Cleanup(func() { authLoginCmd.SetOut(nil); authLoginCmd.SetErr(nil) })
 	freshContext(t)
-	_, _ = loginWithBrowser(authLoginCmd, scannerOf(""), srv.URL, loginScope{})
+	_, _, _ = loginWithBrowser(authLoginCmd, scannerOf(""), srv.URL, loginScope{}, "", false)
 	got := out.String()
 	if !strings.Contains(got, `AB\x1b[2JCD`) || !strings.Contains(got, `/v\u202eerify`) {
 		t.Errorf("device-flow text not escaped: %q", got)

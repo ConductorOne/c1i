@@ -13,6 +13,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -44,9 +45,45 @@ var (
 // Any other failure of the token request is a *MintError.
 type TokenError struct {
 	StatusCode int
+	// Code is the OAuth error code from the response body (RFC 6749 §5.2),
+	// or "" when the body has none.
+	Code string
+}
+
+// ParseTokenError builds the TokenError for a rejected token request. Only
+// the body's OAuth error code is kept, and only if it is a plain token, so the
+// message never echoes server text.
+func ParseTokenError(status int, body []byte) *TokenError {
+	e := &TokenError{StatusCode: status}
+	if len(body) > maxTokenErrorBody {
+		return e
+	}
+	var b struct {
+		Error string `json:"error"`
+	}
+	if json.Unmarshal(body, &b) == nil && oauthErrorCode.MatchString(b.Error) {
+		e.Code = b.Error
+	}
+	return e
+}
+
+const maxTokenErrorBody = 64 << 10
+
+var oauthErrorCode = regexp.MustCompile(`^[a-z_]{1,64}$`)
+
+// InvalidClient reports whether the server no longer accepts the client
+// itself (deleted or expired), as opposed to refusing this request. RFC 6749
+// §5.2 allows invalid_client with 400 or 401; C1 sends 400 for a deleted
+// client.
+func (e *TokenError) InvalidClient() bool {
+	return e.StatusCode == http.StatusUnauthorized ||
+		(e.StatusCode == http.StatusBadRequest && e.Code == "invalid_client")
 }
 
 func (e *TokenError) Error() string {
+	if e.Code != "" {
+		return fmt.Sprintf("token request failed with status %d (%s)", e.StatusCode, e.Code)
+	}
 	return fmt.Sprintf("token request failed with status %d", e.StatusCode)
 }
 
@@ -217,7 +254,7 @@ func (c *c1TokenSource) Token() (*oauth2.Token, error) {
 
 	if resp.StatusCode != http.StatusOK {
 		if rejectsCredentials(resp.StatusCode) {
-			return nil, &TokenError{StatusCode: resp.StatusCode}
+			return nil, ParseTokenError(resp.StatusCode, resp.Body)
 		}
 		return nil, &MintError{Err: &transport.APIError{Method: http.MethodPost, Path: tokenURL.EscapedPath(), StatusCode: resp.StatusCode}}
 	}

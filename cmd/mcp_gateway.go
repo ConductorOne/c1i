@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/url"
@@ -76,14 +77,20 @@ func newGatewayClient(cmd *cobra.Command) (*mcpgateway.Client, error) {
 			return nil, err
 		}
 	}
-	tok, err := client.Token(cmd.Context(), baseURL, globalClientOptions()...)
-	if err != nil {
-		if errors.As(err, new(*client.AuthError)) {
-			return nil, fmt.Errorf("authentication failed: %w", err)
+	// Mint lazily and re-mint once on a 401: a gateway session can outlive the
+	// API token's 30-minute TTL, and the client now recovers instead of
+	// holding a fixed bearer until restart.
+	provider := func(ctx context.Context) (string, error) {
+		tok, err := client.Token(ctx, baseURL, globalClientOptions()...)
+		if err != nil {
+			if errors.As(err, new(*client.AuthError)) {
+				return "", fmt.Errorf("authentication failed: %w", err)
+			}
+			return "", err
 		}
-		return nil, err
+		return tok.AccessToken, nil
 	}
-	gc := mcpgateway.New(endpoint, tok.AccessToken, nil, globalTransportOptions()...)
+	gc := mcpgateway.NewWithTokenProvider(endpoint, provider, nil, globalTransportOptions()...)
 	// *mcpgateway.HTTPError unwraps to a *client.APIError, so wrapping with %w
 	// here is enough for cmd/errors.go's exitCode to classify a gateway 401/403
 	// as auth, 404 as not-found, 429 as rate-limited, and 5xx as server — the

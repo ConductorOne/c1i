@@ -6,6 +6,16 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Upgrading from 0.12.0
+
+- Browser `auth login` credentials expire after 30 days by default. Re-run
+  `auth login` periodically, or pass `--no-expiry` for an offline install.
+- `auth logout`, `auth login`, and `auth rotate` revoke the c1i-created
+  personal client server-side, so a credential copied to another host stops
+  working when one host logs out or re-logs-in.
+- `tasks approve` on a step that requires step-up exits `1` instead of `2`;
+  scripts that branch on exit `2` must update.
+
 ### Added
 - `automations execute --body-file` sends the full ExecuteAutomation request
   verbatim; a context goes under `{"context":{"context":{...}}}`. The automation
@@ -77,9 +87,58 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (overwrite, leave unchanged, or delete with `key=`); `delete` is soft — the
   decoy is marked and its paired credential row disabled, not erased. `search`
   filters by `--query`, `--kind`, `--status`, and `--has-been-used`.
+- `c1i auth rotate` replaces the stored credential and revokes the previous
+  personal client.
+- `c1i auth login --expires` / `--no-expiry`; browser-login credentials expire
+  after 30 days by default instead of never.
+- Browser `c1i auth login` and `c1i auth rotate` print the issued credential's
+  expiry, or explicitly say that it does not expire, after storing it.
+- `c1i auth status` reports the credential class (personal client or supplied
+  credentials) and its expiry.
+- `C1I_REFUSE_FILE_CREDENTIAL=1` fails instead of storing a user credential in
+  the 0600 file fallback.
+
+### Changed
+
+- `c1i tasks approve` on a policy step that requires step-up now exits `1` with
+  the task URL instead of a bare `400` usage error (C1's refusal carries an
+  ErrorInfo with domain `stepup`, reason `step_up_required`), and
+  `--step-up-transaction-id` with `--policy-step-id` retries through
+  approve-with-step-up. The task page may already have applied the approval
+  on load, so check `c1i tasks get <id>` before retrying.
+- `c1i auth logout` revokes the personal client c1i created, not just the local
+  copy. A failed revoke removes nothing and exits with the API error's code
+  (for example `3` or `6`), so a rerun can still revoke it; an expired or
+  deleted credential (its token request answers 400 `invalid_client` or 401,
+  or a call answers 401) is removed as already invalid, with a note. A
+  personal client the credential cannot find (404) is kept and logout exits
+  `4`. Logout does not revoke the client `C1I_CLIENT_ID` names.
+- A browser `c1i auth login` over a personal client c1i created revokes that
+  client once the new credential is stored, instead of leaving it active.
+  `--keep-previous` keeps it, as does a `C1I_CLIENT_ID` naming it; a failed
+  revoke warns with the old client id and the login still succeeds. A client
+  the approving user cannot find (404) is reported as possibly still active,
+  not as revoked.
+- `c1i auth rotate` exits `1` when the approving user cannot find the previous
+  client (404: deleted, or a different user approved), since it may still be
+  active; a client already revoked (`deletedAt`) is noted and exits `0`. It
+  does not revoke the client `C1I_CLIENT_ID` names.
+- Login and rotate fail, deleting the new client and changing nothing, when the
+  previous credential is in the OS keyring and the keyring fails before the new
+  one is stored: a file copy would be shadowed by the keyring copy once it
+  recovers. A host with no keyring at all stores to the file as before.
+- Logout, login and rotate treat `C1I_CLIENT_ID` as the credential in use only
+  when `C1I_CLIENT_SECRET` is set too.
+- `c1i mcp gateway` re-mints its bearer once when the gateway answers 401, so a
+  long session survives the API token's TTL.
 
 ### Fixed
 
+- A failed credential store leaves the previous credential and its metadata
+  intact, instead of dropping the metadata (file store) or half of the
+  id/secret pair (OS keyring).
+- An unparseable or incomplete credential file under an older key name no
+  longer blocks `auth logout` and `auth rotate`; it is removed with a warning.
 - `mcp gateway call` now puts a short summary of the tool's first non-empty
   text content block on stderr for either exit-7 case (`isError: true` or a
   malformed non-null `isError`), so a script that captures stderr separately

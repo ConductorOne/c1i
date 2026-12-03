@@ -59,6 +59,13 @@ func loadCredentials(baseURL string) (clientID, clientSecret string, err error) 
 	return clientID, clientSecret, nil
 }
 
+// ClearCachedTokenFor removes the cached REST bearer for specific credentials.
+// Rotation and logout use it to drop a previous credential's token, which
+// ClearCachedToken cannot reach once the stored credential has been replaced.
+func ClearCachedTokenFor(baseURL, clientID, clientSecret string) {
+	tokensource.InvalidateCachedToken(baseURL, clientID, clientSecret)
+}
+
 // ClearCachedToken removes the cached REST bearer for the credentials currently
 // selected for baseURL. It is best-effort so logout can still remove credentials
 // if their cache path cannot be resolved.
