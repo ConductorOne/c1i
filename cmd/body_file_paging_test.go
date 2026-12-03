@@ -28,7 +28,6 @@ var bodyFileListCommands = []struct {
 	path string
 }{
 	{"c1i findings search", []string{"findings", "search"}, "/api/v1/findings/search"},
-	{"c1i findings list", []string{"findings", "list"}, "/api/v1/findings/search"},
 	{"c1i findings audits search", []string{"findings", "audits", "search"}, "/api/v1/search/finding_audits"},
 	{"c1i findings shadow-mcp-occurrences search", []string{"findings", "shadow-mcp-occurrences", "search"}, "/api/v1/search/shadow_mcp_occurrences"},
 	{"c1i role-mining suggestions search", []string{"role-mining", "suggestions", "search"}, "/api/v1/search/role-mining/suggestions"},
@@ -197,7 +196,6 @@ var ownedBodyKeyCommands = []struct {
 }{
 
 	{name: "c1i findings search", args: []string{"findings", "search"}, keys: pagingKeys},
-	{name: "c1i findings list", args: []string{"findings", "list"}, keys: pagingKeys},
 	{name: "c1i findings audits search", args: []string{"findings", "audits", "search"}, keys: pagingKeys},
 	{name: "c1i findings shadow-mcp-occurrences search", args: []string{"findings", "shadow-mcp-occurrences", "search"}, keys: pagingKeys},
 	{name: "c1i role-mining suggestions search", args: []string{"role-mining", "suggestions", "search"}, keys: pagingKeys},
