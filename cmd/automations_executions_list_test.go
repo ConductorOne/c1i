@@ -113,14 +113,15 @@ func TestAutomationsExecutionsListAutomationIDAlias(t *testing.T) {
 		executionSearchItemJSON("e1", "auto1", "AUTOMATION_EXECUTION_STATE_DONE"),
 		executionSearchItemJSON("e2", "auto2", "AUTOMATION_EXECUTION_STATE_DONE"))
 	cases := []struct {
-		name  string
-		flags []string
-		exit  int
+		name        string
+		flags       []string
+		exit        int
+		errContains string
 	}{
-		{"template-id only", []string{"--template-id", "auto1"}, 0},
-		{"automation-id only", []string{"--automation-id", "auto1"}, 0},
-		{"both same value", []string{"--template-id", "auto1", "--automation-id", "auto1"}, 0},
-		{"both different values", []string{"--template-id", "auto1", "--automation-id", "auto2"}, exitUsage},
+		{"template-id only", []string{"--template-id", "auto1"}, 0, ""},
+		{"automation-id only", []string{"--automation-id", "auto1"}, 0, ""},
+		{"both same value", []string{"--template-id", "auto1", "--automation-id", "auto1"}, 0, ""},
+		{"both different values", []string{"--template-id", "auto1", "--automation-id", "auto2"}, exitUsage, "--template-id and --automation-id are both set with different values"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -130,6 +131,9 @@ func TestAutomationsExecutionsListAutomationIDAlias(t *testing.T) {
 			res := runListCLI(t, srv.srv, args...)
 			if res.exit != tc.exit {
 				t.Fatalf("exit = %d, err = %v; want %d", res.exit, res.err, tc.exit)
+			}
+			if tc.errContains != "" && (res.err == nil || !strings.Contains(res.err.Error(), tc.errContains)) {
+				t.Errorf("err = %v, want it to contain %q", res.err, tc.errContains)
 			}
 			if tc.exit != 0 {
 				if got := srv.requests(); len(got) != 0 {
