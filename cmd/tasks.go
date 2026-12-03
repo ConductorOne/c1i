@@ -241,9 +241,9 @@ func taskWebURL(baseURL string, data []byte, taskID string) string {
 		}
 	}
 	if numeric == "" || numeric == "0" {
-		// The SPA routes by the numeric id; a canonical API id would produce a
-		// dead link, so omit the URL and let the message name the task page.
-		return ""
+		// The SPA accepts the canonical API id too (verified against c1dev);
+		// without a numeric id, link the id the caller used.
+		numeric = taskID
 	}
 	return strings.TrimRight(baseURL, "/") + "/task/" + numeric
 }

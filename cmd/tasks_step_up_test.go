@@ -153,7 +153,7 @@ func TestApproveGuidanceKeepsExplicitStepAndComment(t *testing.T) {
 	if r.exit != exitError {
 		t.Fatalf("exit = %d (%v), want %d", r.exit, r.err, exitError)
 	}
-	for _, want := range []string{"task page", "--policy-step-id " + stepUpStepID, "--comment <same comment>"} {
+	for _, want := range []string{"/task/" + stepUpTaskID, "--policy-step-id " + stepUpStepID, "--comment <same comment>"} {
 		if !strings.Contains(r.stderr, want) {
 			t.Errorf("stderr missing %q:\n%s", want, r.stderr)
 		}
