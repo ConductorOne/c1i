@@ -65,8 +65,13 @@ exits 1.
 `c1i auth logout` revokes the personal client c1i created and then removes the
 stored credential; if the revoke fails it removes nothing and exits with the
 API error's code (for example 3 or 6), so rerun it, or revoke the client in C1.ai and
-then log out. A credential C1.ai no longer accepts (token request 401 or 400
-`invalid_client`, or a call 401) is removed with a note. `c1i auth status` reports
+then log out. An expired or deleted credential (token request 400
+`invalid_client` or 401, or a call 401) is removed as already invalid, with a
+note. A personal client the credential cannot find (404) is kept and logout
+exits 4: check it in C1.ai. Logout does not revoke the client `C1I_CLIENT_ID`
+names; it removes the stored copy with a note. If the previous credential is
+in the OS keyring and the keyring fails before the new one is stored, login
+and rotate delete the new client and change nothing. `c1i auth status` reports
 the credential class and expiry. `C1I_REFUSE_FILE_CREDENTIAL=1` makes a
 missing OS keyring an error instead of falling back to a 0600 file.
 `c1i auth login` to authenticate; then `c1i auth whoami` before doing
@@ -423,7 +428,7 @@ APP_ID=$(c1i apps create --display-name "Example" | jq -er .id)
 |---|---|---|
 | 0 | success | — |
 | 1 | generic / unclassified error; also a step-up-required approval (open the printed task URL, then retry with `--step-up-transaction-id`) | inspect the message; on a write, read `applied` (a `--wait` timeout or failed stdout write is `true`) before retrying |
-| 2 | usage error (bad flags/args, an empty, `.` or `..` id, a blank flag or positional, a control character in a path flag (`-o/--output`, `--out-dir`, `--file`, `--*-file`), an invalid header name or a control character in a header value (`api --header`, MCP `--header-name`/`--header-value`/`--bearer-token`, and those fields plus `awsSigv4` `accessKeyId`/`sessionToken` in a `--*-config-file`, either JSON spelling), a control character in a `--config-field` key, a missing, malformed, `null` or wrong-shape `--*-file` input, a non-object element in an array `--*-file` or `--body-file`, a referenced id that exists but is soft-deleted or of the wrong kind (a deleted or wrong-type policy), a refused redirect (but `upgrade` and the `docs` commands exit `8`), a `412` C1 marks `step_up_required` (exit `1` with the task URL), or any API `4xx` other than `401`/`403`/`404`/`408`/`429`/`499`) | fix the invocation, don't retry as-is — but read the message first: an API `4xx` can also be a state rejection (e.g. `task is closed`) rather than a bad argument |
+| 2 | usage error (bad flags/args, an empty, `.` or `..` id, a blank flag or positional, a control character in a path flag (`-o/--output`, `--out-dir`, `--file`, `--*-file`), an invalid header name or a control character in a header value (`api --header`, MCP `--header-name`/`--header-value`/`--bearer-token`, and those fields plus `awsSigv4` `accessKeyId`/`sessionToken` in a `--*-config-file`, either JSON spelling), a control character in a `--config-field` key, a missing, malformed, `null` or wrong-shape `--*-file` input, a non-object element in an array `--*-file` or `--body-file`, a referenced id that exists but is soft-deleted or of the wrong kind (a deleted or wrong-type policy), a refused redirect (but `upgrade` and the `docs` commands exit `8`), a `400` C1 marks `step_up_required` (exit `1` with the task URL), or any API `4xx` other than `401`/`403`/`404`/`408`/`429`/`499`) | fix the invocation, don't retry as-is — but read the message first: an API `4xx` can also be a state rejection (e.g. `task is closed`) rather than a bad argument |
 | 3 | not authenticated, or API `401`/`403` (including a `400`/`401`/`403` from the token endpoint; any other token-endpoint failure exits like an API response: `404` 4, `429` 5, `5xx` or a `200` that is not a token 6) | re-authenticate (`c1i auth login`); a scoped credential needs a role that covers the call |
 | 4 | API `404`, or a referenced id that does not exist, whether the server or a c1i pre-check catches it | stop — the resource/path doesn't exist |
 | 5 | API `429` | back off and retry |
@@ -908,10 +913,15 @@ resource with `--resource-id` likewise means you drop
   `approve` and send the id that read returns, so a numeric task id works;
   with `--policy-step-id` nothing is read and the 27-character id is needed.
 - `tasks approve` on a policy step that requires step-up exits 1 and prints the
-  task URL; complete the step-up in C1.ai (the page may apply the approval when
-  you return), and if the task is still open re-run
-  `tasks approve <id> --step-up-transaction-id <step_up_txn>` (the value in the
-  page URL). A `412` C1 does not mark `step_up_required` stays exit 2.
+  task URL. C1's refusal is HTTP 400, gRPC code 9, with a
+  `google.rpc.ErrorInfo` of domain `stepup`, reason `step_up_required`.
+  Complete the step-up in C1.ai. The task page may already have applied the
+  approval on load, so run `c1i tasks get <id>` first, and only if the step is
+  still open re-run
+  `tasks approve <id> --policy-step-id <step-id> --step-up-transaction-id <step_up_txn>`
+  (the value in the page URL); a retry after the page applied it gets 400
+  `requested policy step ID doesn't match current step`. A 400 C1 does not
+  mark `step_up_required` stays exit 2.
 - The API describes `tasks update-request-data <task-id> --data-file <json>`
   as submitting the request form of a task at a form step (keys:
   `.policy.current.form.form.fields[].name`). Success was not observed: an

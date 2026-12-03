@@ -20,8 +20,11 @@ Logout also revokes the personal client c1i created at login. A credential
 stored by an older c1i (or supplied with --client-id) has no recorded owner,
 so it is left alone with a warning; delete it under personal clients in C1.ai.
 If the revoke fails, nothing is removed and logout exits with the API error's
-code; rerun it, or revoke the client in C1.ai and then log out. A credential
-C1.ai no longer accepts (expired or deleted) is removed with a note.
+code; rerun it, or revoke the client in C1.ai and then log out. A personal
+client the credential cannot find (404) is kept, and logout exits 4: check it
+in C1.ai. An expired or deleted credential (its token request answers 400
+invalid_client or 401) is removed as already invalid. The client C1I_CLIENT_ID
+names is not revoked; its stored copy is removed with a note.
 
 --dry-run is rejected (exit 2): a logout cannot be previewed, and it deletes
 the stored credential.`,

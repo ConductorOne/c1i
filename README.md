@@ -154,12 +154,18 @@ replaced; if the revoke fails, the old credential stays active and the command
 exits non-zero, naming it. A previous client already revoked is noted. One the
 approving user cannot find (`404`: deleted, or a different user approved) may
 still be active: login warns, and rotate exits `1`. Neither revokes the client
-`C1I_CLIENT_ID` names. If `c1i auth logout` cannot revoke, it removes nothing
+`C1I_CLIENT_ID` names. If the previous
+credential is in the OS keyring and the keyring fails before the new one is
+stored, they delete the new client and change nothing: a file copy would be
+shadowed by the keyring copy. If `c1i auth logout` cannot revoke, it removes nothing
 and exits with the API error's code (for example `3` or `6`): rerun it, or
-revoke the client in C1.ai and then log out. A stored credential C1.ai no
-longer accepts (its token request answers `401`, or `400` `invalid_client`,
-as for a deleted or expired client, or a call answers `401`) is removed with
-a note. Revocation only
+revoke the client in C1.ai and then log out. A personal client the stored
+credential cannot find (`404`) is kept, and logout exits `4`: check it in
+C1.ai. An expired or deleted credential (its token request answers `400`
+`invalid_client` or `401`, or a call answers `401`) is removed as already
+invalid, with a note. Logout does not revoke the client `C1I_CLIENT_ID` names;
+it removes the stored copy and notes that the env credential still uses it.
+Revocation only
 covers credentials c1i created and recorded: a credential stored by an older
 c1i (or supplied with `--client-id`) has no record, and `auth login`/`auth
 logout`/`auth rotate` warn instead of deleting it.
@@ -760,7 +766,7 @@ branch on without parsing text:
 |------|---------|
 | `0` | success |
 | `1` | generic / unclassified error; also a step-up-required approval, which needs a human at the task URL |
-| `2` | usage error (bad flags or arguments, an empty, `.` or `..` id, a blank flag or positional, a missing, malformed, `null` or wrong-shape `--*-file` input, a non-object element in an array `--*-file` or `--body-file`, a referenced id that exists but is soft-deleted or of the wrong kind (a deleted or wrong-type policy), a control character in a path flag, header or `--config-field` key (see [Raw API](#raw-api)), a refused redirect (but `upgrade` and the `docs` commands exit `8`), `mcp gateway call`'s request was rejected with JSON-RPC `-32602` (invalid params, e.g. an unknown tool), or the API returned any `4xx` other than `401`/`403`/`404`/`408`/`429`/`499`; a `412` C1 marks `step_up_required` is exit `1` with the task URL) |
+| `2` | usage error (bad flags or arguments, an empty, `.` or `..` id, a blank flag or positional, a missing, malformed, `null` or wrong-shape `--*-file` input, a non-object element in an array `--*-file` or `--body-file`, a referenced id that exists but is soft-deleted or of the wrong kind (a deleted or wrong-type policy), a control character in a path flag, header or `--config-field` key (see [Raw API](#raw-api)), a refused redirect (but `upgrade` and the `docs` commands exit `8`), `mcp gateway call`'s request was rejected with JSON-RPC `-32602` (invalid params, e.g. an unknown tool), or the API returned any `4xx` other than `401`/`403`/`404`/`408`/`429`/`499`; a `400` C1 marks `step_up_required` is exit `1` with the task URL) |
 | `3` | not authenticated, or API returned `401`/`403` (including a `400`/`401`/`403` from the token endpoint; any other token-endpoint failure is classified like an API response: `404` exits 4, `429` 5, `5xx` or a `200` that is not a token 6) |
 | `4` | API returned `404` (not found), or a referenced id (`--user-id`, a policy id) that does not exist, whether the server or a c1i pre-check catches it |
 | `5` | API returned `429` (rate limited — back off and retry) |
@@ -1535,13 +1541,19 @@ read first, because the audit endpoint answers an unknown task with an empty
 list: an unknown id exits `4`. That read accepts a numeric task id, and the id
 it returns is the one sent.
 
-A policy step can require step-up authentication. A plain `tasks approve` of
-such a step exits `1` and prints the task's C1.ai URL. Complete the step-up
-there; C1 may apply the approval when you return. If the task is still open,
-re-run with `--step-up-transaction-id <id>`, the `step_up_txn` value in the page
-URL, which applies it through the step-up action. If C1 instead returns a
-step-up redirect URL the command exits `1` with that URL. Other `412` refusals
-keep the normal exit `2`.
+A policy step can require step-up authentication. C1 refuses a plain approval
+of such a step with HTTP `400` (gRPC code `9`) carrying a
+`google.rpc.ErrorInfo` with domain `stepup` and reason `step_up_required`
+(`this approval step requires step-up authentication; use ApproveWithStepUp`);
+`tasks approve` exits `1` on it and prints the task's C1.ai URL. Complete the
+step-up there. The task page may already have applied the approval on load, so
+run `c1i tasks get <task-id>` first, and only if the step is still open re-run
+`c1i tasks approve <task-id> --policy-step-id <step-id> --step-up-transaction-id <id>`,
+where `<id>` is the `step_up_txn` value in the page URL; it applies the
+approval through the step-up action. A retry after the page applied it is
+refused with `requested policy step ID doesn't match current step`. If C1
+instead returns a step-up redirect URL the command exits `1` with that URL.
+Other `400` refusals keep the normal exit `2`.
 
 `approve`/`deny`/`reassign`/`restart`/`skip-step` target a specific policy step, fetched
 when `--policy-step-id` is omitted. `approve`, `skip-step` and `reassign`

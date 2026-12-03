@@ -89,14 +89,18 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - `c1i tasks approve` on a policy step that requires step-up now exits `1` with
-  the task URL instead of a bare `412` usage error, and
-  `--step-up-transaction-id` retries through approve-with-step-up.
+  the task URL instead of a bare `400` usage error (C1's refusal carries an
+  ErrorInfo with domain `stepup`, reason `step_up_required`), and
+  `--step-up-transaction-id` with `--policy-step-id` retries through
+  approve-with-step-up. The task page may already have applied the approval
+  on load, so check `c1i tasks get <id>` before retrying.
 - `c1i auth logout` revokes the personal client c1i created, not just the local
   copy. A failed revoke removes nothing and exits with the API error's code
-  (for example `3` or `6`), so a rerun can still revoke it; a stored credential C1.ai
-  no longer accepts (its token request answers 401, or 400 `invalid_client`
-  as C1 does for a deleted client, or a call answers 401) is removed with a
-  note.
+  (for example `3` or `6`), so a rerun can still revoke it; an expired or
+  deleted credential (its token request answers 400 `invalid_client` or 401,
+  or a call answers 401) is removed as already invalid, with a note. A
+  personal client the credential cannot find (404) is kept and logout exits
+  `4`. Logout does not revoke the client `C1I_CLIENT_ID` names.
 - A browser `c1i auth login` over a personal client c1i created revokes that
   client once the new credential is stored, instead of leaving it active.
   `--keep-previous` keeps it, as does a `C1I_CLIENT_ID` naming it; a failed
@@ -107,6 +111,10 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   client (404: deleted, or a different user approved), since it may still be
   active; a client already revoked (`deletedAt`) is noted and exits `0`. It
   does not revoke the client `C1I_CLIENT_ID` names.
+- Login and rotate fail, deleting the new client and changing nothing, when the
+  previous credential is in the OS keyring and the keyring fails before the new
+  one is stored: a file copy would be shadowed by the keyring copy once it
+  recovers. A host with no keyring at all stores to the file as before.
 - `c1i mcp gateway` re-mints its bearer once when the gateway answers 401, so a
   long session survives the API token's TTL.
 
