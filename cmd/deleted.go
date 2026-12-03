@@ -3,6 +3,7 @@ package cmd
 import (
 	"bytes"
 	"encoding/json"
+	"time"
 )
 
 // isDeletedAt is the one "is this object deleted?" rule: a deletedAt that is
@@ -11,6 +12,21 @@ import (
 func isDeletedAt(v json.RawMessage) bool {
 	s := bytes.TrimSpace(v)
 	return len(s) > 0 && string(s) != "null" && string(s) != `""`
+}
+
+// isRevokedAt is isDeletedAt for a decision to SKIP a destructive revoke: a
+// zero or malformed timestamp is not evidence that the client is gone, so the
+// caller still attempts the (idempotent) delete.
+func isRevokedAt(v json.RawMessage) bool {
+	if !isDeletedAt(v) {
+		return false
+	}
+	var ts string
+	if json.Unmarshal(v, &ts) != nil {
+		return true
+	}
+	parsed, err := time.Parse(time.RFC3339Nano, ts)
+	return err == nil && parsed.Unix() > 0
 }
 
 // deletedAtPath reads the deletedAt of the object at path in a response, not

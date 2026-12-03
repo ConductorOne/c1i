@@ -53,7 +53,7 @@ a hardened `0600` file fallback. `auth token` and `mcp gateway` always mint a
 fresh bearer and never persist it.
 `C1I_NO_TOKEN_CACHE=1`/`true` disables the REST-client cache (`0`/`false` keep
 it; any other value exits 2). Exactly one of `C1I_CLIENT_ID`/`C1I_CLIENT_SECRET`
-set also exits 2; `auth login` and `auth logout` still run and warn on stderr.
+set also exits 2; `auth login`, `auth logout` and `auth rotate` still run and warn on stderr.
 Browser login creates a credential that expires after 30 days by default.
 `--expires` takes `720h`, `30d`, or `none`, and `--no-expiry` opts out
 entirely; both apply only to browser login. `c1i auth rotate` creates a new
@@ -416,7 +416,7 @@ APP_ID=$(c1i apps create --display-name "Example" | jq -er .id)
 |---|---|---|
 | 0 | success | — |
 | 1 | generic / unclassified error; also a step-up-required approval (open the printed task URL, then retry with `--step-up-transaction-id`) | inspect the message; on a write, read `applied` (a `--wait` timeout or failed stdout write is `true`) before retrying |
-| 2 | usage error (bad flags/args, an empty, `.` or `..` id, a blank flag or positional, a control character in a path flag (`-o/--output`, `--out-dir`, `--file`, `--*-file`), an invalid header name or a control character in a header value (`api --header`, MCP `--header-name`/`--header-value`/`--bearer-token`, and those fields plus `awsSigv4` `accessKeyId`/`sessionToken` in a `--*-config-file`, either JSON spelling), a control character in a `--config-field` key, a missing, malformed, `null` or wrong-shape `--*-file` input, a non-object element in an array `--*-file` or `--body-file`, a referenced id that exists but is soft-deleted or of the wrong kind (a deleted or wrong-type policy), a refused redirect (but `upgrade` and the `docs` commands exit `8`), or any API `4xx` other than `401`/`403`/`404`/`408`/`429`/`499`) | fix the invocation, don't retry as-is — but read the message first: an API `4xx` can also be a state rejection (e.g. `task is closed`) rather than a bad argument |
+| 2 | usage error (bad flags/args, an empty, `.` or `..` id, a blank flag or positional, a control character in a path flag (`-o/--output`, `--out-dir`, `--file`, `--*-file`), an invalid header name or a control character in a header value (`api --header`, MCP `--header-name`/`--header-value`/`--bearer-token`, and those fields plus `awsSigv4` `accessKeyId`/`sessionToken` in a `--*-config-file`, either JSON spelling), a control character in a `--config-field` key, a missing, malformed, `null` or wrong-shape `--*-file` input, a non-object element in an array `--*-file` or `--body-file`, a referenced id that exists but is soft-deleted or of the wrong kind (a deleted or wrong-type policy), a refused redirect (but `upgrade` and the `docs` commands exit `8`), a `412` C1 marks `step_up_required` (exit `1` with the task URL), or any API `4xx` other than `401`/`403`/`404`/`408`/`429`/`499`) | fix the invocation, don't retry as-is — but read the message first: an API `4xx` can also be a state rejection (e.g. `task is closed`) rather than a bad argument |
 | 3 | not authenticated, or API `401`/`403` (including a `400`/`401`/`403` from the token endpoint; any other token-endpoint failure exits like an API response: `404` 4, `429` 5, `5xx` or a `200` that is not a token 6) | re-authenticate (`c1i auth login`); a scoped credential needs a role that covers the call |
 | 4 | API `404`, or a referenced id that does not exist, whether the server or a c1i pre-check catches it | stop — the resource/path doesn't exist |
 | 5 | API `429` | back off and retry |
@@ -901,7 +901,8 @@ resource with `--resource-id` likewise means you drop
   `approve` and send the id that read returns, so a numeric task id works;
   with `--policy-step-id` nothing is read and the 27-character id is needed.
 - `tasks approve` on a policy step that requires step-up exits 1 and prints the
-  task URL; approve it in C1.ai, then re-run
+  task URL; complete the step-up in C1.ai (the page may apply the approval when
+  you return), and if the task is still open re-run
   `tasks approve <id> --step-up-transaction-id <step_up_txn>` (the value in the
   page URL). A `412` C1 does not mark `step_up_required` stays exit 2.
 - The API describes `tasks update-request-data <task-id> --data-file <json>`

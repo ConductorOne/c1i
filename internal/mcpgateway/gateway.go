@@ -395,7 +395,9 @@ func (c *Client) post(ctx context.Context, rpcMethod string, payload []byte, wan
 			return nil, "", &TransportError{RPCMethod: rpcMethod, Err: err}
 		}
 		if resp.StatusCode == http.StatusUnauthorized && attempt == 0 && c.tokenProvider != nil {
-			// The bearer outlived its TTL (or was revoked). Mint once and retry.
+			// A 401 is rejected before the RPC runs, so replaying the payload
+			// (including tools/call) is safe. The bearer outlived its TTL or
+			// was revoked; mint once and retry.
 			c.token = ""
 			continue
 		}
@@ -415,7 +417,7 @@ func (c *Client) post(ctx context.Context, rpcMethod string, payload []byte, wan
 		}
 		return data, sid, nil
 	}
-	return nil, "", errors.New("gateway POST returned no response")
+	return nil, "", errors.New("gateway POST did not produce a response")
 }
 
 // newPostRequest builds one JSON-RPC POST with the current bearer and session.

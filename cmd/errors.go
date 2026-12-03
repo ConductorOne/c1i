@@ -41,6 +41,17 @@ type usageError struct{ err error }
 func (e *usageError) Error() string { return e.err.Error() }
 func (e *usageError) Unwrap() error { return e.err }
 
+// logoutRevokeError reports a revoke that failed after the local credential was
+// already removed. A retry cannot help (the metadata is gone), so it exits 1
+// rather than the API error's class.
+type logoutRevokeError struct{ err error }
+
+func (e *logoutRevokeError) Error() string {
+	return fmt.Sprintf("local credentials were removed, but the C1 credential was not revoked: %v; delete it under personal clients in C1.ai (a retry cannot revoke it)", e.err)
+}
+
+func (e *logoutRevokeError) Unwrap() error { return e.err }
+
 // stepUpRequiredError says a plain approval was refused because C1 requires
 // step-up authentication for the policy step. It exits 1 (not the server's 412
 // usage class): the command needs a human action, not a flag fix.
@@ -58,18 +69,18 @@ func (e *stepUpRequiredError) Error() string {
 	if e.taskURL != "" {
 		where = e.taskURL
 	}
-	retry := "c1i tasks approve " + e.taskID
+	retry := "c1i tasks approve " + printable(e.taskID)
 	if e.policyStepID != "" {
-		retry += " --policy-step-id " + e.policyStepID
+		retry += " --policy-step-id " + printable(e.policyStepID)
 	}
 	if e.comment != "" {
 		retry += " --comment <same comment>"
 	}
 	retry += " --step-up-transaction-id <step_up_txn>"
 	if e.redirectURL != "" {
-		return fmt.Sprintf("this approval needs step-up authentication: complete it at %s, then re-run '%s' with the transaction id from the page URL", e.redirectURL, retry)
+		return fmt.Sprintf("this approval needs step-up authentication: complete it at %s; C1 may apply the approval when you return, and if the task is still open re-run '%s' with the transaction id from the page URL", printable(e.redirectURL), retry)
 	}
-	return fmt.Sprintf("this approval step requires step-up authentication: approve it at %s, then re-run '%s' with the transaction id from the page URL", where, retry)
+	return fmt.Sprintf("this approval step requires step-up authentication: complete the step-up at %s; C1 may apply the approval when you return, and if the task is still open re-run '%s' with the transaction id from the page URL", where, retry)
 }
 
 func (e *stepUpRequiredError) Unwrap() error { return e.err }
@@ -259,6 +270,10 @@ func exitCode(err error) int {
 	}
 	var stepUp *stepUpRequiredError
 	if errors.As(err, &stepUp) {
+		return exitError
+	}
+	var logoutRevoke *logoutRevokeError
+	if errors.As(err, &logoutRevoke) {
 		return exitError
 	}
 	var rn *refNotFoundError

@@ -84,17 +84,17 @@ func (a taskAction) runTaskAction(cmd *cobra.Command, args []string) error {
 		}
 	}
 	if a.verb == "approve" {
-		if verb == "approve-with-step-up" {
-			opts = append(opts, withResponseValidation(func(resp []byte) error {
-				var r struct {
-					RedirectURL string `json:"redirectUrl"`
-				}
-				if json.Unmarshal(resp, &r) == nil && r.RedirectURL != "" {
-					return &stepUpRequiredError{taskID: taskID, redirectURL: r.RedirectURL, err: fmt.Errorf("C1 returned a step-up redirect instead of applying the approval")}
-				}
-				return nil
-			}))
-		}
+		// A 200 with a redirect means C1 wants the user at the provider: the
+		// approval is not confirmed, on either the plain or the retry path.
+		opts = append(opts, withResponseValidation(func(resp []byte) error {
+			var r struct {
+				RedirectURL string `json:"redirectUrl"`
+			}
+			if json.Unmarshal(resp, &r) == nil && r.RedirectURL != "" {
+				return &stepUpRequiredError{taskID: taskID, redirectURL: r.RedirectURL, err: fmt.Errorf("C1 returned a step-up redirect; the approval was not confirmed")}
+			}
+			return nil
+		}))
 		opts = append(opts, withErrorMap(func(baseURL string, err error) error {
 			if !client.IsStepUpRequired(err) {
 				return nil

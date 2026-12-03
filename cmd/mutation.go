@@ -148,8 +148,9 @@ func withWaitResultOutput() mutationOpt {
 	return func(o *mutationOpts) { o.printWaitResult = true }
 }
 
-// withResponseValidation runs before a successful write is printed, so a 2xx
-// that did not apply the change can be reported as not applied.
+// withResponseValidation runs before a successful write is printed, for a 2xx
+// whose body shows the change was not confirmed. The applied state is unknown:
+// the server may have acted, so callers must re-read before retrying.
 func withResponseValidation(f func([]byte) error) mutationOpt {
 	return func(o *mutationOpts) { o.validate = f }
 }
@@ -222,7 +223,7 @@ func sendMutation(cmd *cobra.Command, m mutation, opts ...mutationOpt) error {
 	}
 	if o.validate != nil {
 		if verr := o.validate(data); verr != nil {
-			return &mutationError{err: verr, applied: appliedFalse}
+			return &mutationError{err: verr, applied: appliedUnknown}
 		}
 	}
 	if o.respond == nil {

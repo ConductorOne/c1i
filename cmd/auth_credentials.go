@@ -18,7 +18,6 @@ import (
 // it. Metadata is read from the same key alias as the credential, so a stale
 // meta from another alias can never be paired with this credential.
 type storedIdentity struct {
-	service      string
 	clientID     string
 	clientSecret string
 	meta         keychain.Meta
@@ -32,32 +31,40 @@ func (s storedIdentity) metaMatches() bool {
 
 // storedIdentities returns every key alias that holds a stored credential.
 // Env-var credentials are ignored: logout/rotate act on what c1i stored.
-func storedIdentities(baseURL string) []storedIdentity {
+func storedIdentities(baseURL string) ([]storedIdentity, error) {
 	var out []storedIdentity
+	var firstErr error
 	for _, service := range config.KeychainServices(baseURL) {
 		id, sec, _, err := keychain.LoadStored(service)
-		if err != nil || id == "" {
+		if err != nil {
+			// A readable store with no credential is normal; an unreachable
+			// keyring is not, and must not make logout claim there was nothing.
+			if !errors.Is(err, keychain.ErrNoCredentials) && firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		if id == "" {
 			continue
 		}
 		m, merr := keychain.LoadMeta(service)
 		out = append(out, storedIdentity{
-			service:      service,
 			clientID:     id,
 			clientSecret: sec,
 			meta:         m,
 			hasMeta:      merr == nil,
 		})
 	}
-	return out
+	return out, firstErr
 }
 
 // firstStoredIdentity returns the first alias holding a credential.
-func firstStoredIdentity(baseURL string) (storedIdentity, bool) {
-	ids := storedIdentities(baseURL)
+func firstStoredIdentity(baseURL string) (storedIdentity, bool, error) {
+	ids, err := storedIdentities(baseURL)
 	if len(ids) == 0 {
-		return storedIdentity{}, false
+		return storedIdentity{}, false, err
 	}
-	return ids[0], true
+	return ids[0], true, err
 }
 
 // rememberCredential records non-secret metadata beside the stored credential.
@@ -91,14 +98,14 @@ func personalClientMatches(ctx context.Context, c *client.Client, id, clientID s
 	}
 	var resp struct {
 		Client struct {
-			ClientID  string `json:"clientId"`
-			DeletedAt any    `json:"deletedAt"`
+			ClientID  string          `json:"clientId"`
+			DeletedAt json.RawMessage `json:"deletedAt"`
 		} `json:"client"`
 	}
 	if err := json.Unmarshal(data, &resp); err != nil {
 		return false, false, &nonJSONResponseError{fmt.Errorf("personal client response: %w", err)}
 	}
-	if deleted(resp.Client.DeletedAt) {
+	if isRevokedAt(resp.Client.DeletedAt) {
 		// Deletion is a soft delete: a revoked client stays readable with
 		// deletedAt set, so treat it as already gone.
 		return false, false, nil
@@ -109,9 +116,9 @@ func personalClientMatches(ctx context.Context, c *client.Client, id, clientID s
 // revokeStoredCredentials deletes the personal clients c1i recorded as its own.
 // A credential supplied with --client-id is not c1i's to revoke, and one with
 // no metadata (created before metadata existed) is left alone with a warning.
-func revokeStoredCredentials(cmd *cobra.Command, baseURL string) (revoked []string, provided bool, err error) {
+func revokeStoredCredentials(cmd *cobra.Command, baseURL string, identities []storedIdentity) (revoked []string, provided bool, err error) {
 	seen := map[string]bool{}
-	for _, id := range storedIdentities(baseURL) {
+	for _, id := range identities {
 		switch {
 		case !id.hasMeta:
 			notice(cmd, noticeInfo, fmt.Sprintf("Warning: the stored credential (client id %s) has no recorded metadata, so c1i did not revoke it; delete it under personal clients in C1.ai if needed", printable(id.clientID)), nil)
@@ -152,16 +159,4 @@ func revokeStoredCredentials(cmd *cobra.Command, baseURL string) (revoked []stri
 		revoked = append(revoked, id.meta.ID)
 	}
 	return revoked, provided, err
-}
-
-// deleted reports a non-null, non-empty deletedAt.
-func deleted(v any) bool {
-	switch t := v.(type) {
-	case nil:
-		return false
-	case string:
-		return t != ""
-	default:
-		return true
-	}
 }

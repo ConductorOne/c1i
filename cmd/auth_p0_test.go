@@ -150,8 +150,8 @@ func TestLogoutReportsARejectedRevoke(t *testing.T) {
 	p0Store(t, "cid", "secret", &keychain.Meta{ClientID: "cid", ID: "pc-1", Kind: keychain.MetaKindPersonalClient})
 
 	r := runCLI(t, nil, nil, "auth", "logout")
-	if r.exit != exitServer {
-		t.Fatalf("exit = %d, want %d (err %v)", r.exit, exitServer, r.err)
+	if r.exit != exitError {
+		t.Fatalf("exit = %d, want %d (err %v)", r.exit, exitError, r.err)
 	}
 	if !strings.Contains(r.stderr, "was not revoked") {
 		t.Errorf("stderr = %q, want a revoke failure", r.stderr)
@@ -380,5 +380,44 @@ func TestPersonalClientMatchesTreatsSoftDeleteAsGone(t *testing.T) {
 	}
 	if exists || matches {
 		t.Fatalf("exists=%v matches=%v, want a soft-deleted client treated as gone", exists, matches)
+	}
+}
+
+func TestIsRevokedAtRejectsZeroAndMalformed(t *testing.T) {
+	tests := []struct {
+		raw  string
+		want bool
+	}{
+		{`null`, false},
+		{`""`, false},
+		{`"1970-01-01T00:00:00Z"`, false},
+		{`"yesterday"`, false},
+		{`"2026-12-02T23:56:05.397967592Z"`, true},
+	}
+	for _, tt := range tests {
+		if got := isRevokedAt([]byte(tt.raw)); got != tt.want {
+			t.Errorf("isRevokedAt(%s) = %v, want %v", tt.raw, got, tt.want)
+		}
+	}
+}
+
+func TestRotateSkipReason(t *testing.T) {
+	personal := storedIdentity{clientID: "cid", hasMeta: true, meta: keychain.Meta{ClientID: "cid", ID: "pc-1", Kind: keychain.MetaKindPersonalClient}}
+	tests := []struct {
+		name string
+		id   storedIdentity
+		have bool
+		want string
+	}{
+		{"none", storedIdentity{}, false, "is not stored"},
+		{"no metadata", storedIdentity{clientID: "cid"}, true, "has no recorded metadata"},
+		{"provided", storedIdentity{clientID: "cid", hasMeta: true, meta: keychain.Meta{ClientID: "cid", Kind: keychain.MetaKindProvided}}, true, "was provided with --client-id"},
+		{"mismatch", storedIdentity{clientID: "cid", hasMeta: true, meta: keychain.Meta{ClientID: "other", ID: "pc-1", Kind: keychain.MetaKindPersonalClient}}, true, "has metadata that does not match it"},
+		{"personal", personal, true, ""},
+	}
+	for _, tt := range tests {
+		if got := rotateSkipReason(tt.id, tt.have); got != tt.want {
+			t.Errorf("%s: %q, want %q", tt.name, got, tt.want)
+		}
 	}
 }

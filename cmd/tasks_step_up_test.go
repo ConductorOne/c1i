@@ -159,3 +159,15 @@ func TestApproveGuidanceKeepsExplicitStepAndComment(t *testing.T) {
 		}
 	}
 }
+
+func TestPlainApproveTreatsARedirectAsPending(t *testing.T) {
+	t.Setenv("C1I_URL", mutTestURL)
+	srv, _, _ := newStepUpServer(t, stepUpRedirect)
+	r := runMutationCLI(t, srv, 0, nil, "tasks", "approve", stepUpTaskID)
+	if r.exit != exitError {
+		t.Fatalf("exit = %d (%v), want %d", r.exit, r.err, exitError)
+	}
+	if !strings.Contains(r.stderr, "https://idp.example/authorize?tx=1") {
+		t.Errorf("stderr = %q, want the redirect URL", r.stderr)
+	}
+}

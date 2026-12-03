@@ -83,8 +83,8 @@ var authStatusCmd = &cobra.Command{
 // writeCredentialMeta reports the credential's class and expiry. Logins made
 // before metadata existed have none; the credential still works.
 func writeCredentialMeta(out io.Writer, baseURL string) error {
-	id, ok := firstStoredIdentity(baseURL)
-	if !ok || !id.hasMeta {
+	id, ok, err := firstStoredIdentity(baseURL)
+	if err != nil || !ok || !id.hasMeta {
 		return nil
 	}
 	if !id.metaMatches() {

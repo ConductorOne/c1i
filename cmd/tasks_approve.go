@@ -22,7 +22,8 @@ A step c1i looked up is reported on stderr ("Resolved policy step: <id>"),
 not on stdout.
 
 If C1 requires step-up authentication for the step, a plain approve exits 1
-with the task's C1.ai URL. Approve it there, then re-run with
+with the task's C1.ai URL. Complete the step-up there; C1 may apply the
+approval when you return. If the task is still open, re-run with
 --step-up-transaction-id set to the step_up_txn value in the page URL.
 
 Prints the task as pretty JSON, unwrapped like "tasks get": the id is .id.

@@ -48,7 +48,10 @@ revoke leaves it active and exits non-zero.
 			return fmt.Errorf("no OS keyring is available and C1I_REFUSE_FILE_CREDENTIAL is set; refusing to start a login that cannot store the credential")
 		}
 
-		previous, havePrevious := firstStoredIdentity(baseURL)
+		previous, havePrevious, err := firstStoredIdentity(baseURL)
+		if err != nil {
+			return fmt.Errorf("reading the previous credential: %w", err)
+		}
 
 		expires, err := credentialExpiry(cmd)
 		if err != nil {
@@ -68,21 +71,17 @@ revoke leaves it active and exits non-zero.
 		if err != nil {
 			return joinLeftover(err, leftover)
 		}
+		if havePrevious {
+			client.ClearCachedTokenFor(baseURL, previous.clientID, previous.clientSecret)
+		}
 		if !havePrevious {
 			if _, err := fmt.Fprintln(cmd.OutOrStdout(), "No previous credential was stored; nothing to revoke."); err != nil {
 				return wrapOutputErr(err)
 			}
 			return leftover
 		}
-		switch {
-		case !previous.hasMeta:
-			notice(cmd, noticeInfo, fmt.Sprintf("The previous credential (client id %s) has no recorded metadata, so c1i did not revoke it; delete it under personal clients in C1.ai if needed", printable(previous.clientID)), nil)
-			return leftover
-		case previous.meta.Kind == keychain.MetaKindProvided:
-			notice(cmd, noticeInfo, fmt.Sprintf("The previous credential (client id %s) was provided with --client-id; c1i did not revoke it", printable(previous.clientID)), nil)
-			return leftover
-		case previous.meta.Kind != keychain.MetaKindPersonalClient || !previous.metaMatches() || previous.meta.ID == "":
-			notice(cmd, noticeInfo, fmt.Sprintf("The recorded metadata does not match the previous credential (client id %s), so c1i did not revoke it", printable(previous.clientID)), nil)
+		if reason := rotateSkipReason(previous, true); reason != "" {
+			notice(cmd, noticeInfo, fmt.Sprintf("The previous credential (client id %s) %s, so c1i did not revoke it; delete it under personal clients in C1.ai if needed", printable(previous.clientID), reason), nil)
 			return leftover
 		}
 
@@ -113,6 +112,21 @@ revoke leaves it active and exits non-zero.
 		}
 		return leftover
 	},
+}
+
+// rotateSkipReason explains why rotate will not revoke the previous credential.
+func rotateSkipReason(previous storedIdentity, havePrevious bool) string {
+	switch {
+	case !havePrevious:
+		return "is not stored"
+	case !previous.hasMeta:
+		return "has no recorded metadata"
+	case previous.meta.Kind == keychain.MetaKindProvided:
+		return "was provided with --client-id"
+	case previous.meta.Kind != keychain.MetaKindPersonalClient || !previous.metaMatches() || previous.meta.ID == "":
+		return "has metadata that does not match it"
+	}
+	return ""
 }
 
 func init() {

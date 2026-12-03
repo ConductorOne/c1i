@@ -181,7 +181,7 @@ disk.
 
 1. **Environment variables** — set `C1I_CLIENT_ID` and `C1I_CLIENT_SECRET`
    (alongside `C1I_URL`) for non-interactive / CI use. Both must be set;
-   setting only one exits `2` (`auth login` and `auth logout` still run and
+   setting only one exits `2` (`auth login`, `auth logout` and `auth rotate` still run and
    warn on stderr).
 2. **OS keyring** — Keychain on macOS, Credential Manager on Windows, Secret
    Service (e.g. gnome-keyring, KeePassXC) on Linux. Used by default when
@@ -1520,11 +1520,12 @@ list: an unknown id exits `4`. That read accepts a numeric task id, and the id
 it returns is the one sent.
 
 A policy step can require step-up authentication. A plain `tasks approve` of
-such a step exits `1` and prints the task's C1.ai URL; approve it there, then
+such a step exits `1` and prints the task's C1.ai URL. Complete the step-up
+there; C1 may apply the approval when you return. If the task is still open,
 re-run with `--step-up-transaction-id <id>`, the `step_up_txn` value in the page
-URL. That retries through the step-up action; if C1 applies the approval the
-command exits `0`, and if C1 instead returns a step-up redirect URL the command
-exits `1` with that URL. Other `412` refusals keep the normal exit `2`.
+URL, which applies it through the step-up action. If C1 instead returns a
+step-up redirect URL the command exits `1` with that URL. Other `412` refusals
+keep the normal exit `2`.
 
 `approve`/`deny`/`reassign`/`restart`/`skip-step` target a specific policy step, fetched
 when `--policy-step-id` is omitted. `approve`, `skip-step` and `reassign`

@@ -228,6 +228,10 @@ func joinLeftover(err, leftover error) error {
 // scope the new one, and names the stored credential this login leaves active
 // in C1. leftover reports a helper credential it couldn't delete.
 func browserLogin(cmd *cobra.Command, in *lineReader, baseURL string, scope loginScope, expires string) (leftover, err error) {
+	previousIdentity, havePreviousIdentity, err := firstStoredIdentity(baseURL)
+	if err != nil {
+		notice(cmd, noticeInfo, fmt.Sprintf("Warning: could not read the stored credential (%v); continuing", err), nil)
+	}
 	previous := storedClientID(baseURL)
 	if previous == "" && !scope.requested() && isTerminal() {
 		if scope.choose, err = askToChooseRoles(cmd, in); err != nil {
@@ -235,6 +239,9 @@ func browserLogin(cmd *cobra.Command, in *lineReader, baseURL string, scope logi
 		}
 	}
 	leftover, _, err = loginWithBrowser(cmd, in, baseURL, scope, expires)
+	if err == nil && havePreviousIdentity {
+		client.ClearCachedTokenFor(baseURL, previousIdentity.clientID, previousIdentity.clientSecret)
+	}
 	switch {
 	case previous == "":
 	case err == nil:
@@ -356,9 +363,15 @@ func loginWithCredentials(cmd *cobra.Command, baseURL, clientID, clientSecret st
 		return err
 	}
 	previous := storedClientID(baseURL)
-	previousIdentity, havePrevious := firstStoredIdentity(baseURL)
+	previousIdentity, havePrevious, err := firstStoredIdentity(baseURL)
+	if err != nil {
+		notice(cmd, noticeInfo, fmt.Sprintf("Warning: could not read the stored credential (%v); continuing", err), nil)
+	}
 	if err := storeCredential(cmd, baseURL, clientID, clientSecret); err != nil {
 		return err
+	}
+	if havePrevious && (previousIdentity.clientID != clientID || previousIdentity.clientSecret != clientSecret) {
+		client.ClearCachedTokenFor(baseURL, previousIdentity.clientID, previousIdentity.clientSecret)
 	}
 	switch {
 	case previous != "" && previous != clientID:

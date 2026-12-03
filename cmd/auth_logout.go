@@ -33,7 +33,14 @@ the stored credential.`,
 		warnPartialEnvCredentials(cmd)
 		// Revoke before deleting: revokeStoredCredentials reads the stored
 		// identity and ignores env credentials.
-		revokedIDs, provided, revokeErr := revokeStoredCredentials(cmd, baseURL)
+		identities, err := storedIdentities(baseURL)
+		if err != nil {
+			return fmt.Errorf("logout: %w", err)
+		}
+		revokedIDs, provided, revokeErr := revokeStoredCredentials(cmd, baseURL, identities)
+		for _, identity := range identities {
+			client.ClearCachedTokenFor(baseURL, identity.clientID, identity.clientSecret)
+		}
 		client.ClearCachedToken(baseURL)
 
 		// Every key the credentials may live under, or a fallback would log
@@ -75,7 +82,7 @@ the stored credential.`,
 			}
 		}
 		if revokeErr != nil {
-			return fmt.Errorf("local credentials were removed, but the C1 credential was not revoked: %w; delete it under personal clients in C1.ai", revokeErr)
+			return &logoutRevokeError{err: revokeErr}
 		}
 		return nil
 	},

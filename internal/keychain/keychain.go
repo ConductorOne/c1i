@@ -121,11 +121,11 @@ func LoadStored(service string) (string, string, Backend, error) {
 	if fileErr != nil {
 		if unavailable && errors.Is(fileErr, ErrNoCredentials) {
 			return "", "", "", fmt.Errorf(
-				"no credentials found for %s in the file store, and the OS keyring is currently unavailable (%w) — "+
+				"no credentials found for %s in the file store, and the OS keyring is currently unavailable (%w; %w) — "+
 					"if a credential was saved to the keyring earlier, it is unreachable until the keyring is "+
 					"available again; running 'c1i auth login' now stores a new credential in the file store, "+
 					"not the keyring",
-				service, keyringErr)
+				service, ErrNoCredentials, keyringErr)
 		}
 		return "", "", "", fileErr
 	}
