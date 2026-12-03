@@ -43,6 +43,10 @@ A terminal login with no stored credential asks which you want; Enter keeps all
 of your roles and --choose-roles=false skips the question. --choose-roles and
 --scoped-role can't be combined.
 
+A browser login revokes the personal client c1i created at the previous login
+once the new credential is stored; --keep-previous keeps it active. A failed
+revoke only warns. A credential supplied with --client-id is never revoked.
+
 A name that matches no role you can scope to exits 2 before your credential is
 created; role IDs go to C1 as given. Login checks the new credential before
 storing it and deletes it if the check fails. README's Authentication section
@@ -69,6 +73,9 @@ longer found.`,
 		noExpirySet := false
 		if f := cmd.Flags().Lookup("no-expiry"); f != nil {
 			noExpirySet, _ = cmd.Flags().GetBool("no-expiry")
+		}
+		if keep, _ := cmd.Flags().GetBool("keep-previous"); keep && (clientID != "" || clientSecret != "") {
+			return &usageError{fmt.Errorf("--keep-previous applies only to browser login; --client-id never revokes the previous credential")}
 		}
 		if (clientID != "" || clientSecret != "") && (flagGiven(cmd, "expires") || noExpirySet) {
 			return &usageError{fmt.Errorf("--expires and --no-expiry apply only to browser login, not --client-id/--client-secret")}
@@ -114,7 +121,8 @@ longer found.`,
 		} else if clientID != "" || clientSecret != "" {
 			return &usageError{fmt.Errorf("both --client-id and --client-secret are required for credential login")}
 		} else {
-			leftover, loginErr = browserLogin(cmd, in, baseURL, scope, expires)
+			keepPrevious, _ := cmd.Flags().GetBool("keep-previous")
+			leftover, loginErr = browserLogin(cmd, in, baseURL, scope, expires, keepPrevious)
 		}
 		if loginErr != nil {
 			return joinLeftover(loginErr, leftover)
@@ -139,6 +147,7 @@ func init() {
 	addRepeatableStringFlag(authLoginCmd, "scoped-role", "Restrict the browser-login credential to a role, by name (e.g. basic-user) or ID (repeatable)")
 	authLoginCmd.Flags().String("expires", defaultCredentialExpiry, "Lifetime of the browser-login credential (720h, 30d, or none); default 30 days")
 	authLoginCmd.Flags().Bool("no-expiry", false, "Create the browser-login credential without an expiry (not recommended)")
+	authLoginCmd.Flags().Bool("keep-previous", false, "Keep the previous personal client c1i created instead of revoking it after a browser login")
 	authCmd.AddCommand(authLoginCmd)
 }
 
@@ -227,7 +236,7 @@ func joinLeftover(err, leftover error) error {
 // browserLogin asks, when no credential is stored for the tenant, whether to
 // scope the new one, and names the stored credential this login leaves active
 // in C1. leftover reports a helper credential it couldn't delete.
-func browserLogin(cmd *cobra.Command, in *lineReader, baseURL string, scope loginScope, expires string) (leftover, err error) {
+func browserLogin(cmd *cobra.Command, in *lineReader, baseURL string, scope loginScope, expires string, keepPrevious bool) (leftover, err error) {
 	previousIdentity, havePreviousIdentity, err := firstStoredIdentity(baseURL)
 	if err != nil {
 		notice(cmd, noticeInfo, fmt.Sprintf("Warning: could not read the stored credential (%v); continuing", err), nil)
@@ -238,19 +247,38 @@ func browserLogin(cmd *cobra.Command, in *lineReader, baseURL string, scope logi
 			return nil, err
 		}
 	}
-	leftover, _, err = loginWithBrowser(cmd, in, baseURL, scope, expires)
+	leftover, deviceToken, err := loginWithBrowser(cmd, in, baseURL, scope, expires)
 	if err == nil && havePreviousIdentity {
 		client.ClearCachedTokenFor(baseURL, previousIdentity.clientID, previousIdentity.clientSecret)
 	}
 	switch {
 	case previous == "":
 	case err == nil:
-		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Your previous credential (client id %s) is still active in C1.ai.\n", previous)
+		revokeLeftover := replacePrevious(cmd, baseURL, deviceToken, previousIdentity, havePreviousIdentity, previous, keepPrevious)
+		leftover = errors.Join(leftover, revokeLeftover)
 	case storedClientID(baseURL) == "":
-		// keychain.Store clears the old entry before writing the new one.
-		err = fmt.Errorf("%w; your previous credential (client id %s) is no longer stored here but is still active in C1.ai", err, previous)
+		// The store failed after the previous credential became unreachable.
+		err = fmt.Errorf("%w; your previous credential (client id %s) is no longer stored here but is still active in C1.ai", err, printable(previous))
 	}
 	return leftover, err
+}
+
+// replacePrevious revokes the c1i-managed personal client a browser login
+// replaced. Anything else (provided, legacy, --keep-previous) stays active with
+// a note, and a failed revoke only warns: the new login already succeeded.
+func replacePrevious(cmd *cobra.Command, baseURL, deviceToken string, prev storedIdentity, havePrev bool, previousID string, keep bool) (leftover error) {
+	out := cmd.OutOrStdout()
+	if keep || rotateSkipReason(prev, havePrev) != "" || prev.clientID == storedClientID(baseURL) {
+		_, _ = fmt.Fprintf(out, "Your previous credential (client id %s) is still active in C1.ai.\n", printable(previousID))
+		return nil
+	}
+	leftover, err := revokePreviousClient(cmd, baseURL, deviceToken, prev)
+	if err != nil {
+		notice(cmd, noticeInfo, fmt.Sprintf("Warning: the previous credential (client id %s, personal client %s) was not revoked (%v); delete it under personal clients in C1.ai", printable(prev.clientID), printable(prev.meta.ID), err), nil)
+		return leftover
+	}
+	_, _ = fmt.Fprintf(out, "Revoked the previous C1 personal client %s.\n", printable(prev.meta.ID))
+	return leftover
 }
 
 func loginWithBrowser(cmd *cobra.Command, in *lineReader, baseURL string, scope loginScope, expires string) (leftover error, deviceToken string, err error) {

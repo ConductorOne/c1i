@@ -95,6 +95,10 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   copy. A failed revoke removes nothing and exits with the API error's code
   (for example `3` or `6`), so a rerun can still revoke it; a stored credential C1.ai
   no longer accepts (expired or deleted) is removed with a note.
+- A browser `c1i auth login` over a personal client c1i created revokes that
+  client once the new credential is stored, instead of leaving it active.
+  `--keep-previous` keeps it; a failed revoke warns with the old client id and
+  the login still succeeds.
 - `c1i mcp gateway` re-mints its bearer once when the gateway answers 401, so a
   long session survives the API token's TTL.
 

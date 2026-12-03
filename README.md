@@ -100,6 +100,10 @@ c1i auth login --scoped-role basic-user        # repeatable; a role name or id
 c1i auth login --expires 30d
 c1i auth login --expires 12h
 
+# A browser login revokes the personal client c1i created at the previous login;
+# --keep-previous leaves it active
+c1i auth login --keep-previous
+
 # Or store credentials directly
 c1i auth login --client-id <id> --client-secret <secret>
 
@@ -142,6 +146,9 @@ that never expires (use it only for an offline install). Both apply only to
 browser login; a credential stored with `--client-id` has whatever lifetime it
 had in C1. A browser login records the new credential's id and expiry locally,
 so `c1i auth status` can report them and `c1i auth logout` can revoke it.
+A browser login over a personal client c1i created for the same URL revokes
+that client once the new credential is stored (`--keep-previous` keeps it); if
+that revoke fails, the login still succeeds and warns with the old client id.
 `c1i auth rotate` does the same login and then revokes the credential it
 replaced; if the revoke fails, the old credential stays active and the command
 exits non-zero, naming it. If `c1i auth logout` cannot revoke, it removes
@@ -149,7 +156,7 @@ nothing and exits with the API error's code (for example `3` or `6`): rerun it, 
 revoke the client in C1.ai and then log out. A stored credential C1.ai no
 longer accepts (expired or deleted) is removed with a note. Revocation only
 covers credentials c1i created and recorded: a credential stored by an older
-c1i (or supplied with `--client-id`) has no record, and `auth
+c1i (or supplied with `--client-id`) has no record, and `auth login`/`auth
 logout`/`auth rotate` warn instead of deleting it.
 
 - **Which roles.** A scoped credential keeps only the overlap between its roles

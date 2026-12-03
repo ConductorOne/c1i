@@ -57,7 +57,8 @@ set also exits 2; `auth login`, `auth logout` and `auth rotate` still run and wa
 Browser login creates a credential that expires after 30 days by default.
 `--expires` takes `720h`, `30d`, or `none`, and `--no-expiry` opts out
 entirely; both apply only to browser login. `c1i auth rotate` creates a new
-credential and revokes the one it replaced.
+credential and revokes the one it replaced; a browser `c1i auth login` does
+too unless `--keep-previous` is given (a failed revoke there only warns).
 `c1i auth logout` revokes the personal client c1i created and then removes the
 stored credential; if the revoke fails it removes nothing and exits with the
 API error's code (for example 3 or 6), so rerun it, or revoke the client in C1.ai and

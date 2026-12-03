@@ -86,22 +86,7 @@ revoke leaves it active and exits non-zero.
 			return leftover
 		}
 
-		// The new credential may be scoped too narrowly to delete a personal
-		// client, so revoke through a temporary all-roles helper made from the
-		// device-flow token, then verify the target before deleting it.
-		revokeLeftover, revokeErr := withHelper(cmd.Context(), cmd, baseURL, deviceToken, globalTransportOptions(), func(h *client.Client) error {
-			exists, ok, err := personalClientMatches(cmd.Context(), h, previous.meta.ID, previous.clientID)
-			if err != nil {
-				return err
-			}
-			if !exists {
-				return nil
-			}
-			if !ok {
-				return fmt.Errorf("the recorded personal client %s does not match the stored credential; not revoked", printable(previous.meta.ID))
-			}
-			return deletePersonalClient(cmd.Context(), h, previous.meta.ID)
-		})
+		revokeLeftover, revokeErr := revokePreviousClient(cmd, baseURL, deviceToken, previous)
 		if revokeErr != nil {
 			return joinLeftover(joinLeftover(fmt.Errorf("the new credential is stored, but the previous one (%s) was not revoked: %w; delete it under personal clients in C1.ai", printable(previous.meta.ID), revokeErr), revokeLeftover), leftover)
 		}
@@ -113,6 +98,26 @@ revoke leaves it active and exits non-zero.
 		}
 		return leftover
 	},
+}
+
+// revokePreviousClient revokes previous's personal client after a browser
+// login. The new credential may be scoped too narrowly to delete a personal
+// client, so it goes through a temporary all-roles helper made from the
+// device-flow token, and verifies the target before deleting it.
+func revokePreviousClient(cmd *cobra.Command, baseURL, deviceToken string, previous storedIdentity) (leftover, err error) {
+	return withHelper(cmd.Context(), cmd, baseURL, deviceToken, globalTransportOptions(), func(h *client.Client) error {
+		exists, ok, err := personalClientMatches(cmd.Context(), h, previous.meta.ID, previous.clientID)
+		if err != nil {
+			return err
+		}
+		if !exists {
+			return nil
+		}
+		if !ok {
+			return fmt.Errorf("the recorded personal client %s does not match the stored credential; not revoked", printable(previous.meta.ID))
+		}
+		return deletePersonalClient(cmd.Context(), h, previous.meta.ID)
+	})
 }
 
 // rotateSkipReason explains why rotate will not revoke the previous credential.
