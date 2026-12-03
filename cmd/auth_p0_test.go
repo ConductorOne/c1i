@@ -304,6 +304,22 @@ func TestBrowserLoginSendsExpiry(t *testing.T) {
 	if got := last["expires"]; got != "2592000s" {
 		t.Errorf("expires = %v, want 2592000s", got)
 	}
+	if !strings.Contains(r.out, "Credential expires: 2027-01-01T00:00:00Z.") {
+		t.Errorf("output = %q, want the issued expiry callout", r.out)
+	}
+}
+
+func TestBrowserLoginReportsNoExpiry(t *testing.T) {
+	p0Clear(t)
+	freshContext(t)
+	tenant := &stubTenant{t: t}
+	r := runLogin(t, tenant, loginScope{}, "", false, nil)
+	if r.err != nil {
+		t.Fatalf("login: %v", r.err)
+	}
+	if !strings.Contains(r.out, "Credential does not expire.") {
+		t.Errorf("output = %q, want the non-expiring callout", r.out)
+	}
 }
 
 func TestProvidedLoginWarnsAboutAnOrphanedClient(t *testing.T) {

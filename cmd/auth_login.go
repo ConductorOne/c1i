@@ -32,6 +32,8 @@ and C1I_CLIENT_SECRET environment variables (combined with C1I_URL).
 
 Browser login creates a personal client with all of your roles. It expires
 after 30 days by default (--expires, or --no-expiry for an offline install).
+After it is stored, c1i prints the credential's expiry, or that it does not
+expire.
 
 To limit it:
 
@@ -359,7 +361,29 @@ func loginWithBrowser(cmd *cobra.Command, in *lineReader, baseURL string, scope 
 		return leftover, browserGrant{}, err
 	}
 	reportScope(cmd, creds.ScopedRoles, named)
+	if err := reportCredentialExpiry(cmd, creds, expires); err != nil {
+		return leftover, browserGrant{}, err
+	}
 	return leftover, browserGrant{deviceToken: deviceToken}, nil
+}
+
+// reportCredentialExpiry makes the issued credential's lifetime visible at the
+// point it is stored. The server timestamp is preferred; a requested lifetime
+// without a returned timestamp is still called out, and an empty request is
+// explicitly non-expiring.
+func reportCredentialExpiry(cmd *cobra.Command, creds *login.Credentials, requested string) error {
+	out := cmd.OutOrStdout()
+	switch {
+	case creds.ExpiresTime != "":
+		_, err := fmt.Fprintf(out, "Credential expires: %s.\n", printable(creds.ExpiresTime))
+		return wrapOutputErr(err)
+	case requested != "":
+		_, err := fmt.Fprintln(out, "Credential was issued with an expiry (the server did not return its timestamp).")
+		return wrapOutputErr(err)
+	default:
+		_, err := fmt.Fprintln(out, "Credential does not expire.")
+		return wrapOutputErr(err)
+	}
 }
 
 // keepNewCredential checks a just-created credential and stores it. If either

@@ -81,6 +81,8 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   personal client.
 - `c1i auth login --expires` / `--no-expiry`; browser-login credentials expire
   after 30 days by default instead of never.
+- `c1i auth login` and `c1i auth rotate` print the issued credential's expiry,
+  or explicitly say that it does not expire, after storing it.
 - `c1i auth status` reports the credential class (personal client or supplied
   credentials) and its expiry.
 - `C1I_REFUSE_FILE_CREDENTIAL=1` fails instead of storing a user credential in

@@ -56,8 +56,9 @@ it; any other value exits 2). Exactly one of `C1I_CLIENT_ID`/`C1I_CLIENT_SECRET`
 set also exits 2; `auth login`, `auth logout` and `auth rotate` still run and warn on stderr.
 Browser login creates a credential that expires after 30 days by default.
 `--expires` takes `720h`, `30d`, or `none`, and `--no-expiry` opts out
-entirely; both apply only to browser login. `c1i auth rotate` creates a new
-credential and revokes the one it replaced; a browser `c1i auth login` does
+entirely; both apply only to browser login. After login or rotate, c1i prints
+the issued credential's expiry, or explicitly says that it does not expire.
+`c1i auth rotate` creates a new credential and revokes the one it replaced; a browser `c1i auth login` does
 too unless `--keep-previous` is given (a failed revoke there only warns).
 Neither revokes the client `C1I_CLIENT_ID` names. A previous client the
 approving user cannot find (404) may still be active: login warns, rotate

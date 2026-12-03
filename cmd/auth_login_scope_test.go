@@ -535,8 +535,12 @@ func (s *stubTenant) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if scope == nil || s.dropScope {
 			scope = []any{}
 		}
+		expiresTime := ""
+		if body["expires"] != nil {
+			expiresTime = "2027-01-01T00:00:00Z"
+		}
 		resp, _ := json.Marshal(map[string]any{
-			"client":       map[string]any{"id": fmt.Sprintf("pc-%d", n), "clientId": fmt.Sprintf("pc-%d@tenant/pcc", n), "scopedRoles": scope},
+			"client":       map[string]any{"id": fmt.Sprintf("pc-%d", n), "clientId": fmt.Sprintf("pc-%d@tenant/pcc", n), "scopedRoles": scope, "expiresTime": expiresTime},
 			"clientSecret": fmt.Sprintf("sec-%d", n),
 		})
 		_, _ = w.Write(resp)

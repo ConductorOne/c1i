@@ -1,9 +1,11 @@
 package cmd
 
 import (
+	"bytes"
 	"errors"
 	"testing"
 
+	"github.com/ConductorOne/c1i/internal/login"
 	"github.com/spf13/cobra"
 )
 
@@ -13,6 +15,32 @@ func expiryTestCmd(t *testing.T) *cobra.Command {
 	c.Flags().String("expires", "720h", "")
 	c.Flags().Bool("no-expiry", false, "")
 	return c
+}
+
+func TestReportCredentialExpiry(t *testing.T) {
+	cases := []struct {
+		name    string
+		expires string
+		creds   login.Credentials
+		want    string
+	}{
+		{"server timestamp", "2592000s", login.Credentials{ExpiresTime: "2027-01-02T03:04:05Z"}, "Credential expires: 2027-01-02T03:04:05Z.\n"},
+		{"requested without timestamp", "2592000s", login.Credentials{}, "Credential was issued with an expiry (the server did not return its timestamp).\n"},
+		{"no expiry", "", login.Credentials{}, "Credential does not expire.\n"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := &cobra.Command{}
+			var out bytes.Buffer
+			cmd.SetOut(&out)
+			if err := reportCredentialExpiry(cmd, &tc.creds, tc.expires); err != nil {
+				t.Fatal(err)
+			}
+			if got := out.String(); got != tc.want {
+				t.Errorf("output = %q, want %q", got, tc.want)
+			}
+		})
+	}
 }
 
 func TestCredentialExpiry(t *testing.T) {

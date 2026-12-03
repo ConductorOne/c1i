@@ -14,7 +14,8 @@ var authRotateCmd = &cobra.Command{
 	Short: "Replace the stored credential with a newly created one",
 	Long: `Create a new browser-login credential, store it, and revoke the previous
 personal client c1i created. The new credential expires after 30 days by
-default (--expires, or --no-expiry for an offline install).
+default (--expires, or --no-expiry for an offline install). After it is stored,
+c1i prints the credential's expiry, or that it does not expire.
 
 Rotation is the recovery path for a credential that may have leaked and the
 normal way to extend one that is about to expire. It needs a browser; the

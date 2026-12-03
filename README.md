@@ -145,7 +145,9 @@ duration (`720h`), days (`30d`), or `none`; `--no-expiry` creates a credential
 that never expires (use it only for an offline install). Both apply only to
 browser login; a credential stored with `--client-id` has whatever lifetime it
 had in C1. A browser login records the new credential's id and expiry locally,
-so `c1i auth status` can report them and `c1i auth logout` can revoke it.
+so `c1i auth status` can report them and `c1i auth logout` can revoke it. After
+login or rotate, c1i prints the issued credential's expiry, or explicitly says
+that it does not expire.
 A browser login over a personal client c1i created for the same URL revokes
 that client once the new credential is stored (`--keep-previous` keeps it); if
 that revoke fails, the login still succeeds and warns with the old client id.
