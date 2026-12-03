@@ -64,6 +64,7 @@ var outOfScopeSelectors = map[string]string{
 	"internal/keychain/keychain.go:Delete keyring.Delete":                      "removes a local OS keyring entry",
 	"internal/keychain/keychain.go:DeleteSecret keyring.Delete":                "removes a local OS keyring entry",
 	"internal/keychain/keychain.go:storeKeyring keyring.Delete":                "rolls back a local OS keyring entry",
+	"internal/keychain/keychain.go:Store keyring.Delete":                       "clears the old local OS keyring copy after a file store",
 	"internal/selfupdate/dist.go:(Client).get doer.Do":                         "GETs the distribution index and manifests",
 	"internal/selfupdate/verify.go:(tufFetcher).DownloadFile f.doer.Do":        "GETs signed release metadata",
 	"internal/tokensource/tokensource.go:(c1TokenSource).Token c.transport.Do": "the OAuth token request; changes no C1 resource",

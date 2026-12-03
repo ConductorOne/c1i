@@ -55,7 +55,9 @@ var ErrPartialEnv = errors.New("only one of " + envClientID + " and " + envClien
 
 // Store persists credentials. Tries the OS keyring first; falls back to a
 // 0600 file when no keyring is available. Env vars are never written.
-// Returns the backend used so callers can inform the user.
+// Returns the backend used so callers can inform the user. A failed Store
+// leaves the previous credential and its metadata as they were; the old copies
+// are removed only once the new credential is fully written.
 func Store(service, clientID, clientSecret string) (Backend, error) {
 	refuse, err := refuseFileCredential()
 	if err != nil {
@@ -75,12 +77,14 @@ func Store(service, clientID, clientSecret string) (Backend, error) {
 		return "", fmt.Errorf("no OS keyring is available and %s is set; refusing to store the credential in a 0600 file", envRefuseFileCredential)
 	}
 
-	// Clear any older copy (and its metadata) before the file write, so a
-	// later keyring outage cannot fall back to a stale credential.
-	_, _ = Delete(service)
+	// The rename replaces any older file copy; the keyring copy is cleared
+	// after, so a later keyring recovery cannot resurrect a stale credential.
 	if err := storeFile(service, clientID, clientSecret); err != nil {
 		return "", err
 	}
+	_ = keyring.Delete(service, acctClientID)
+	_ = keyring.Delete(service, acctClientSecret)
+	_ = DeleteMeta(service)
 	return BackendFile, nil
 }
 
@@ -229,12 +233,22 @@ func IsNotFound(err error) bool {
 	return errors.Is(err, keyring.ErrNotFound)
 }
 
+// keyringSet is keyring.Set; a var so tests can fail one write of a pair.
+var keyringSet = keyring.Set
+
+// storeKeyring writes the id/secret pair. If the secret write fails, the id
+// is put back as it was, so a half-written pair never replaces a whole one.
 func storeKeyring(service, clientID, clientSecret string) error {
-	if err := keyring.Set(service, acctClientID, clientID); err != nil {
+	prevID, prevErr := keyring.Get(service, acctClientID)
+	if err := keyringSet(service, acctClientID, clientID); err != nil {
 		return err
 	}
-	if err := keyring.Set(service, acctClientSecret, clientSecret); err != nil {
-		_ = keyring.Delete(service, acctClientID)
+	if err := keyringSet(service, acctClientSecret, clientSecret); err != nil {
+		if prevErr == nil {
+			_ = keyringSet(service, acctClientID, prevID)
+		} else {
+			_ = keyring.Delete(service, acctClientID)
+		}
 		return err
 	}
 	return nil
