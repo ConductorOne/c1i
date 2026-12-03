@@ -1688,12 +1688,12 @@ c1i automations execute <automation-id> [--context-file <file|-> | --body-file <
 c1i automations circuit-breaker clear <automation-id> [--decision run|cancel] [--reason TEXT]
 c1i automations circuit-breaker resolve-paused <automation-id> --decision run|cancel [--reason TEXT]
 c1i automations cancel-pending <automation-id> [--reason TEXT]
-c1i automations executions list [--state done|error|pending|...] [--template-id <tid>] [--page-size N] [--page-token TOKEN] [--limit N]
+c1i automations executions list [--state done|error|pending|...] [--template-id <id>] [--automation-id <id>] [--page-size N] [--page-token TOKEN] [--limit N]
 c1i automations executions get <execution-id>
 c1i automations executions terminate <execution-id>
 ```
 
-Each `automations list` row includes `function_ids` (every distinct function the automation invokes), so `--calls-function` can answer "which automations call function X?". `executions list --state` accepts the short forms (`done`, `error`, `pending`, ...) or the full `AUTOMATION_EXECUTION_STATE_*` enum; state and template filtering are applied client-side, so pair a narrow filter with `--limit` to bound the work.
+Each `automations list` row includes `function_ids` (every distinct function the automation invokes), so `--calls-function` can answer "which automations call function X?". `executions list --state` accepts the short forms (`done`, `error`, `pending`, ...) or the full `AUTOMATION_EXECUTION_STATE_*` enum. `--automation-id` and `--template-id` both filter by the automation's ID (the API field is `automation_template_id`); they are interchangeable. Supplying both with the same value is accepted; supplying different values exits `2`. State and ID filtering are applied client-side, so pair a narrow filter with `--limit` to bound the work.
 
 `automations update` sends only the fields you pass (an explicit
 `--enabled=false` disables; a blank `--display-name` is refused). For triggers,

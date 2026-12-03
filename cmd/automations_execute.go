@@ -82,7 +82,7 @@ Example:
 					ExecutionID string `json:"executionId"`
 				}
 				if json.Unmarshal(resp, &r) != nil || r.ExecutionID == "" {
-					return writeOutcome{Err: &nonJSONResponseError{fmt.Errorf("the execute response has no executionId; the automation was probably started, find the execution with: c1i automations executions list --template-id %s", args[0])}}
+					return writeOutcome{Err: &nonJSONResponseError{fmt.Errorf("the execute response has no executionId; the automation was probably started, find the execution with: c1i automations executions list --automation-id %s", args[0])}}
 				}
 				return writeOutcome{Wait: executionDoneWaitOp(c, r.ExecutionID, waitTimeout)}
 			}, wait))

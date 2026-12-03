@@ -1,6 +1,8 @@
 package cmd
 
 import (
+	"fmt"
+
 	"github.com/spf13/cobra"
 )
 
@@ -35,14 +37,10 @@ var automationsExecutionsListCmd = &cobra.Command{
 	Short: "List automation executions (NDJSON output)",
 	Long: `Stream automation execution history.
 
-Filters --state and --template-id are applied client-side after fetching
-each page, so a narrow filter still scans every page the server returns.
-Combine with --limit to bound the work.`,
+Filters --state and --template-id (or its alias --automation-id) are applied
+client-side after fetching each page, so a narrow filter still scans every
+page the server returns. Combine with --limit to bound the work.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		c, err := listClientFor(cmd)
-		if err != nil {
-			return err
-		}
 		// Empty means no filter; whitespace-only reaches the parser, which
 		// rejects a blank key rather than silently dropping the filter.
 		stateFilter, err := executionStateFlag.parse(mustGetString(cmd, "state"))
@@ -50,6 +48,17 @@ Combine with --limit to bound the work.`,
 			return err
 		}
 		templateID, _ := cmd.Flags().GetString("template-id")
+		automationID, _ := cmd.Flags().GetString("automation-id")
+		if templateID != "" && automationID != "" && templateID != automationID {
+			return &usageError{fmt.Errorf("--template-id and --automation-id are both set with different values; use only one")}
+		}
+		if automationID != "" && templateID == "" {
+			templateID = automationID
+		}
+		c, err := listClientFor(cmd)
+		if err != nil {
+			return err
+		}
 		return listPages(cmd, c, pageSpec[executionSearchItem]{
 			Route: "POST /api/v1/search/automation_executions",
 			// The search route, not GET /api/v1/automation_executions: the GET
@@ -65,8 +74,8 @@ Combine with --limit to bound the work.`,
 				return it.AutomationExecution.ID
 			},
 			Composite: true,
-			// --state/--template-id filter client-side, so a fetched row is not
-			// necessarily written: don't tighten the page toward --limit.
+			// --state/--template-id/--automation-id filter client-side, so a fetched
+			// row is not necessarily written: don't tighten the page toward --limit.
 			FixedSize: stateFilter != "" || templateID != "",
 			Rows: func(it executionSearchItem) []any {
 				e := it.AutomationExecution
@@ -98,7 +107,8 @@ type executionSearchItem struct {
 
 func init() {
 	automationsExecutionsListCmd.Flags().String("state", "", "Filter by execution state: "+executionStateFlag.usage())
-	automationsExecutionsListCmd.Flags().String("template-id", "", "Filter by automation template (the parent automation's ID)")
+	automationsExecutionsListCmd.Flags().String("template-id", "", "Filter by automation ID (the API field is automation_template_id)")
+	automationsExecutionsListCmd.Flags().String("automation-id", "", "Filter by automation ID; alias for --template-id")
 	addPaginationFlags(automationsExecutionsListCmd)
 	automationsExecutionsCmd.AddCommand(automationsExecutionsListCmd)
 }

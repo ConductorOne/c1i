@@ -12,6 +12,10 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   id comes from the positional, so a body id must be absent or equal it; a plain
   context object passed to `--body-file` exits `2` with a pointer to
   `--context-file`. The two flags are mutually exclusive.
+- `automations executions list` now accepts `--automation-id` as an alias for
+  `--template-id`. Both flags filter by the automation's ID (the API field is
+  `automation_template_id`). Supplying both with the same value is accepted;
+  supplying different values exits `2`.
 - `access-profiles bundle-automation create|set` now accept the API's `cel`
   conditions object in the `--body-file` body:
   `{"cel":{"expression":"<CEL>"}}`. `cel` and `entitlements` are mutually
