@@ -82,8 +82,8 @@ func Store(service, clientID, clientSecret string) (Backend, error) {
 		return "", fmt.Errorf("no OS keyring is available and %s is set; refusing to store the credential in a 0600 file", envRefuseFileCredential)
 	}
 
-	// The rename replaces any older file copy; the keyring copy is cleared
-	// after, so a later keyring recovery cannot resurrect a stale credential.
+	// The rename replaces any older file copy. Clearing the keyring copy after
+	// is best-effort: the keyring is unavailable here, so it usually fails.
 	if err := storeFile(service, clientID, clientSecret); err != nil {
 		return "", err
 	}
@@ -173,6 +173,10 @@ func Delete(service string) (bool, error) {
 	return removed || fileRemoved, err
 }
 
+// DeleteFile removes only the file-backend credential for service, leaving its
+// keyring entry and metadata.
+func DeleteFile(service string) (bool, error) { return deleteFile(service) }
+
 func envPartial(id, sec string) bool { return (id != "") != (sec != "") }
 
 // refuseFileCredential reports whether the user forbade the file fallback.
@@ -238,13 +242,20 @@ func IsNotFound(err error) bool {
 	return errors.Is(err, keyring.ErrNotFound)
 }
 
-// keyringSet is keyring.Set; a var so tests can fail one write of a pair.
-var keyringSet = keyring.Set
+// keyringGet and keyringSet are vars so tests can fail one call.
+var (
+	keyringGet = keyring.Get
+	keyringSet = keyring.Set
+)
 
 // storeKeyring writes the id/secret pair. If the secret write fails, the id
 // is put back as it was, so a half-written pair never replaces a whole one.
 func storeKeyring(service, clientID, clientSecret string) error {
-	prevID, prevErr := keyring.Get(service, acctClientID)
+	prevID, prevErr := keyringGet(service, acctClientID)
+	if prevErr != nil && !errors.Is(prevErr, keyring.ErrNotFound) {
+		// The previous id cannot be put back, so don't overwrite it.
+		return prevErr
+	}
 	if err := keyringSet(service, acctClientID, clientID); err != nil {
 		return err
 	}

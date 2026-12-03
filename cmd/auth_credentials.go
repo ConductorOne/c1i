@@ -65,13 +65,15 @@ func storedIdentities(baseURL string) ([]storedIdentity, error) {
 
 // removeUnusableAliases deletes an alias key's unparseable or incomplete
 // credential file, which storedIdentities skips, so it is not left behind.
+// Only the file goes: the alias's metadata may belong to a keyring entry that
+// is unreachable right now.
 func removeUnusableAliases(cmd *cobra.Command, baseURL string) {
 	for _, service := range config.KeychainServices(baseURL)[1:] {
 		_, _, _, err := keychain.LoadStored(service)
 		if !errors.Is(err, keychain.ErrCorruptCredential) {
 			continue
 		}
-		if _, derr := keychain.Delete(service); derr != nil {
+		if _, derr := keychain.DeleteFile(service); derr != nil {
 			notice(cmd, noticeInfo, fmt.Sprintf("Warning: skipped an unusable stored credential for %s (%v) and could not remove it: %v", service, err, derr), nil)
 			continue
 		}

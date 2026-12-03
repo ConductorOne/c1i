@@ -74,3 +74,31 @@ func TestStoreKeyringFailureKeepsPreviousCredentialAndMeta(t *testing.T) {
 		t.Errorf("meta = %+v (%v), want the previous metadata", m, err)
 	}
 }
+
+// If the previous id cannot be read, Store cannot put it back, so it must not
+// overwrite it.
+func TestStoreKeyringLeavesAnUnreadablePreviousID(t *testing.T) {
+	clearEnv(t)
+	withTempConfigDir(t)
+	keyring.MockInit()
+	t.Cleanup(keyring.MockInit)
+	if _, err := Store(testService, "old", "old-secret"); err != nil {
+		t.Fatal(err)
+	}
+	origGet, origSet := keyringGet, keyringSet
+	keyringGet = func(string, string) (string, error) { return "", errors.New("keyring read refused") }
+	keyringSet = func(service, user, password string) error {
+		if user == acctClientSecret {
+			return errors.New("keyring write refused")
+		}
+		return origSet(service, user, password)
+	}
+	t.Cleanup(func() { keyringGet, keyringSet = origGet, origSet })
+
+	if _, err := Store(testService, "new", "new-secret"); err == nil {
+		t.Fatal("Store succeeded")
+	}
+	if id, sec, _, err := LoadStored(testService); err != nil || id != "old" || sec != "old-secret" {
+		t.Errorf("stored = %q/%q (%v), want the previous credential", id, sec, err)
+	}
+}

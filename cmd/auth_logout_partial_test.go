@@ -251,3 +251,26 @@ func TestStoredIdentitiesFailsOnAnUnreadableStore(t *testing.T) {
 		t.Fatal("an unreadable keyring was reported as empty")
 	}
 }
+
+// Only the unusable alias file goes: the alias's metadata (and any keyring
+// entry, unreachable right now) must survive for a later revoke.
+func TestRemoveUnusableAliasesKeepsTheAliasMetadata(t *testing.T) {
+	p0Clear(t)
+	keyring.MockInitWithError(keyring.ErrUnsupportedPlatform)
+	alias := config.KeychainServices(p0TestBase)[1]
+	t.Cleanup(func() { _ = keychain.DeleteMeta(alias) })
+	if err := keychain.StoreMeta(alias, keychain.Meta{ClientID: "alias-cid", ID: "pc-alias", Kind: keychain.MetaKindPersonalClient}); err != nil {
+		t.Fatal(err)
+	}
+	file := writeAliasFile(t, `{"client_id":"x"}`)
+
+	restoreCmdWriters(t)
+	authRotateCmd.SetErr(&bytes.Buffer{})
+	removeUnusableAliases(authRotateCmd, p0TestBase)
+	if _, err := os.Stat(file); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("alias file still present (%v)", err)
+	}
+	if m, err := keychain.LoadMeta(alias); err != nil || m.ID != "pc-alias" {
+		t.Errorf("alias meta = %+v (%v), want it kept", m, err)
+	}
+}
