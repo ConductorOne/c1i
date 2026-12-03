@@ -2112,6 +2112,11 @@ c1i findings audits search [--body-file <file|->] [--page-size N] [--page-token 
 c1i findings shadow-mcp-occurrences search --body-file <file|-> [--page-size N] [--page-token TOKEN] [--limit N]
 ```
 
+`findings list`, `findings audits list`, and
+`findings shadow-mcp-occurrences list` are accepted as aliases for the matching
+`search` commands; they are hidden from the parent command lists, and `search`
+remains canonical.
+
 A `--body-file` key that the command itself sets must be absent: any value,
 including `null`, exits 2 before any request, and the error lists every
 offending key. The first exception is a key set from a positional id, which may

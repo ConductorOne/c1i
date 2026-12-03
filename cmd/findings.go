@@ -255,7 +255,7 @@ Prints the resulting settings as pretty JSON, like "findings settings edge show"
 	}}
 
 var findingsAuditsCmd = &cobra.Command{Use: "audits", Short: "Search finding audit events"}
-var findingsAuditsSearchCmd = &cobra.Command{Use: "search", Short: "Search finding audit events from JSON (NDJSON output)", RunE: func(cmd *cobra.Command, _ []string) error {
+var findingsAuditsSearchCmd = &cobra.Command{Use: "search", Aliases: []string{"list"}, Short: "Search finding audit events from JSON (NDJSON output)", RunE: func(cmd *cobra.Command, _ []string) error {
 	body, err := readOptionalJSONObject(cmd, "body-file")
 	if err != nil {
 		return err
@@ -264,13 +264,13 @@ var findingsAuditsSearchCmd = &cobra.Command{Use: "search", Short: "Search findi
 }}
 
 var findingsShadowMCPOccurrencesCmd = &cobra.Command{Use: "shadow-mcp-occurrences", Short: "Search occurrences behind shadow MCP findings"}
-var findingsShadowMCPOccurrencesSearchCmd = &cobra.Command{Use: "search", Short: "Search shadow MCP occurrences (NDJSON output)",
+var findingsShadowMCPOccurrencesSearchCmd = &cobra.Command{Use: "search", Aliases: []string{"list"}, Short: "Search shadow MCP occurrences (NDJSON output)",
 	Long: `Search the occurrences behind a shadow MCP finding from a required JSON body.
 
 The body must carry the finding's 27-character findingId (the server rejects a
 body without it with a 400, "value does not match regex pattern
-^[a-zA-Z0-9]{27}$"). Paging belongs to --page-size and --page-token; a pageToken
-or pageSize in the body is refused (exit 2).`, RunE: func(cmd *cobra.Command, _ []string) error {
+^[a-zA-Z0-9]{27}$"). Paging belongs to --page-size, --page-token, and --limit;
+a pageToken or pageSize in the body is refused (exit 2).`, RunE: func(cmd *cobra.Command, _ []string) error {
 		body, err := readRequiredJSONObject(cmd, "body-file")
 		if err != nil {
 			return err
