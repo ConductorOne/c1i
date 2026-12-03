@@ -161,3 +161,18 @@ func TestMetaFileMode(t *testing.T) {
 		t.Errorf("meta mode = %o, want 600", info.Mode().Perm())
 	}
 }
+
+func TestFileCredentialRefused(t *testing.T) {
+	withTempConfigDir(t)
+	clearEnv(t)
+	keyring.MockInit()
+	t.Cleanup(keyring.MockInit)
+	if refused, err := FileCredentialRefused(); err != nil || refused {
+		t.Fatalf("with a keyring: refused=%v err=%v", refused, err)
+	}
+	keyring.MockInitWithError(keyring.ErrUnsupportedPlatform)
+	t.Setenv(envRefuseFileCredential, "1")
+	if refused, err := FileCredentialRefused(); err != nil || !refused {
+		t.Fatalf("without a keyring: refused=%v err=%v", refused, err)
+	}
+}

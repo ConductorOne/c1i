@@ -352,3 +352,33 @@ func TestProvidedLoginKeepsOwnershipForTheSameClient(t *testing.T) {
 		t.Fatalf("metadata = %+v, want the original ownership preserved", m)
 	}
 }
+
+func TestLoginRefusesBeforeTheDeviceFlow(t *testing.T) {
+	p0Clear(t)
+	keyring.MockInitWithError(keyring.ErrUnsupportedPlatform)
+	t.Cleanup(keyring.MockInit)
+	t.Setenv("C1I_REFUSE_FILE_CREDENTIAL", "1")
+	t.Setenv("C1I_URL", p0TestBase)
+	r := runCLI(t, nil, nil, "auth", "login", "--client-id", "id", "--client-secret", "secret")
+	if r.exit != exitError {
+		t.Fatalf("exit = %d (%v), want %d", r.exit, r.err, exitError)
+	}
+	if !strings.Contains(r.stderr, "refusing to start a login") {
+		t.Errorf("stderr = %q, want the preflight refusal", r.stderr)
+	}
+}
+
+func TestPersonalClientMatchesTreatsSoftDeleteAsGone(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"client":{"id":"pc-1","clientId":"cid","deletedAt":"2026-01-01T00:00:00Z"}}`))
+	}))
+	t.Cleanup(srv.Close)
+	c := client.NewForTesting(srv.URL, srv.Client(), globalClientOptions()...)
+	exists, matches, err := personalClientMatches(context.Background(), c, "pc-1", "cid")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if exists || matches {
+		t.Fatalf("exists=%v matches=%v, want a soft-deleted client treated as gone", exists, matches)
+	}
+}

@@ -89,6 +89,11 @@ longer found.`,
 			return err
 		}
 		warnPartialEnvCredentials(cmd)
+		if refused, err := keychain.FileCredentialRefused(); err != nil {
+			return err
+		} else if refused {
+			return fmt.Errorf("no OS keyring is available and C1I_REFUSE_FILE_CREDENTIAL is set; refusing to start a login that cannot store the credential")
+		}
 
 		// One reader for every prompt: separate buffered readers on stdin would
 		// each swallow input meant for the next.

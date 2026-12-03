@@ -42,6 +42,11 @@ revoke leaves it active and exits non-zero.
 		}
 		warnPartialEnvCredentials(cmd)
 		noteEnvCredentials(cmd)
+		if refused, err := keychain.FileCredentialRefused(); err != nil {
+			return err
+		} else if refused {
+			return fmt.Errorf("no OS keyring is available and C1I_REFUSE_FILE_CREDENTIAL is set; refusing to start a login that cannot store the credential")
+		}
 
 		previous, havePrevious := firstStoredIdentity(baseURL)
 

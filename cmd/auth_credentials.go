@@ -91,11 +91,17 @@ func personalClientMatches(ctx context.Context, c *client.Client, id, clientID s
 	}
 	var resp struct {
 		Client struct {
-			ClientID string `json:"clientId"`
+			ClientID  string `json:"clientId"`
+			DeletedAt any    `json:"deletedAt"`
 		} `json:"client"`
 	}
 	if err := json.Unmarshal(data, &resp); err != nil {
 		return false, false, &nonJSONResponseError{fmt.Errorf("personal client response: %w", err)}
+	}
+	if deleted(resp.Client.DeletedAt) {
+		// Deletion is a soft delete: a revoked client stays readable with
+		// deletedAt set, so treat it as already gone.
+		return false, false, nil
 	}
 	return true, resp.Client.ClientID == clientID, nil
 }
@@ -146,4 +152,16 @@ func revokeStoredCredentials(cmd *cobra.Command, baseURL string) (revoked []stri
 		revoked = append(revoked, id.meta.ID)
 	}
 	return revoked, provided, err
+}
+
+// deleted reports a non-null, non-empty deletedAt.
+func deleted(v any) bool {
+	switch t := v.(type) {
+	case nil:
+		return false
+	case string:
+		return t != ""
+	default:
+		return true
+	}
 }

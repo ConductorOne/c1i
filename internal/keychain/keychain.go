@@ -386,3 +386,20 @@ func deleteFile(service string) (bool, error) {
 	}
 	return true, nil
 }
+
+// FileCredentialRefused reports whether a login must fail before it starts:
+// the user forbade the file fallback and no OS keyring is usable.
+func FileCredentialRefused() (bool, error) {
+	refuse, err := refuseFileCredential()
+	if err != nil || !refuse {
+		return false, err
+	}
+	_, getErr := keyring.Get("c1i/__preflight__", "preflight")
+	if getErr == nil || errors.Is(getErr, keyring.ErrNotFound) {
+		return false, nil
+	}
+	if isKeyringUnavailable(getErr) {
+		return true, nil
+	}
+	return false, fmt.Errorf("checking the OS keyring: %w", getErr)
+}
