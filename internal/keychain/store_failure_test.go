@@ -102,3 +102,24 @@ func TestStoreKeyringLeavesAnUnreadablePreviousID(t *testing.T) {
 		t.Errorf("stored = %q/%q (%v), want the previous credential", id, sec, err)
 	}
 }
+
+// StoreKeyringOnly never falls back to the file store.
+func TestStoreKeyringOnlyRefusesTheFileFallback(t *testing.T) {
+	clearEnv(t)
+	withTempConfigDir(t)
+	t.Cleanup(keyring.MockInit)
+	keyring.MockInit()
+	if b, err := StoreKeyringOnly(testService, "id", "sec"); err != nil || b != BackendKeyring {
+		t.Fatalf("keyring store = %v (%v), want keyring", b, err)
+	}
+	keyring.MockInitWithError(keyring.ErrUnsupportedPlatform)
+	if _, err := StoreKeyringOnly(testService, "id2", "sec2"); !errors.Is(err, ErrKeyringRequired) {
+		t.Fatalf("store err = %v, want ErrKeyringRequired", err)
+	}
+	if _, _, _, err := LoadStored(testService); !errors.Is(err, ErrNoCredentials) {
+		t.Errorf("LoadStored err = %v, want nothing written to the file store", err)
+	}
+	if b, err := Store(testService, "id3", "sec3"); err != nil || b != BackendFile {
+		t.Errorf("Store = %v (%v), want the file fallback", b, err)
+	}
+}

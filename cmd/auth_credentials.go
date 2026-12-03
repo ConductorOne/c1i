@@ -24,6 +24,7 @@ type storedIdentity struct {
 	clientSecret string
 	meta         keychain.Meta
 	hasMeta      bool
+	backend      keychain.Backend
 }
 
 // metaMatches reports whether the recorded metadata describes this credential.
@@ -37,7 +38,7 @@ func storedIdentities(baseURL string) ([]storedIdentity, error) {
 	var out []storedIdentity
 	var firstErr error
 	for i, service := range config.KeychainServices(baseURL) {
-		id, sec, _, err := keychain.LoadStored(service)
+		id, sec, backend, err := keychain.LoadStored(service)
 		if err != nil {
 			// A readable store with no credential is normal; an unreachable
 			// keyring is not, and must not make logout claim there was nothing.
@@ -58,6 +59,7 @@ func storedIdentities(baseURL string) ([]storedIdentity, error) {
 			clientSecret: sec,
 			meta:         m,
 			hasMeta:      merr == nil,
+			backend:      backend,
 		})
 	}
 	return out, firstErr

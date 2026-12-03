@@ -56,6 +56,9 @@ var ErrCorruptCredential = errors.New("unusable credential file")
 // ErrPartialEnv means exactly one of C1I_CLIENT_ID/C1I_CLIENT_SECRET is set.
 // Falling through to stored credentials would act as a different identity than
 // the one the caller half-configured.
+// ErrKeyringRequired is StoreKeyringOnly finding no usable keyring.
+var ErrKeyringRequired = errors.New("the OS keyring is unavailable")
+
 var ErrPartialEnv = errors.New("only one of " + envClientID + " and " + envClientSecret + " is set; set both or neither")
 
 // Store persists credentials. Tries the OS keyring first; falls back to a
@@ -64,6 +67,18 @@ var ErrPartialEnv = errors.New("only one of " + envClientID + " and " + envClien
 // leaves the previous credential and its metadata as they were; the old copies
 // are removed only once the new credential is fully written.
 func Store(service, clientID, clientSecret string) (Backend, error) {
+	return store(service, clientID, clientSecret, true)
+}
+
+// StoreKeyringOnly is Store without the file fallback, for replacing a
+// credential held in the keyring: a file copy would be shadowed by the old
+// keyring copy once the keyring recovers. It fails with ErrKeyringRequired
+// and leaves everything as it was.
+func StoreKeyringOnly(service, clientID, clientSecret string) (Backend, error) {
+	return store(service, clientID, clientSecret, false)
+}
+
+func store(service, clientID, clientSecret string, allowFile bool) (Backend, error) {
 	refuse, err := refuseFileCredential()
 	if err != nil {
 		return "", err
@@ -77,6 +92,8 @@ func Store(service, clientID, clientSecret string) (Backend, error) {
 		return BackendKeyring, nil
 	} else if !isKeyringUnavailable(err) {
 		return "", fmt.Errorf("storing in keyring: %w", err)
+	} else if !allowFile {
+		return "", fmt.Errorf("%w: %v", ErrKeyringRequired, err)
 	}
 	if refuse {
 		return "", fmt.Errorf("no OS keyring is available and %s is set; refusing to store the credential in a 0600 file", envRefuseFileCredential)

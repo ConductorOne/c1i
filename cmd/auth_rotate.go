@@ -68,7 +68,8 @@ revoke leaves it active and exits non-zero.
 			}
 		}
 
-		leftover, deviceToken, err := loginWithBrowser(cmd, in, baseURL, scope, expires)
+		keyringOnly := havePrevious && previous.backend == keychain.BackendKeyring
+		leftover, grant, err := loginWithBrowser(cmd, in, baseURL, scope, expires, keyringOnly)
 		if err != nil {
 			return joinLeftover(err, leftover)
 		}
@@ -90,7 +91,7 @@ revoke leaves it active and exits non-zero.
 			return joinLeftover(err, leftover)
 		}
 
-		outcome, revokeLeftover, revokeErr := revokePreviousClient(cmd, baseURL, deviceToken, previous)
+		outcome, revokeLeftover, revokeErr := revokePreviousClient(cmd, baseURL, grant.deviceToken, previous)
 		if revokeErr != nil {
 			return joinLeftover(joinLeftover(fmt.Errorf("the new credential is stored, but the previous one (%s) was not revoked: %w; delete it under personal clients in C1.ai", printable(previous.meta.ID), revokeErr), revokeLeftover), leftover)
 		}

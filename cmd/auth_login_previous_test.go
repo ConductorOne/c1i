@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/ConductorOne/c1i/internal/config"
 	"github.com/ConductorOne/c1i/internal/keychain"
 	"github.com/spf13/cobra"
+	"github.com/zalando/go-keyring"
 )
 
 func seedPrevious(t *testing.T, clientID string, meta *keychain.Meta) func(string) {
@@ -263,5 +265,92 @@ func TestRotateKeepsThePreviousClientTheEnvUses(t *testing.T) {
 	}
 	if got := storedFor(baseURL); got != "pc-1@tenant/pcc" {
 		t.Errorf("stored = %q, want the new credential", got)
+	}
+}
+
+// breakKeyringAtFinalCheck makes the keyring unavailable after the previous
+// credential is read from it, just before the new one is stored.
+func breakKeyringAtFinalCheck(t *testing.T, tenant *stubTenant) {
+	t.Cleanup(keyring.MockInit)
+	tenant.onFinalCheck = func() { keyring.MockInitWithError(keyring.ErrUnsupportedPlatform) }
+}
+
+// refusedOverKeyring checks a login or rotate whose previous credential is in
+// a keyring that failed before the new one was stored: a file copy would be
+// shadowed by the keyring copy, so the new client is deleted and the previous
+// one, its metadata and the file store are left as they were.
+func refusedOverKeyring(t *testing.T, tenant *stubTenant, baseURL, stderr string) {
+	t.Helper()
+	if !hasEvent(tenant.events, "delete pc-1 ") || hasEvent(tenant.events, "delete pc-old ") {
+		t.Errorf("events = %v, want the new client deleted and the previous one kept", tenant.events)
+	}
+	service := config.KeychainService(baseURL)
+	if m, err := keychain.LoadMeta(service); err != nil || m.ClientID != "old-1@tenant/pcc" || m.ID != "pc-old" {
+		t.Errorf("meta = %+v (%v), want the previous credential's", m, err)
+	}
+	if path, _ := keychain.FilePath(service); fileExists(path) {
+		t.Errorf("a file credential was written at %s", path)
+	}
+	if !strings.Contains(stderr, "retry when the keyring is available") {
+		t.Errorf("stderr = %q, want the keyring guidance", stderr)
+	}
+}
+
+func fileExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
+
+func TestLoginRefusesAFileCopyOverAKeyringCredential(t *testing.T) {
+	freshContext(t)
+	tenant := &stubTenant{t: t, existing: map[string]string{"pc-old": "old-1@tenant/pcc"}}
+	breakKeyringAtFinalCheck(t, tenant)
+	r := runLogin(t, tenant, loginScope{}, "", false, seedPrevious(t, "old-1@tenant/pcc", oldPersonal))
+	if r.err == nil {
+		t.Fatalf("login succeeded; stdout %q", r.out)
+	}
+	refusedOverKeyring(t, tenant, r.baseURL, r.err.Error())
+}
+
+func TestRotateRefusesAFileCopyOverAKeyringCredential(t *testing.T) {
+	tenant := &stubTenant{t: t, existing: map[string]string{"pc-old": "old-1@tenant/pcc"}}
+	breakKeyringAtFinalCheck(t, tenant)
+	r, baseURL := runRotate(t, tenant, seedPrevious(t, "old-1@tenant/pcc", oldPersonal))
+	if r.exit == 0 {
+		t.Fatalf("rotate succeeded; stdout %q", r.stdout)
+	}
+	refusedOverKeyring(t, tenant, baseURL, r.stderr)
+}
+
+// On a host with no keyring (headless Linux, CI) the previous credential was
+// never in the keyring, so nothing can shadow the new one: revoke as usual.
+func noKeyring(t *testing.T) {
+	t.Cleanup(keyring.MockInit)
+	keyring.MockInitWithError(keyring.ErrUnsupportedPlatform)
+}
+
+func TestLoginRevokesThePreviousClientWithoutAKeyring(t *testing.T) {
+	freshContext(t)
+	noKeyring(t)
+	tenant := &stubTenant{t: t, existing: map[string]string{"pc-old": "old-1@tenant/pcc"}}
+	r := runLogin(t, tenant, loginScope{}, "", false, seedPrevious(t, "old-1@tenant/pcc", oldPersonal))
+	if r.err != nil || r.leftover != nil {
+		t.Fatalf("login: err %v leftover %v", r.err, r.leftover)
+	}
+	if !hasEvent(tenant.events, "delete pc-old ") || strings.Contains(r.errOut, "keyring copy") {
+		t.Errorf("events = %v stderr = %q, want the previous client revoked", tenant.events, r.errOut)
+	}
+}
+
+func TestRotateRevokesThePreviousClientWithoutAKeyring(t *testing.T) {
+	tenant := &stubTenant{t: t, existing: map[string]string{"pc-old": "old-1@tenant/pcc"}}
+	seed := seedPrevious(t, "old-1@tenant/pcc", oldPersonal)
+	// runRotate resets the keyring mock, so break it inside the seed.
+	r, _ := runRotate(t, tenant, func(baseURL string) { noKeyring(t); seed(baseURL) })
+	if r.exit != 0 {
+		t.Fatalf("rotate: exit %d err %v", r.exit, r.err)
+	}
+	if !hasEvent(tenant.events, "delete pc-old ") || strings.Contains(r.stderr, "keyring copy") {
+		t.Errorf("events = %v stderr = %q, want the previous client revoked", tenant.events, r.stderr)
 	}
 }

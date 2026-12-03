@@ -1242,7 +1242,7 @@ func TestLoginDeviceFlowEscapesServerText(t *testing.T) {
 	authLoginCmd.SetErr(io.Discard)
 	t.Cleanup(func() { authLoginCmd.SetOut(nil); authLoginCmd.SetErr(nil) })
 	freshContext(t)
-	_, _, _ = loginWithBrowser(authLoginCmd, scannerOf(""), srv.URL, loginScope{}, "")
+	_, _, _ = loginWithBrowser(authLoginCmd, scannerOf(""), srv.URL, loginScope{}, "", false)
 	got := out.String()
 	if !strings.Contains(got, `AB\x1b[2JCD`) || !strings.Contains(got, `/v\u202eerify`) {
 		t.Errorf("device-flow text not escaped: %q", got)
