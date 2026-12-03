@@ -148,7 +148,9 @@ rules ever collide mid-move, then the new rule is created at N.
 part-way through names exactly which rules already shifted (nothing is
 rolled back); retry with --insert-at past them, or finish the reorder by
 hand with "update". The server caps the order at 999, so --insert-at is 1-999
-and a rule already at 999 cannot be shifted down.`, orderLabel, orderField),
+and a rule already at 999 cannot be shifted down. --insert-at reads the rule
+list first (authenticated, even with --dry-run); a list that returns another
+page exits 6.`, orderLabel, orderField),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			object, err := readRequiredJSONObject(cmd, "body-file")
 			if err != nil {

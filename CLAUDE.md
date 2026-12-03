@@ -54,7 +54,9 @@ time. Use 8 seeds by default and 25 when test files, `cmd/root.go` or
 ```sh
 go test -c -o dev/cmd.test ./cmd
 export GC="$(go env GOCACHE)" GM="$(go env GOMODCACHE)"
-(cd cmd && seq 8 | xargs -P 8 -I{} sh -c 'env -i PATH="$PATH" HOME="$(mktemp -d)" \
+SEEDS=8  # set to 25 when test files, cmd/root.go or cmd/mutation.go change
+JOBS=8   # keep the sweep's concurrency bounded
+(cd cmd && seq "$SEEDS" | xargs -P "$JOBS" -I{} sh -c 'env -i PATH="$PATH" HOME="$(mktemp -d)" \
   GOCACHE="$GC" GOMODCACHE="$GM" ../dev/cmd.test -test.count=1 -test.shuffle=on -test.timeout=5m \
   > ../dev/sweep-{}.log 2>&1 || { grep -m3 -E "shuffle|--- FAIL" ../dev/sweep-{}.log; exit 255; }')
 ```
@@ -99,8 +101,10 @@ workflow in `ConductorOne/github-workflows` at `@v4`. Before tagging:
   change there can fail a release that passed every check here: v0.10.0
   failed in preflight after ConductorOne/github-workflows#159 (see
   ConductorOne/github-workflows#174).
-- Tag the `main` commit, push the tag, and watch the Release run to the
-  published release.
+- Tag the `main` commit with a strict `v`-prefixed semver tag (for example
+  `v0.13.0`), push the tag, and watch the Release run to the published
+  release. Every tag push starts the workflow; a tag the shared workflow's
+  input validation rejects fails before building.
 
 ## Dependency scan
 

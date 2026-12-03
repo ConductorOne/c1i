@@ -43,7 +43,9 @@ stays unchanged, and key= (an empty value) deletes that key.
 
 Never changes the decoy's kind, and never returns secret material — only
 "decoys rotate" vends a new one, and workload-federation decoys cannot be
-rotated. Prints the decoy, unwrapped like "decoys get": the id is .id. Honors
+rotated. Without --display-name, update first reads the decoy and resends its
+stored displayName; that read runs with --dry-run too and needs decoy read
+access. Prints the decoy, unwrapped like "decoys get": the id is .id. Honors
 --dry-run.`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {

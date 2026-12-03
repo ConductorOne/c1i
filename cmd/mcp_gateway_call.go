@@ -15,10 +15,10 @@ var mcpGatewayCallCmd = &cobra.Command{
 	Long: `Invoke a tool exposed by the gateway and print its raw MCP result (the
 content array and isError flag). Pass arguments as a JSON object via --args.
 
-A result with isError: true is printed in full to stdout and exits 7. When it
-has a text content block, stderr also carries a short summary of the first one,
-so scripts that capture stdout and stderr separately still see the tool's
-failure.
+A result with isError: true (or a malformed isError value other than null)
+is printed in full to stdout and exits 7. When it has a text content block, stderr also carries a
+short summary of the first one, so scripts that capture stdout and stderr
+separately still see the tool's failure.
 
 Find tool names and their input schemas with "c1i mcp gateway list-tools --full".
 Tool invocations are always live; this command rejects --dry-run because it

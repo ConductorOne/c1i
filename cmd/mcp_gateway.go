@@ -26,8 +26,10 @@ host (https://acme.conductor.one -> https://acme-mcp.conductor.one/v1);
 override it with --gateway-url. Auth uses your stored C1 credentials — the
 standard API token is accepted by the gateway, so no extra setup is needed.
 
-A tools/call result with isError: true exits 7: "call" prints the full result
-to stdout and, when it has error text, a short summary to stderr.
+A tools/call result with isError: true (or a malformed isError value other
+than null) exits 7:
+"call" prints the full result to stdout and, when it has error text, a short
+summary to stderr.
 
 Subcommands:
   list-tools  - List the tools the gateway exposes to you (NDJSON)

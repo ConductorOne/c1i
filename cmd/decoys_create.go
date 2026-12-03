@@ -22,7 +22,7 @@ Refused with exit 2 before a request is sent:
   - --access-token-expires without --access-token-subject-user-id
   - --workload-fed-condition or --workload-fed-service-principal-user-id without --workload-fed-provider-id
   - --workload-fed-provider-id without --workload-fed-condition or --workload-fed-service-principal-user-id
-  - a missing --display-name (unless --body-file supplies it)
+  - a missing --display-name in flag form (the --body-file path is sent verbatim)
   - a malformed --annotation (not key=value, or a control character in the key)
 
 Alternatively, pass the complete DecoyServiceCreateRequest body with
@@ -202,7 +202,7 @@ func refuseOtherCompanions(cmd *cobra.Command, names ...string) error {
 func init() {
 	c := decoysCreateCmd
 	f := c.Flags()
-	f.String("display-name", "", "Display name for the new decoy (required unless --body-file supplies one)")
+	f.String("display-name", "", "Display name for the new decoy (flag form; --body-file supplies it instead)")
 	f.String("description", "", "Description for the new decoy")
 	addRepeatableStringFlag(c, "annotation", decoyAnnotationFlagUsage)
 	f.String("user-client-credential-user-id", "", "Existing User ID to plant a client-credential decoy under (must be typ=HUMAN or typ=SERVICE)")

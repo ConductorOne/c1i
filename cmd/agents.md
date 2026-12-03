@@ -103,8 +103,8 @@ request; an empty one means unset. A flag set on the command line overrides
 its env var entirely, so a bad env value is then ignored. The same keys in
 `~/.c1i.yaml` (`dry_run`, `debug`, `max_retries`, `error_format`) are validated
 alike, naming the file and key. A `~/.c1i.yaml` that exists but can't be read
-or parsed exits 2 naming the file, even with `--url` (a missing one is fine; `docs`, `help` and
-`version` ignore it).
+or parsed exits 2 naming the file, even with `--url` (a missing one is fine; `docs`, `help`,
+`version` and `completion` ignore it).
 
 In text mode, control characters and invalid UTF-8 from the server print on
 stderr as visible escapes (`\x1b`, `\u202e`); `\n` and `\t` are kept.
@@ -173,7 +173,7 @@ Two families need a workflow entry point rather than id lookup alone:
 `findings` (13 verbs) mutates through `--body-file` JSON; its `bulk-state` and
 `bulk-create-tasks` are asynchronous and print a `bulkActionId` c1i cannot read
 back, and `create-task --policy-id` looks the policy up first (unknown exits 4).
-`routing-rules create` and `transformation-rules create` accept `--insert-at N`
+`findings routing-rules create` and `findings transformation-rules create` accept `--insert-at N`
 to shift every rule at or after N down one before creating; N is 1-999 (the
 server's order range, so a rule at 999 blocks a shift), the shift is
 multi-request and is not rolled back, and a failure names the rules already
@@ -413,7 +413,7 @@ APP_ID=$(c1i apps create --display-name "Example" | jq -er .id)
 | 4 | API `404`, or a referenced id that does not exist, whether the server or a c1i pre-check catches it | stop — the resource/path doesn't exist |
 | 5 | API `429` | back off and retry |
 | 6 | C1 failed: API `5xx`, a `200` with a body that isn't JSON or a usable token, a redirect chain that never settles, a stuck pagination cursor, a list page in a shape the command doesn't recognize, or a `get` answered `200` without the object it reads | retryable, except a stuck cursor or unrecognized page, which persists: the printed rows (if any) are real but incomplete. On a write, a `5xx` is `applied: "unknown"` (but `false` when the failure is at the token endpoint and nothing was sent yet) and a non-JSON `200` is `applied: true`: re-read before re-sending |
-| 7 | `mcp gateway call` succeeded but the tool reported `isError: true` | inspect the printed result or the stderr summary; the code alone says only that the tool failed |
+| 7 | `mcp gateway call` succeeded but the tool reported `isError: true` (or a malformed `isError` value other than `null`) | inspect the printed result or the stderr summary; the code alone says only that the tool failed |
 | 8 | a system beyond C1, or the protocol layer, failed — including a gateway that is unreachable (DNS failure, refused connection) or `mcp servers test-connection` reporting an EXTERNAL server unreachable (the JSON is still printed) | retrying the same call usually repeats it. For a connector failure, check the server with `mcp servers get <connector-id> --app-id <id>` and `mcp servers test-connection`; the upstream may be unreachable or its credentials expired. For a protocol error, it's a version mismatch or a c1i bug — report it, don't work around it |
 
 Exit 1 with `writing output:` means stdout failed (e.g. a full disk). On a
@@ -465,11 +465,13 @@ each print a stderr `partial result` warning if the server reports more pages.
 `mcp bindings by-tools` and `mcp toolsets requestable-connectors` are not
 paginated.
 A `--body-file` key that the command itself sets must be absent: any value,
-including `null`, exits 2 before any request, listing every offending key. A
-key set from a positional id is the one exception: it may be present when it
+including `null`, exits 2 before any request, listing every offending key. The
+first exception is a key set from a positional id: it may be present when it
 equals that positional exactly (a string), so `get` output round-trips into
 `update --body-file`; any other value is refused naming the key, its value and
-the positional. Paging keys have no exception. `findings search`, `findings audits search`, `findings
+the positional. The second is `--insert-at`, which intentionally overrides a
+body-file `priority`/`evaluationOrder`. Paging
+keys have no exception. `findings search`, `findings audits search`, `findings
 shadow-mcp-occurrences search`, `role-mining suggestions search` and
 `role-mining suggestions users` refuse `pageToken`, `pageSize`, `page_token` and
 `page_size`; use `--page-token` (one page) and `--page-size`. The positional-id
@@ -521,7 +523,8 @@ needs no credentials unless c1i must look something up (reads only; a preview
 sends no write): the pre-send existence checks (user and policy ids, `policies
 update`'s current type), which refuse as a real run does, a
 task action's current policy step without `--policy-step-id`, `functions invoke`'s commit (`--commit-id` checked, or the published one
-looked up), `functions update`'s current display name, a hosted MCP
+looked up), `functions update`'s current display name, `decoys update`'s
+current display name, a hosted MCP
 server's catalog id (`mcp servers update-credentials` without `--catalog-id`), or the caller for
 `requests create` without `--user-id`. `mcp gateway call` rejects it: c1i
 cannot preview or suppress a tool's side effects, so inspect the tool first
@@ -600,7 +603,8 @@ resource with `--resource-id` likewise means you drop
   `approve id1 id2 id3 --app-id A --connector-id C` approves a whole toolset in
   one process (one token, one TLS handshake). The API has no batch approve, so
   each id is still its own request, but don't loop the CLI per id — pass them
-  all at once (pipe `mcp tools search --state pending --fields id | jq -r .id`).
+  all at once (pipe
+  `mcp tools search --state pending --app-id A --connector-id C --fields id | jq -r .id`).
   It prints one compact JSON line per applied tool (`.id`, `.state`), even for
   one id. A failed stdout write aborts the batch, and a partial failure exits
   with the first failure's code while earlier ids stay applied: under

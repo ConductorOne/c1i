@@ -16,8 +16,12 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `access-profiles create` and `access-profiles update` accept `--type
   birthright|catalog|hybrid` (also `role` as an alias for `birthright`),
   mapping to the `type` field on the `RequestCatalog` API object. The flag is
-  omitted when not supplied, so the server default (Hybrid) applies as before.
-  `unspecified` is create-only; update accepts only the three named types.
+  omitted when not supplied: a create then uses the server default (Hybrid),
+  while an update leaves the stored type unchanged. `unspecified` is
+  create-only. Update accepts the named types (or their full enum names),
+  refuses `UNSPECIFIED` and `PROFILE`, and passes any other
+  `REQUEST_CATALOG_TYPE_*` value through. The tenant must have access profile
+  types enabled; the server returns a 400 if the feature is off.
   Birthright (Role) profiles do not support entitlement requests or profile
   membership requests: c1i rejects a true `--published` and a true
   `--request-bundle` combined with `--type birthright` client-side (exit 2),
@@ -40,7 +44,9 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   instead of 400ing on `create`'s own collision. `--insert-at` overrides any
   `priority`/`evaluationOrder` already in `--body-file`; a failure part-way
   through names exactly which rules already shifted (nothing is rolled
-  back). N is 1-999, the server's order range.
+  back). It reads the rule list first (authenticated, even with `--dry-run`);
+  a list that returns another page exits `6`, and a rule already at 999 blocks
+  the shift. N is 1-999, the server's order range.
 - `decoys list|get|search|create|update|rotate|delete` manages decoy
   credentials (honeytokens): `create` takes exactly one selector
   (`--user-client-credential-user-id`, `--access-token-subject-user-id`,
@@ -49,22 +55,26 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `rotate` are the only place the vended secret appears, under `.material`,
   exactly once; it cannot be read again (a workload-federation decoy has no
   rotatable secret and cannot be rotated). `create` requires `--display-name`
-  unless `--body-file` supplies one; the workload-federation arm also requires
-  `--workload-fed-service-principal-user-id`. `update`'s `--annotation
-  key=value` follows the server's per-key PATCH semantics (overwrite, leave
-  unchanged, or delete with `key=`); `search` filters by `--kind`, `--status`,
-  and `--has-been-used`.
+  in flag form; a `--body-file` body is sent verbatim (the server validates
+  `displayName`); the workload-federation arm also requires
+  `--workload-fed-service-principal-user-id`. Without `--display-name`,
+  `update` first reads the decoy to resend its stored display name; that read
+  runs under `--dry-run` too and needs decoy read access. `update`'s
+  `--annotation key=value` follows the server's per-key PATCH semantics
+  (overwrite, leave unchanged, or delete with `key=`); `delete` is soft — the
+  decoy is marked and its paired credential row disabled, not erased. `search`
+  filters by `--query`, `--kind`, `--status`, and `--has-been-used`.
 
 ### Fixed
 
-- `mcp gateway call` now puts a short summary of the tool's first text content
-  block on stderr when the result reports `isError: true`, so a script that
-  captures stderr separately sees the cause instead of only "see the result
-  printed above". The summary is best-effort redacted with the same rules as
-  other c1i error output and capped at 200 runes plus an ellipsis; the full
-  result is still printed to stdout. `mcp gateway --help` and `mcp gateway
-  call --help` now document exit `7`, and `docs agents`, the guide and README
-  mention the stderr summary.
+- `mcp gateway call` now puts a short summary of the tool's first non-empty
+  text content block on stderr for either exit-7 case (`isError: true` or a
+  malformed non-null `isError`), so a script that captures stderr separately
+  sees the cause instead of only "see the result printed above". The summary
+  is best-effort redacted with the same rules as other c1i error output and
+  capped at 200 runes plus an ellipsis; the full result is still printed to
+  stdout. `mcp gateway --help` and `mcp gateway call --help` now document exit
+  `7`, and `docs agents`, the guide and README mention the stderr summary.
 - `access-profiles requestable-entitlements add` now translates three known
   entitlement-type/profile-type 400s into actionable c1i-terminology messages
   instead of passing through opaque API text: C1 app automation-managed
@@ -378,8 +388,9 @@ Output and error text:
   `reassign`, `restart`, `skip-step`, `escalate`, `retry-provisioning`) send
   the task id that lookup returns, so the numeric id `tasks get` accepts works
   for them too.
-- **Docs: a `--dry-run` preview does not check that an id exists.** README and
-  `docs agents` state the rule; read the target to confirm it.
+- **Docs: an exit-0 `--dry-run` preview does not prove that an id exists.**
+  Commands with a documented pre-read still check it; README and `docs agents`
+  state the rule.
 - **`apps resource-types list` rows gain `app_id`**, matching the new search
   rows.
 - **`accounts list` rows gain `profile`** (its real JSON object, or `null`
@@ -484,8 +495,8 @@ Exit codes:
   user or policy id exists, or looking up a policy's type): an unknown id exits
   `4` under `--dry-run` too, and such a preview needs credentials that can read
   it. A preview with no such id still needs none, except a command that
-  resolves the caller: `requests create grant|revoke` without `--user-id`
-  reads your own id, so its preview needs credentials too.
+  resolves the caller: `requests create grant|revoke` without `--user-id` or
+  `--app-user-id` reads your own id, so its preview needs credentials too.
 
 Output shape:
 
@@ -735,7 +746,7 @@ Inputs now refused (exit 2):
   even to disable an automation, and the obvious body (`{"enabled":false}`)
   failed with an opaque `400` — `conditions are required` on `create`,
   `invalid SetBundleAutomationRequest.Conditions: value is required` on `set`.
-  Pass `{"entitlementRefs":[]}` for no conditions.
+  Pass `{"entitlements":{"entitlementRefs":[]}}` for no conditions.
 - `functions source --commit` is held to the id dot rule like every other id
   argument: a `.` or `..` (also with whitespace or a `;params` suffix) exits
   `2` before credentials are loaded, instead of reaching request building.
@@ -1627,7 +1638,7 @@ pseudo-terminal should pass `--choose-roles=false` (keep all roles) or
   before it can create an unrestricted credential, and preserves fractional
   seconds in `--expires`.
 
-## [0.7.0] - 2026-09-03
+## [0.7.0] - 2026-09-04
 
 ### Upgrading from 0.6.x
 
@@ -1838,6 +1849,9 @@ flag.
 ## [0.6.0] - 2026-08-27
 
 ### Upgrading from 0.5.x
+
+> v0.5.1-rc.1 and v0.5.2 were published without separate changelog headings;
+> their user-visible fix is folded into this section.
 
 **Typed `get` commands now print the resource, not the API's envelope.** This
 is the breaking change in this release. `apps get <id>` emitted
