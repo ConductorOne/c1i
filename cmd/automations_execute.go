@@ -109,7 +109,9 @@ func executionDoneWaitOp(c *client.Client, id string, timeout time.Duration) wai
 
 func init() {
 	f := automationsExecuteCmd.Flags()
-	f.String("context-file", "", "JSON object sent as the execution's context (file, or \"-\" for stdin)")
+	p := f.String("context-file", "", "JSON object sent as the execution's context (file, or \"-\" for stdin)")
+	f.StringVar(p, "body-file", "", "") // hidden alias for --context-file
+	_ = f.MarkHidden("body-file")
 	addWaitFlags(automationsExecuteCmd, "GET /api/v1/automation_executions/{id} until the execution ends", 4*time.Minute)
 	markMutating(automationsExecuteCmd)
 	automationsCmd.AddCommand(automationsExecuteCmd)

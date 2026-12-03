@@ -7,6 +7,9 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Added
+- `automations execute` now accepts `--body-file` as a hidden alias for
+  `--context-file`; both send the JSON object as the execution's context.
+  `--context-file` is unchanged and preferred.
 - `access-profiles bundle-automation create|set` now accept the API's `cel`
   conditions object in the `--body-file` body:
   `{"cel":{"expression":"<CEL>"}}`. `cel` and `entitlements` are mutually

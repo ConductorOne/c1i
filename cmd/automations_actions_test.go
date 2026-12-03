@@ -143,6 +143,8 @@ func TestAutomationsActionBodies(t *testing.T) {
 		{"execute without context", `{"executionId":"7"}`, []string{"automations", "execute", "a-1"}, `{}`},
 		{"execute with context", `{"executionId":"7"}`, []string{"automations", "execute", "a-1", "--context-file", writeTempFile(t, `{"k":1}`)},
 			`{"context":{"context":{"k":1}}}`},
+		{"execute with --body-file alias", `{"executionId":"7"}`, []string{"automations", "execute", "a-1", "--body-file", writeTempFile(t, `{"k":1}`)},
+			`{"context":{"context":{"k":1}}}`},
 		{"clear without a decision", `{}`, []string{"automations", "circuit-breaker", "clear", "a-1"}, `{}`},
 		{"clear with the API enum spelling", `{}`, []string{"automations", "circuit-breaker", "clear", "a-1", "--decision", "PAUSED_EXECUTION_DECISION_CANCEL", "--reason", "r"},
 			`{"decision":"PAUSED_EXECUTION_DECISION_CANCEL","reason":"r"}`},
