@@ -41,6 +41,39 @@ type usageError struct{ err error }
 func (e *usageError) Error() string { return e.err.Error() }
 func (e *usageError) Unwrap() error { return e.err }
 
+// stepUpRequiredError says a plain approval was refused because C1 requires
+// step-up authentication for the policy step. It exits 1 (not the server's 412
+// usage class): the command needs a human action, not a flag fix.
+type stepUpRequiredError struct {
+	taskID       string
+	taskURL      string
+	redirectURL  string
+	policyStepID string
+	comment      string
+	err          error
+}
+
+func (e *stepUpRequiredError) Error() string {
+	where := "the task page in C1.ai"
+	if e.taskURL != "" {
+		where = e.taskURL
+	}
+	retry := "c1i tasks approve " + e.taskID
+	if e.policyStepID != "" {
+		retry += " --policy-step-id " + e.policyStepID
+	}
+	if e.comment != "" {
+		retry += " --comment <same comment>"
+	}
+	retry += " --step-up-transaction-id <step_up_txn>"
+	if e.redirectURL != "" {
+		return fmt.Sprintf("this approval needs step-up authentication: complete it at %s, then re-run '%s' with the transaction id from the page URL", e.redirectURL, retry)
+	}
+	return fmt.Sprintf("this approval step requires step-up authentication: approve it at %s, then re-run '%s' with the transaction id from the page URL", where, retry)
+}
+
+func (e *stepUpRequiredError) Unwrap() error { return e.err }
+
 // toolExecutionError marks an MCP tool call (`mcp gateway call`) whose result
 // carried isError:true — the JSON-RPC request succeeded (and, if it went over
 // HTTP, so did that), but the tool itself reported a failure. This is a
@@ -223,6 +256,10 @@ func exitCode(err error) int {
 	var me *mutationError
 	if errors.As(err, &me) && me.exit != 0 {
 		return me.exit
+	}
+	var stepUp *stepUpRequiredError
+	if errors.As(err, &stepUp) {
+		return exitError
 	}
 	var rn *refNotFoundError
 	if errors.As(err, &rn) && rn.notFound == nil {

@@ -743,8 +743,8 @@ branch on without parsing text:
 | Code | Meaning |
 |------|---------|
 | `0` | success |
-| `1` | generic / unclassified error |
-| `2` | usage error (bad flags or arguments, an empty, `.` or `..` id, a blank flag or positional, a missing, malformed, `null` or wrong-shape `--*-file` input, a non-object element in an array `--*-file` or `--body-file`, a referenced id that exists but is soft-deleted or of the wrong kind (a deleted or wrong-type policy), a control character in a path flag, header or `--config-field` key (see [Raw API](#raw-api)), a refused redirect (but `upgrade` and the `docs` commands exit `8`), `mcp gateway call`'s request was rejected with JSON-RPC `-32602` (invalid params, e.g. an unknown tool), or the API returned any `4xx` other than `401`/`403`/`404`/`408`/`429`/`499`) |
+| `1` | generic / unclassified error; also a step-up-required approval, which needs a human at the task URL |
+| `2` | usage error (bad flags or arguments, an empty, `.` or `..` id, a blank flag or positional, a missing, malformed, `null` or wrong-shape `--*-file` input, a non-object element in an array `--*-file` or `--body-file`, a referenced id that exists but is soft-deleted or of the wrong kind (a deleted or wrong-type policy), a control character in a path flag, header or `--config-field` key (see [Raw API](#raw-api)), a refused redirect (but `upgrade` and the `docs` commands exit `8`), `mcp gateway call`'s request was rejected with JSON-RPC `-32602` (invalid params, e.g. an unknown tool), or the API returned any `4xx` other than `401`/`403`/`404`/`408`/`429`/`499`; a `412` C1 marks `step_up_required` is exit `1` with the task URL) |
 | `3` | not authenticated, or API returned `401`/`403` (including a `400`/`401`/`403` from the token endpoint; any other token-endpoint failure is classified like an API response: `404` exits 4, `429` 5, `5xx` or a `200` that is not a token 6) |
 | `4` | API returned `404` (not found), or a referenced id (`--user-id`, a policy id) that does not exist, whether the server or a c1i pre-check catches it |
 | `5` | API returned `429` (rate limited — back off and retry) |
@@ -1450,7 +1450,7 @@ An unknown app, entitlement or account, or an account without the grant, exits
 ```sh
 c1i tasks list [--state open|closed] [--query <text>] [--assigned-to-me] [--page-size N] [--page-token TOKEN] [--limit N]
 c1i tasks get <task-id>
-c1i tasks approve <task-id> [--policy-step-id <id>] [--comment <text>]
+c1i tasks approve <task-id> [--policy-step-id <id>] [--comment <text>] [--step-up-transaction-id <id>]
 c1i tasks deny <task-id> [--policy-step-id <id>] [--comment <text>]
 c1i tasks comment <task-id> --comment <text>
 c1i tasks close <task-id> [--comment <text>]
@@ -1519,8 +1519,12 @@ read first, because the audit endpoint answers an unknown task with an empty
 list: an unknown id exits `4`. That read accepts a numeric task id, and the id
 it returns is the one sent.
 
-`approve-with-step-up` is not wrapped (it returns a browser `redirectUrl` to
-finish step-up authentication interactively); reach it through `c1i api`.
+A policy step can require step-up authentication. A plain `tasks approve` of
+such a step exits `1` and prints the task's C1.ai URL; approve it there, then
+re-run with `--step-up-transaction-id <id>`, the `step_up_txn` value in the page
+URL. That retries through the step-up action; if C1 applies the approval the
+command exits `0`, and if C1 instead returns a step-up redirect URL the command
+exits `1` with that URL. Other `412` refusals keep the normal exit `2`.
 
 `approve`/`deny`/`reassign`/`restart`/`skip-step` target a specific policy step, fetched
 when `--policy-step-id` is omitted. `approve`, `skip-step` and `reassign`

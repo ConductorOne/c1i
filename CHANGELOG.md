@@ -88,6 +88,9 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- `c1i tasks approve` on a policy step that requires step-up now exits `1` with
+  the task URL instead of a bare `412` usage error, and
+  `--step-up-transaction-id` retries through approve-with-step-up.
 - `c1i auth logout` revokes the personal client c1i created, not just the local
   copy; a failed revoke exits non-zero and names the credential.
 - `c1i mcp gateway` re-mints its bearer once when the gateway answers 401, so a

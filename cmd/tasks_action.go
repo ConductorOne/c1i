@@ -2,6 +2,8 @@ package cmd
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"net/http"
 
 	"github.com/ConductorOne/c1i/internal/client"
@@ -54,14 +56,26 @@ func (a taskAction) runTaskAction(cmd *cobra.Command, args []string) error {
 	if comment != "" {
 		body["comment"] = comment
 	}
-	m := mutation{Method: http.MethodPost, Path: client.Path("/api/v1/tasks/%s/action/%s", taskID, a.verb), Body: body}
+	// A verified step-up transaction turns the plain approve into the
+	// step-up action; the flag exists only on approve.
+	verb := a.verb
+	if f := cmd.Flags().Lookup("step-up-transaction-id"); f != nil {
+		if tx, _ := cmd.Flags().GetString("step-up-transaction-id"); tx != "" {
+			body["stepUpTransactionId"] = tx
+			verb = "approve-with-step-up"
+		}
+	}
+	m := mutation{Method: http.MethodPost, Path: client.Path("/api/v1/tasks/%s/action/%s", taskID, verb), Body: body}
+	var taskData []byte
+	var resolvedStepID string
 	var opts []mutationOpt
 	if a.step != stepUnused {
 		// An explicit step needs no lookup, so a preview needs no credentials.
 		if explicit, _ := cmd.Flags().GetString("policy-step-id"); explicit != "" {
 			body["policyStepId"] = explicit
+			resolvedStepID = explicit
 		} else {
-			opts = append(opts, withPreRead(a.stepLookup(taskID)))
+			opts = append(opts, withPreRead(a.stepLookup(taskID, verb, &taskData, &resolvedStepID)))
 		}
 	}
 	if a.preReads != nil {
@@ -69,21 +83,46 @@ func (a taskAction) runTaskAction(cmd *cobra.Command, args []string) error {
 			opts = append(opts, withPreRead(p))
 		}
 	}
+	if a.verb == "approve" {
+		if verb == "approve-with-step-up" {
+			opts = append(opts, withResponseValidation(func(resp []byte) error {
+				var r struct {
+					RedirectURL string `json:"redirectUrl"`
+				}
+				if json.Unmarshal(resp, &r) == nil && r.RedirectURL != "" {
+					return &stepUpRequiredError{taskID: taskID, redirectURL: r.RedirectURL, err: fmt.Errorf("C1 returned a step-up redirect instead of applying the approval")}
+				}
+				return nil
+			}))
+		}
+		opts = append(opts, withErrorMap(func(baseURL string, err error) error {
+			if !client.IsStepUpRequired(err) {
+				return nil
+			}
+			return &stepUpRequiredError{
+				taskID: taskID, taskURL: taskWebURL(baseURL, taskData, taskID),
+				policyStepID: resolvedStepID, comment: comment, err: err,
+			}
+		}))
+	}
 	return sendMutation(cmd, m, opts...)
 }
 
 // stepLookup resolves the current policy step before the send, on a dry run
 // too, and reports it on stderr.
-func (a taskAction) stepLookup(taskID string) preRead {
+func (a taskAction) stepLookup(taskID, verb string, capture *[]byte, capturedStep *string) preRead {
 	return preRead{Run: func(ctx context.Context, c *client.Client, m *mutation) ([]resolvedID, error) {
 		stepID, data, err := fetchCurrentPolicyStep(ctx, c, taskID, a.step == stepRequired)
 		if err != nil {
 			return nil, err
 		}
+		if capture != nil {
+			*capture = data
+		}
 		// The GET takes a numeric id too; the action route takes only the
 		// canonical one.
 		if id := taskViewID(data); id != "" {
-			m.Path = client.Path("/api/v1/tasks/%s/action/%s", id, a.verb)
+			m.Path = client.Path("/api/v1/tasks/%s/action/%s", id, verb)
 		}
 		if stepID == "" {
 			return nil, nil
@@ -94,6 +133,9 @@ func (a taskAction) stepLookup(taskID string) preRead {
 			}
 		}
 		m.Body.(map[string]any)["policyStepId"] = stepID
+		if capturedStep != nil {
+			*capturedStep = stepID
+		}
 		return []resolvedID{{Name: "policyStepId", Label: "policy step", ID: stepID}}, nil
 	}}
 }

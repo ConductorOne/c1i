@@ -415,7 +415,7 @@ APP_ID=$(c1i apps create --display-name "Example" | jq -er .id)
 | Code | Meaning | Do this |
 |---|---|---|
 | 0 | success | — |
-| 1 | generic / unclassified error | inspect the message; on a write, read `applied` (a `--wait` timeout or failed stdout write is `true`) before retrying |
+| 1 | generic / unclassified error; also a step-up-required approval (open the printed task URL, then retry with `--step-up-transaction-id`) | inspect the message; on a write, read `applied` (a `--wait` timeout or failed stdout write is `true`) before retrying |
 | 2 | usage error (bad flags/args, an empty, `.` or `..` id, a blank flag or positional, a control character in a path flag (`-o/--output`, `--out-dir`, `--file`, `--*-file`), an invalid header name or a control character in a header value (`api --header`, MCP `--header-name`/`--header-value`/`--bearer-token`, and those fields plus `awsSigv4` `accessKeyId`/`sessionToken` in a `--*-config-file`, either JSON spelling), a control character in a `--config-field` key, a missing, malformed, `null` or wrong-shape `--*-file` input, a non-object element in an array `--*-file` or `--body-file`, a referenced id that exists but is soft-deleted or of the wrong kind (a deleted or wrong-type policy), a refused redirect (but `upgrade` and the `docs` commands exit `8`), or any API `4xx` other than `401`/`403`/`404`/`408`/`429`/`499`) | fix the invocation, don't retry as-is — but read the message first: an API `4xx` can also be a state rejection (e.g. `task is closed`) rather than a bad argument |
 | 3 | not authenticated, or API `401`/`403` (including a `400`/`401`/`403` from the token endpoint; any other token-endpoint failure exits like an API response: `404` 4, `429` 5, `5xx` or a `200` that is not a token 6) | re-authenticate (`c1i auth login`); a scoped credential needs a role that covers the call |
 | 4 | API `404`, or a referenced id that does not exist, whether the server or a c1i pre-check catches it | stop — the resource/path doesn't exist |
@@ -900,6 +900,10 @@ resource with `--resource-id` likewise means you drop
   not permitted` at an approval step). Both resolve the current step like
   `approve` and send the id that read returns, so a numeric task id works;
   with `--policy-step-id` nothing is read and the 27-character id is needed.
+- `tasks approve` on a policy step that requires step-up exits 1 and prints the
+  task URL; approve it in C1.ai, then re-run
+  `tasks approve <id> --step-up-transaction-id <step_up_txn>` (the value in the
+  page URL). A `412` C1 does not mark `step_up_required` stays exit 2.
 - The API describes `tasks update-request-data <task-id> --data-file <json>`
   as submitting the request form of a task at a form step (keys:
   `.policy.current.form.form.fields[].name`). Success was not observed: an
@@ -913,8 +917,7 @@ resource with `--resource-id` likewise means you drop
   `.currentState`, `.created`, `.userId` and one event key such as `.comment`
   or `.stateChange`. `--comments-only`/`--exclude-comments` filter comments
   (both together exit 2). The task is read first, so an unknown id exits 4 (the
-  audit endpoint alone returns an empty list) and a numeric id works. `approve-with-step-up` is not
-  wrapped: it hands back a browser `redirectUrl`; use `c1i api`.
+  audit endpoint alone returns an empty list) and a numeric id works.
 - `requests create action --action-id` (request action; `--description`,
   `--form-values-file`, `--group-only`) and `requests create resource-action
   --action-id` (connector resource-create, e.g. a group template;

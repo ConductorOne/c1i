@@ -103,7 +103,8 @@ type mutationOpts struct {
 	waitEnabled     bool
 	printWaitResult bool
 	secret          secretKind
-	mapErr          func(error) error
+	mapErr          func(baseURL string, err error) error
+	validate        func([]byte) error
 	batchVerb       string
 	batchNoun       string
 }
@@ -147,10 +148,16 @@ func withWaitResultOutput() mutationOpt {
 	return func(o *mutationOpts) { o.printWaitResult = true }
 }
 
+// withResponseValidation runs before a successful write is printed, so a 2xx
+// that did not apply the change can be reported as not applied.
+func withResponseValidation(f func([]byte) error) mutationOpt {
+	return func(o *mutationOpts) { o.validate = f }
+}
+
 // withErrorMap lets a command reclassify the server's refusal of the send. A
 // returned error replaces it as is; the applied state still comes from the
 // original.
-func withErrorMap(f func(error) error) mutationOpt {
+func withErrorMap(f func(baseURL string, err error) error) mutationOpt {
 	return func(o *mutationOpts) { o.mapErr = f }
 }
 
@@ -207,11 +214,16 @@ func sendMutation(cmd *cobra.Command, m mutation, opts ...mutationOpt) error {
 	if err != nil {
 		wrapped := fmt.Errorf("API error: %w", err)
 		if o.mapErr != nil {
-			if mapped := o.mapErr(err); mapped != nil {
+			if mapped := o.mapErr(baseURL, err); mapped != nil {
 				wrapped = mapped
 			}
 		}
 		return &mutationError{err: wrapped, applied: classifyApplied(err)}
+	}
+	if o.validate != nil {
+		if verr := o.validate(data); verr != nil {
+			return &mutationError{err: verr, applied: appliedFalse}
+		}
 	}
 	if o.respond == nil {
 		return writeMutationResult(cmd, m, data, o.secret, false)

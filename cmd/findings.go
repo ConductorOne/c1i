@@ -168,7 +168,7 @@ page exits 6.`, orderLabel, orderField),
 				}
 				return sendRuleInsertSequence(cmd, path, key, orderField, insertAt, object)
 			}
-			return sendMutation(cmd, mutation{Method: http.MethodPost, Path: path, Body: map[string]any{key: object}}, withErrorMap(orderCollisionHint(orderLabel)))
+			return sendMutation(cmd, mutation{Method: http.MethodPost, Path: path, Body: map[string]any{key: object}}, withErrorMap(func(_ string, err error) error { return orderCollisionHint(orderLabel)(err) }))
 		}}
 	create.Flags().Int("insert-at", 0, fmt.Sprintf("1-indexed %s (1-999) for the new rule; shifts every rule at or after it down one instead of 400ing (overrides %s in the JSON body)", orderLabel, orderField))
 	update := &cobra.Command{Use: "update <rule-id>", Short: "Update a rule from JSON (pretty JSON)", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
