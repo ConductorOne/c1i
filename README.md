@@ -151,8 +151,11 @@ that client once the new credential is stored (`--keep-previous` keeps it); if
 that revoke fails, the login still succeeds and warns with the old client id.
 `c1i auth rotate` does the same login and then revokes the credential it
 replaced; if the revoke fails, the old credential stays active and the command
-exits non-zero, naming it. If `c1i auth logout` cannot revoke, it removes
-nothing and exits with the API error's code (for example `3` or `6`): rerun it, or
+exits non-zero, naming it. A previous client already revoked is noted. One the
+approving user cannot find (`404`: deleted, or a different user approved) may
+still be active: login warns, and rotate exits `1`. Neither revokes the client
+`C1I_CLIENT_ID` names. If `c1i auth logout` cannot revoke, it removes nothing
+and exits with the API error's code (for example `3` or `6`): rerun it, or
 revoke the client in C1.ai and then log out. A stored credential C1.ai no
 longer accepts (its token request answers `401`, or `400` `invalid_client`,
 as for a deleted or expired client, or a call answers `401`) is removed with

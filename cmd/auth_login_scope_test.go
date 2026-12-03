@@ -443,6 +443,7 @@ type stubTenant struct {
 	lostDelete         bool              // the final credential's first delete commits but answers 500
 	existing           map[string]string // personal client id -> clientId, readable by GET
 	failDelete         map[string]bool   // personal client ids whose delete answers 403
+	deleted            map[string]bool   // existing personal client ids read back soft-deleted
 	introspectedBy     []string
 }
 
@@ -547,7 +548,11 @@ func (s *stubTenant) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			_, _ = fmt.Fprint(w, `{"code":5,"message":"not found"}`)
 			return
 		}
-		_, _ = fmt.Fprintf(w, `{"client":{"id":%q,"clientId":%q,"deletedAt":null}}`, id, cid)
+		deletedAt := "null"
+		if s.deleted[id] {
+			deletedAt = `"2026-01-01T00:00:00Z"`
+		}
+		_, _ = fmt.Fprintf(w, `{"client":{"id":%q,"clientId":%q,"deletedAt":%s}}`, id, cid, deletedAt)
 	case strings.HasPrefix(r.URL.Path, "/api/v1/iam/personal_clients/") && r.Method == http.MethodDelete:
 		by := r.Header.Get(stubCredentialHeader)
 		if s.onDelete != nil {

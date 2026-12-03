@@ -59,6 +59,9 @@ Browser login creates a credential that expires after 30 days by default.
 entirely; both apply only to browser login. `c1i auth rotate` creates a new
 credential and revokes the one it replaced; a browser `c1i auth login` does
 too unless `--keep-previous` is given (a failed revoke there only warns).
+Neither revokes the client `C1I_CLIENT_ID` names. A previous client the
+approving user cannot find (404) may still be active: login warns, rotate
+exits 1.
 `c1i auth logout` revokes the personal client c1i created and then removes the
 stored credential; if the revoke fails it removes nothing and exits with the
 API error's code (for example 3 or 6), so rerun it, or revoke the client in C1.ai and

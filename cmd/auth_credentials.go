@@ -109,15 +109,25 @@ func rememberCredential(cmd *cobra.Command, baseURL string, creds *login.Credent
 	}
 }
 
-// personalClientMatches reports whether id is a personal client whose clientId
-// is clientID. It refuses to delete on a stale or tampered metadata record.
-func personalClientMatches(ctx context.Context, c *client.Client, id, clientID string) (exists, matches bool, err error) {
+// clientLookup is what a read of a recorded personal client found.
+type clientLookup int
+
+const (
+	clientLive     clientLookup = iota
+	clientDeleted               // readable with deletedAt set: already revoked
+	clientNotFound              // 404: gone, or not visible to this caller
+)
+
+// lookupPersonalClient reads personal client id and reports whether its
+// clientId is clientID. It refuses to delete on a stale or tampered metadata
+// record.
+func lookupPersonalClient(ctx context.Context, c *client.Client, id, clientID string) (state clientLookup, matches bool, err error) {
 	data, err := c.Get(ctx, client.Path("/api/v1/iam/personal_clients/%s", id), nil)
 	if err != nil {
 		if exitCode(err) == exitNotFound {
-			return false, false, nil
+			return clientNotFound, false, nil
 		}
-		return false, false, err
+		return clientLive, false, err
 	}
 	var resp struct {
 		Client struct {
@@ -126,14 +136,20 @@ func personalClientMatches(ctx context.Context, c *client.Client, id, clientID s
 		} `json:"client"`
 	}
 	if err := json.Unmarshal(data, &resp); err != nil {
-		return false, false, &nonJSONResponseError{fmt.Errorf("personal client response: %w", err)}
+		return clientLive, false, &nonJSONResponseError{fmt.Errorf("personal client response: %w", err)}
 	}
 	if isRevokedAt(resp.Client.DeletedAt) {
-		// Deletion is a soft delete: a revoked client stays readable with
-		// deletedAt set, so treat it as already gone.
-		return false, false, nil
+		// Deletion is a soft delete: a revoked client stays readable.
+		return clientDeleted, false, nil
 	}
-	return true, resp.Client.ClientID == clientID, nil
+	return clientLive, resp.Client.ClientID == clientID, nil
+}
+
+// personalClientMatches is lookupPersonalClient for a caller that treats a
+// deleted and a missing client alike.
+func personalClientMatches(ctx context.Context, c *client.Client, id, clientID string) (exists, matches bool, err error) {
+	state, matches, err := lookupPersonalClient(ctx, c, id, clientID)
+	return state == clientLive, matches, err
 }
 
 // revokeOutcome is what revokeStoredCredentials did. err holds only failures

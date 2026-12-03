@@ -273,17 +273,20 @@ func replacePrevious(cmd *cobra.Command, baseURL, deviceToken string, prev store
 		_, _ = fmt.Fprintf(out, "Your previous credential (client id %s) is still active in C1.ai.\n", printable(previousID))
 		return nil
 	}
-	if keychain.EnvClientID() == prev.clientID {
-		_, _ = fmt.Fprintf(out, "Note: C1I_CLIENT_ID is the previous credential (client id %s), so c1i did not revoke it; it is still active in C1.ai.\n", printable(prev.clientID))
-		return nil
+	if uses, err := envUsesPrevious(cmd, prev); uses {
+		return err
 	}
-	revoked, leftover, err := revokePreviousClient(cmd, baseURL, deviceToken, prev)
+	outcome, leftover, err := revokePreviousClient(cmd, baseURL, deviceToken, prev)
 	if err != nil {
 		notice(cmd, noticeInfo, fmt.Sprintf("Warning: the previous credential (client id %s, personal client %s) was not revoked (%v); delete it under personal clients in C1.ai", printable(prev.clientID), printable(prev.meta.ID), err), nil)
 		return leftover
 	}
-	if !revoked {
-		warnPreviousNotFound(cmd, prev)
+	switch outcome {
+	case previousAlreadyRevoked:
+		_ = notePreviousAlreadyRevoked(cmd, prev)
+		return leftover
+	case previousNotVisible:
+		notice(cmd, noticeInfo, "Warning: "+previousNotVisibleText(prev), nil)
 		return leftover
 	}
 	_, _ = fmt.Fprintf(out, "Revoked the previous C1 personal client %s.\n", printable(prev.meta.ID))

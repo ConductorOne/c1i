@@ -101,7 +101,12 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   client once the new credential is stored, instead of leaving it active.
   `--keep-previous` keeps it, as does a `C1I_CLIENT_ID` naming it; a failed
   revoke warns with the old client id and the login still succeeds. A client
-  the approving user cannot see is reported as not found, not as revoked.
+  the approving user cannot find (404) is reported as possibly still active,
+  not as revoked.
+- `c1i auth rotate` exits `1` when the approving user cannot find the previous
+  client (404: deleted, or a different user approved), since it may still be
+  active; a client already revoked (`deletedAt`) is noted and exits `0`. It
+  does not revoke the client `C1I_CLIENT_ID` names.
 - `c1i mcp gateway` re-mints its bearer once when the gateway answers 401, so a
   long session survives the API token's TTL.
 

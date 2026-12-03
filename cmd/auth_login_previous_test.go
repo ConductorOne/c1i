@@ -131,8 +131,23 @@ func TestLoginWarnsWhenThePreviousClientIsNotFound(t *testing.T) {
 	if strings.Contains(r.out, "Revoked") {
 		t.Errorf("output = %q, claims a revoke", r.out)
 	}
-	if !strings.Contains(r.errOut, "pc-old was not found as the approving user") {
+	if !strings.Contains(r.errOut, "pc-old was not found as the approving user") || !strings.Contains(r.errOut, "different user") {
 		t.Errorf("stderr = %q, want the not-found warning", r.errOut)
+	}
+}
+
+func TestLoginNotesAnAlreadyDeletedPreviousClient(t *testing.T) {
+	freshContext(t)
+	tenant := &stubTenant{t: t, existing: map[string]string{"pc-old": "old-1@tenant/pcc"}, deleted: map[string]bool{"pc-old": true}}
+	r := runLogin(t, tenant, loginScope{}, "", false, seedPrevious(t, "old-1@tenant/pcc", oldPersonal))
+	if r.err != nil {
+		t.Fatalf("login: %v", r.err)
+	}
+	if strings.Contains(r.out, "Revoked") || strings.Contains(r.errOut, "different user") {
+		t.Errorf("out = %q err = %q, want neither a revoke nor the different-user warning", r.out, r.errOut)
+	}
+	if !strings.Contains(r.out+r.errOut, "already revoked") {
+		t.Errorf("out = %q err = %q, want an already-revoked note", r.out, r.errOut)
 	}
 }
 
@@ -157,9 +172,12 @@ func TestLoginKeepsThePreviousClientTheEnvUses(t *testing.T) {
 
 // runRotate runs `auth rotate` against tenant with the stored previous
 // credential seed writes.
-func runRotate(t *testing.T, tenant *stubTenant, seed func(string)) (mutResult, string) {
+func runRotate(t *testing.T, tenant *stubTenant, seed func(string), env ...string) (mutResult, string) {
 	t.Helper()
 	p0Clear(t)
+	for i := 0; i+1 < len(env); i += 2 {
+		t.Setenv(env[i], env[i+1])
+	}
 	// c1i requires https; trust the stub for the device flow's default transport.
 	srv := httptest.NewTLSServer(tenant)
 	t.Cleanup(srv.Close)
@@ -198,16 +216,52 @@ func TestRotateRevokesThePreviousPersonalClient(t *testing.T) {
 	}
 }
 
-func TestRotateWarnsWhenThePreviousClientIsNotFound(t *testing.T) {
+// A 404 may mean another account approved the rotation, leaving the old
+// client live, so rotate fails rather than report success.
+func TestRotateFailsWhenThePreviousClientIsNotFound(t *testing.T) {
 	tenant := &stubTenant{t: t}
-	r, _ := runRotate(t, tenant, seedPrevious(t, "old-1@tenant/pcc", oldPersonal))
-	if r.exit != 0 {
-		t.Fatalf("rotate: exit %d err %v", r.exit, r.err)
+	r, baseURL := runRotate(t, tenant, seedPrevious(t, "old-1@tenant/pcc", oldPersonal))
+	if r.exit != exitError {
+		t.Fatalf("rotate: exit %d (err %v), want %d", r.exit, r.err, exitError)
 	}
 	if strings.Contains(r.stdout, "Revoked") {
 		t.Errorf("stdout = %q, claims a revoke", r.stdout)
 	}
-	if !strings.Contains(r.stderr, "pc-old was not found as the approving user") {
-		t.Errorf("stderr = %q, want the not-found warning", r.stderr)
+	if !strings.Contains(r.stderr, "pc-old was not found as the approving user") || !strings.Contains(r.stderr, "different user") {
+		t.Errorf("stderr = %q, want the not-found guidance", r.stderr)
+	}
+	if got := storedFor(baseURL); got != "pc-1@tenant/pcc" {
+		t.Errorf("stored = %q, want the new credential kept", got)
+	}
+}
+
+func TestRotateNotesAnAlreadyDeletedPreviousClient(t *testing.T) {
+	tenant := &stubTenant{t: t, existing: map[string]string{"pc-old": "old-1@tenant/pcc"}, deleted: map[string]bool{"pc-old": true}}
+	r, _ := runRotate(t, tenant, seedPrevious(t, "old-1@tenant/pcc", oldPersonal))
+	if r.exit != 0 {
+		t.Fatalf("rotate: exit %d err %v", r.exit, r.err)
+	}
+	if hasEvent(tenant.events, "delete pc-old ") || strings.Contains(r.stdout, "Revoked") {
+		t.Errorf("events = %v stdout = %q, want no revoke", tenant.events, r.stdout)
+	}
+	if !strings.Contains(r.stdout+r.stderr, "already revoked") {
+		t.Errorf("output = %q %q, want an already-revoked note", r.stdout, r.stderr)
+	}
+}
+
+func TestRotateKeepsThePreviousClientTheEnvUses(t *testing.T) {
+	tenant := &stubTenant{t: t, existing: map[string]string{"pc-old": "old-1@tenant/pcc"}}
+	r, baseURL := runRotate(t, tenant, seedPrevious(t, "old-1@tenant/pcc", oldPersonal), "C1I_CLIENT_ID", "old-1@tenant/pcc", "C1I_CLIENT_SECRET", "old-sec")
+	if r.exit != 0 {
+		t.Fatalf("rotate: exit %d err %v", r.exit, r.err)
+	}
+	if hasEvent(tenant.events, "delete pc-old ") {
+		t.Errorf("events = %v, revoked the client C1I_CLIENT_ID uses", tenant.events)
+	}
+	if !strings.Contains(r.stdout, "C1I_CLIENT_ID is the previous credential") {
+		t.Errorf("stdout = %q, want a note about the env credential", r.stdout)
+	}
+	if got := storedFor(baseURL); got != "pc-1@tenant/pcc" {
+		t.Errorf("stored = %q, want the new credential", got)
 	}
 }
