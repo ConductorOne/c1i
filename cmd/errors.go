@@ -64,7 +64,7 @@ func (e *logoutRevokeError) Error() string {
 func (e *logoutRevokeError) Unwrap() error { return e.err }
 
 // stepUpRequiredError says a plain approval was refused because C1 requires
-// step-up authentication for the policy step. It exits 1 (not the server's 412
+// step-up authentication for the policy step. It exits 1 (not the server's 400
 // usage class): the command needs a human action, not a flag fix.
 type stepUpRequiredError struct {
 	taskID       string

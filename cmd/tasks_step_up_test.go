@@ -19,7 +19,11 @@ const (
 	stepUpDeny
 	stepUpRedirect
 	stepUpOther412
+	stepUpRerendered
 )
+
+// stepUpRefusal is C1's live answer to a plain approve on a step-up step.
+const stepUpRefusal = `{"code":9,"message":"action not permitted: this approval step requires step-up authentication; use ApproveWithStepUp","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"step_up_required","domain":"stepup"}]}`
 
 func newStepUpServer(t *testing.T, behavior stepUpBehavior) (*httptest.Server, *[]string, *[]map[string]any) {
 	t.Helper()
@@ -38,8 +42,12 @@ func newStepUpServer(t *testing.T, behavior stepUpBehavior) (*httptest.Server, *
 		bodies = append(bodies, body)
 		switch behavior {
 		case stepUpDeny:
-			w.WriteHeader(http.StatusPreconditionFailed)
-			_, _ = w.Write([]byte(`{"code":9,"message":"this approval step requires step-up authentication; use ApproveWithStepUp","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"step_up_required","domain":"stepup"}]}`))
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(stepUpRefusal))
+		case stepUpRerendered:
+			// An intermediary that drops the details keeps only the message.
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"code":9,"message":"action not permitted: this approval step requires step-up authentication; use ApproveWithStepUp"}`))
 		case stepUpOther412:
 			w.WriteHeader(http.StatusPreconditionFailed)
 			_, _ = w.Write([]byte(`{"code":9,"message":"current policy step is not an approval","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"other","domain":"policy"}]}`))
@@ -67,6 +75,18 @@ func TestApproveGuidesWhenStepUpRequired(t *testing.T) {
 	}
 	if len(*paths) != 1 || !strings.HasSuffix((*paths)[0], "/action/approve") {
 		t.Errorf("paths = %v, want one plain approve", *paths)
+	}
+}
+
+func TestApproveGuidesOnARerenderedStepUpRefusal(t *testing.T) {
+	t.Setenv("C1I_URL", mutTestURL)
+	srv, _, _ := newStepUpServer(t, stepUpRerendered)
+	r := runMutationCLI(t, srv, 0, nil, "tasks", "approve", stepUpTaskID)
+	if r.exit != exitError {
+		t.Fatalf("exit = %d (%v), want %d", r.exit, r.err, exitError)
+	}
+	if !strings.Contains(r.stderr, "--step-up-transaction-id") {
+		t.Errorf("stderr = %q, want step-up guidance", r.stderr)
 	}
 }
 
