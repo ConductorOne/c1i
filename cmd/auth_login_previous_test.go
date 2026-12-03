@@ -1,11 +1,18 @@
 package cmd
 
 import (
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/ConductorOne/c1i/internal/client"
 	"github.com/ConductorOne/c1i/internal/config"
 	"github.com/ConductorOne/c1i/internal/keychain"
+	"github.com/spf13/cobra"
 )
 
 func seedPrevious(t *testing.T, clientID string, meta *keychain.Meta) func(string) {
@@ -110,4 +117,97 @@ func hasEvent(events []string, prefix string) bool {
 		}
 	}
 	return false
+}
+
+// A previous client the approving user cannot see (already deleted, or a
+// different user approved) was not revoked, so login must not say it was.
+func TestLoginWarnsWhenThePreviousClientIsNotFound(t *testing.T) {
+	freshContext(t)
+	tenant := &stubTenant{t: t}
+	r := runLogin(t, tenant, loginScope{}, "", false, seedPrevious(t, "old-1@tenant/pcc", oldPersonal))
+	if r.err != nil || r.leftover != nil {
+		t.Fatalf("login: err %v leftover %v", r.err, r.leftover)
+	}
+	if strings.Contains(r.out, "Revoked") {
+		t.Errorf("output = %q, claims a revoke", r.out)
+	}
+	if !strings.Contains(r.errOut, "pc-old was not found as the approving user") {
+		t.Errorf("stderr = %q, want the not-found warning", r.errOut)
+	}
+}
+
+// An env credential that is the previous client keeps working only if login
+// leaves that client alone.
+func TestLoginKeepsThePreviousClientTheEnvUses(t *testing.T) {
+	freshContext(t)
+	t.Setenv("C1I_CLIENT_ID", "old-1@tenant/pcc")
+	t.Setenv("C1I_CLIENT_SECRET", "old-sec")
+	tenant := &stubTenant{t: t, existing: map[string]string{"pc-old": "old-1@tenant/pcc"}}
+	r := runLogin(t, tenant, loginScope{}, "", false, seedPrevious(t, "old-1@tenant/pcc", oldPersonal))
+	if r.err != nil {
+		t.Fatalf("login: %v", r.err)
+	}
+	if hasEvent(tenant.events, "delete pc-old ") {
+		t.Errorf("events = %v, revoked the client C1I_CLIENT_ID uses", tenant.events)
+	}
+	if !strings.Contains(r.out, "C1I_CLIENT_ID") {
+		t.Errorf("output = %q, want a note about the env credential", r.out)
+	}
+}
+
+// runRotate runs `auth rotate` against tenant with the stored previous
+// credential seed writes.
+func runRotate(t *testing.T, tenant *stubTenant, seed func(string)) (mutResult, string) {
+	t.Helper()
+	p0Clear(t)
+	// c1i requires https; trust the stub for the device flow's default transport.
+	srv := httptest.NewTLSServer(tenant)
+	t.Cleanup(srv.Close)
+	pool := x509.NewCertPool()
+	pool.AddCert(srv.Certificate())
+	dt := http.DefaultTransport.(*http.Transport)
+	origTLS := dt.TLSClientConfig
+	dt.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
+	t.Cleanup(func() { dt.TLSClientConfig = origTLS })
+	seed(srv.URL)
+	t.Cleanup(func() { _, _ = keychain.Delete(config.KeychainService(srv.URL)) })
+	origCred, origOpen, origTTY := newCredentialClient, openBrowser, isTerminal
+	newCredentialClient = func(_ *cobra.Command, _, clientID, _ string) (*client.Client, error) {
+		id, _, _ := strings.Cut(clientID, "@")
+		if tenant.clientFails[id] {
+			return nil, errors.New("invalid client secret")
+		}
+		hc := &http.Client{Transport: credentialTransport{id: id, base: srv.Client().Transport}}
+		return client.NewForTesting(srv.URL, hc, client.WithMaxRetries(0)), nil
+	}
+	openBrowser = func(string) error { return nil }
+	isTerminal = func() bool { return false }
+	t.Cleanup(func() { newCredentialClient, openBrowser, isTerminal = origCred, origOpen, origTTY })
+	t.Setenv("C1I_URL", srv.URL)
+	return runCLI(t, nil, nil, "auth", "rotate"), srv.URL
+}
+
+func TestRotateRevokesThePreviousPersonalClient(t *testing.T) {
+	tenant := &stubTenant{t: t, existing: map[string]string{"pc-old": "old-1@tenant/pcc"}}
+	r, _ := runRotate(t, tenant, seedPrevious(t, "old-1@tenant/pcc", oldPersonal))
+	if r.exit != 0 {
+		t.Fatalf("rotate: exit %d err %v", r.exit, r.err)
+	}
+	if !hasEvent(tenant.events, "delete pc-old ") || !strings.Contains(r.stdout, "Revoked the previous C1 personal client pc-old.") {
+		t.Errorf("events = %v stdout = %q, want the previous client revoked", tenant.events, r.stdout)
+	}
+}
+
+func TestRotateWarnsWhenThePreviousClientIsNotFound(t *testing.T) {
+	tenant := &stubTenant{t: t}
+	r, _ := runRotate(t, tenant, seedPrevious(t, "old-1@tenant/pcc", oldPersonal))
+	if r.exit != 0 {
+		t.Fatalf("rotate: exit %d err %v", r.exit, r.err)
+	}
+	if strings.Contains(r.stdout, "Revoked") {
+		t.Errorf("stdout = %q, claims a revoke", r.stdout)
+	}
+	if !strings.Contains(r.stderr, "pc-old was not found as the approving user") {
+		t.Errorf("stderr = %q, want the not-found warning", r.stderr)
+	}
 }

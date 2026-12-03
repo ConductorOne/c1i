@@ -98,8 +98,9 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   a note.
 - A browser `c1i auth login` over a personal client c1i created revokes that
   client once the new credential is stored, instead of leaving it active.
-  `--keep-previous` keeps it; a failed revoke warns with the old client id and
-  the login still succeeds.
+  `--keep-previous` keeps it, as does a `C1I_CLIENT_ID` naming it; a failed
+  revoke warns with the old client id and the login still succeeds. A client
+  the approving user cannot see is reported as not found, not as revoked.
 - `c1i mcp gateway` re-mints its bearer once when the gateway answers 401, so a
   long session survives the API token's TTL.
 

@@ -86,12 +86,16 @@ revoke leaves it active and exits non-zero.
 			return leftover
 		}
 
-		revokeLeftover, revokeErr := revokePreviousClient(cmd, baseURL, deviceToken, previous)
+		revoked, revokeLeftover, revokeErr := revokePreviousClient(cmd, baseURL, deviceToken, previous)
 		if revokeErr != nil {
 			return joinLeftover(joinLeftover(fmt.Errorf("the new credential is stored, but the previous one (%s) was not revoked: %w; delete it under personal clients in C1.ai", printable(previous.meta.ID), revokeErr), revokeLeftover), leftover)
 		}
 		if revokeLeftover != nil {
 			return joinLeftover(revokeLeftover, leftover)
+		}
+		if !revoked {
+			warnPreviousNotFound(cmd, previous)
+			return leftover
 		}
 		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Revoked the previous C1 personal client %s.\n", printable(previous.meta.ID)); err != nil {
 			return wrapOutputErr(err)
@@ -103,9 +107,10 @@ revoke leaves it active and exits non-zero.
 // revokePreviousClient revokes previous's personal client after a browser
 // login. The new credential may be scoped too narrowly to delete a personal
 // client, so it goes through a temporary all-roles helper made from the
-// device-flow token, and verifies the target before deleting it.
-func revokePreviousClient(cmd *cobra.Command, baseURL, deviceToken string, previous storedIdentity) (leftover, err error) {
-	return withHelper(cmd.Context(), cmd, baseURL, deviceToken, globalTransportOptions(), func(h *client.Client) error {
+// device-flow token, and verifies the target before deleting it. revoked is
+// false when the approving user cannot see the client.
+func revokePreviousClient(cmd *cobra.Command, baseURL, deviceToken string, previous storedIdentity) (revoked bool, leftover, err error) {
+	leftover, err = withHelper(cmd.Context(), cmd, baseURL, deviceToken, globalTransportOptions(), func(h *client.Client) error {
 		exists, ok, err := personalClientMatches(cmd.Context(), h, previous.meta.ID, previous.clientID)
 		if err != nil {
 			return err
@@ -116,8 +121,19 @@ func revokePreviousClient(cmd *cobra.Command, baseURL, deviceToken string, previ
 		if !ok {
 			return fmt.Errorf("the recorded personal client %s does not match the stored credential; not revoked", printable(previous.meta.ID))
 		}
-		return deletePersonalClient(cmd.Context(), h, previous.meta.ID)
+		if err := deletePersonalClient(cmd.Context(), h, previous.meta.ID); err != nil {
+			return err
+		}
+		revoked = true
+		return nil
 	})
+	return revoked, leftover, err
+}
+
+// warnPreviousNotFound says a previous client was left alone because the
+// approving user cannot see it; it may still be live.
+func warnPreviousNotFound(cmd *cobra.Command, previous storedIdentity) {
+	notice(cmd, noticeInfo, fmt.Sprintf("Warning: the previous personal client %s was not found as the approving user (already deleted, or you approved as a different user); check personal clients in C1.ai", printable(previous.meta.ID)), nil)
 }
 
 // rotateSkipReason explains why rotate will not revoke the previous credential.

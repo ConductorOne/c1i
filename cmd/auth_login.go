@@ -264,17 +264,26 @@ func browserLogin(cmd *cobra.Command, in *lineReader, baseURL string, scope logi
 }
 
 // replacePrevious revokes the c1i-managed personal client a browser login
-// replaced. Anything else (provided, legacy, --keep-previous) stays active with
-// a note, and a failed revoke only warns: the new login already succeeded.
+// replaced. Anything else (provided, legacy, --keep-previous, or the client
+// C1I_CLIENT_ID uses) stays active with a note, and a failed revoke only warns:
+// the new login already succeeded.
 func replacePrevious(cmd *cobra.Command, baseURL, deviceToken string, prev storedIdentity, havePrev bool, previousID string, keep bool) (leftover error) {
 	out := cmd.OutOrStdout()
 	if keep || rotateSkipReason(prev, havePrev) != "" || prev.clientID == storedClientID(baseURL) {
 		_, _ = fmt.Fprintf(out, "Your previous credential (client id %s) is still active in C1.ai.\n", printable(previousID))
 		return nil
 	}
-	leftover, err := revokePreviousClient(cmd, baseURL, deviceToken, prev)
+	if keychain.EnvClientID() == prev.clientID {
+		_, _ = fmt.Fprintf(out, "Note: C1I_CLIENT_ID is the previous credential (client id %s), so c1i did not revoke it; it is still active in C1.ai.\n", printable(prev.clientID))
+		return nil
+	}
+	revoked, leftover, err := revokePreviousClient(cmd, baseURL, deviceToken, prev)
 	if err != nil {
 		notice(cmd, noticeInfo, fmt.Sprintf("Warning: the previous credential (client id %s, personal client %s) was not revoked (%v); delete it under personal clients in C1.ai", printable(prev.clientID), printable(prev.meta.ID), err), nil)
+		return leftover
+	}
+	if !revoked {
+		warnPreviousNotFound(cmd, prev)
 		return leftover
 	}
 	_, _ = fmt.Fprintf(out, "Revoked the previous C1 personal client %s.\n", printable(prev.meta.ID))

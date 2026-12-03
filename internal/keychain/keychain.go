@@ -173,6 +173,10 @@ func Delete(service string) (bool, error) {
 	return removed || fileRemoved, err
 }
 
+// EnvClientID returns C1I_CLIENT_ID, which selects the credential in use when
+// both env vars are set.
+func EnvClientID() string { return os.Getenv(envClientID) }
+
 // DeleteFile removes only the file-backend credential for service, leaving its
 // keyring entry and metadata.
 func DeleteFile(service string) (bool, error) { return deleteFile(service) }
