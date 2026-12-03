@@ -51,7 +51,7 @@ the stored credential.`,
 					return wrapOutputErr(err)
 				}
 			}
-			return &logoutRevokeError{ids: revoke.failed, err: revoke.err}
+			return &logoutRevokeError{ids: revoke.failed, selfDeleteDenied: revoke.selfDeleteDenied, err: revoke.err}
 		}
 		for _, identity := range identities {
 			client.ClearCachedTokenFor(baseURL, identity.clientID, identity.clientSecret)

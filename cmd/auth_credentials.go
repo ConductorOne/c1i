@@ -143,15 +143,19 @@ type revokeOutcome struct {
 	invalid  []string
 	failed   []string
 	provided bool
-	err      error
+	// selfDeleteDenied: a credential was refused deleting itself, as a
+	// scoped one may be.
+	selfDeleteDenied bool
+	err              error
 }
 
 // credentialRejected reports whether err means C1 no longer accepts the
-// credential itself: its token mint was refused or a request answered 401.
+// credential itself: its token mint or a request answered 401. A mint 400 or
+// 403 (a WAF, an IP allow-list, invalid_scope) says nothing about the client.
 func credentialRejected(err error) bool {
 	var tokErr *tokensource.TokenError
 	if errors.As(err, &tokErr) {
-		return true
+		return tokErr.StatusCode == http.StatusUnauthorized
 	}
 	var apiErr *client.APIError
 	return errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusUnauthorized
@@ -206,6 +210,10 @@ func revokeStoredCredentials(cmd *cobra.Command, baseURL string, identities []st
 			continue
 		}
 		if derr := deletePersonalClient(cmd.Context(), c, id.meta.ID); derr != nil {
+			var apiErr *client.APIError
+			if errors.As(derr, &apiErr) && apiErr.StatusCode == http.StatusForbidden {
+				o.selfDeleteDenied = true
+			}
 			fail(id, derr)
 			continue
 		}

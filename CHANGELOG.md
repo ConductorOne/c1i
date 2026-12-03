@@ -94,7 +94,8 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `c1i auth logout` revokes the personal client c1i created, not just the local
   copy. A failed revoke removes nothing and exits with the API error's code
   (for example `3` or `6`), so a rerun can still revoke it; a stored credential C1.ai
-  no longer accepts (expired or deleted) is removed with a note.
+  no longer accepts (its token request or a call answers 401) is removed with
+  a note.
 - A browser `c1i auth login` over a personal client c1i created revokes that
   client once the new credential is stored, instead of leaving it active.
   `--keep-previous` keeps it; a failed revoke warns with the old client id and

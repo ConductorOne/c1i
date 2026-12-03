@@ -44,8 +44,9 @@ func (e *usageError) Unwrap() error { return e.err }
 // logoutRevokeError reports a revoke that failed before logout removed
 // anything. It keeps the API error's exit code: a rerun can still revoke.
 type logoutRevokeError struct {
-	ids []string
-	err error
+	ids              []string
+	selfDeleteDenied bool
+	err              error
 }
 
 func (e *logoutRevokeError) Error() string {
@@ -54,7 +55,11 @@ func (e *logoutRevokeError) Error() string {
 		ids[i] = printable(id)
 	}
 	which := strings.Join(ids, ", ")
-	return fmt.Sprintf("the C1 personal client %s was not revoked (%v), so nothing was removed; rerun 'c1i auth logout', or revoke client %s in C1.ai and then run 'c1i auth logout'", which, e.err, which)
+	msg := fmt.Sprintf("the C1 personal client %s was not revoked (%v), so nothing was removed; rerun 'c1i auth logout', or revoke client %s in C1.ai and then run 'c1i auth logout'", which, e.err, which)
+	if e.selfDeleteDenied {
+		msg += fmt.Sprintf(". A scoped credential may be unable to revoke itself: revoke client %s in C1.ai, then rerun 'c1i auth logout'", which)
+	}
+	return msg
 }
 
 func (e *logoutRevokeError) Unwrap() error { return e.err }

@@ -98,12 +98,21 @@ func TestLogoutKeepsCredentialWhenRevokeFails(t *testing.T) {
 	}
 }
 
-// tokenRejected fails every request the way a rejected client_credentials
-// grant does.
-type tokenRejected struct{}
+// tokenRejected fails every request the way a client_credentials grant
+// refused with status does.
+type tokenRejected struct{ status int }
 
-func (tokenRejected) RoundTrip(*http.Request) (*http.Response, error) {
-	return nil, &tokensource.TokenError{StatusCode: http.StatusUnauthorized}
+func (r tokenRejected) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, &tokensource.TokenError{StatusCode: r.status}
+}
+
+func stubTokenRejected(t *testing.T, status int) {
+	t.Helper()
+	orig := newCredentialClient
+	newCredentialClient = func(_ *cobra.Command, _, _, _ string) (*client.Client, error) {
+		return client.NewForTesting(p0TestBase, &http.Client{Transport: tokenRejected{status}}, client.WithMaxRetries(0)), nil
+	}
+	t.Cleanup(func() { newCredentialClient = orig })
 }
 
 func TestLogoutRemovesAnAlreadyInvalidCredential(t *testing.T) {
@@ -114,13 +123,7 @@ func TestLogoutRemovesAnAlreadyInvalidCredential(t *testing.T) {
 		{"read 401", func(t *testing.T) {
 			stubLogoutServer(t, 401, `{"code":16,"message":"unauthenticated"}`, 200)
 		}},
-		{"token rejected", func(t *testing.T) {
-			orig := newCredentialClient
-			newCredentialClient = func(_ *cobra.Command, _, _, _ string) (*client.Client, error) {
-				return client.NewForTesting(p0TestBase, &http.Client{Transport: tokenRejected{}}, client.WithMaxRetries(0)), nil
-			}
-			t.Cleanup(func() { newCredentialClient = orig })
-		}},
+		{"token rejected 401", func(t *testing.T) { stubTokenRejected(t, http.StatusUnauthorized) }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -250,6 +253,56 @@ func TestStoredIdentitiesFailsOnAnUnreadableStore(t *testing.T) {
 	if _, err := storedIdentities(p0TestBase); err == nil {
 		t.Fatal("an unreadable keyring was reported as empty")
 	}
+}
+
+// A 400 or 403 from the token endpoint (a WAF, an IP allow-list,
+// invalid_scope) says nothing about whether the client is still live.
+func TestLogoutKeepsCredentialWhenTheMintIsRefusedOtherwise(t *testing.T) {
+	for _, status := range []int{http.StatusForbidden, http.StatusBadRequest} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			p0Clear(t)
+			stubTokenRejected(t, status)
+			t.Setenv("C1I_URL", p0TestBase)
+			p0Store(t, "cid", "secret", &keychain.Meta{ClientID: "cid", ID: "pc-1", Kind: keychain.MetaKindPersonalClient})
+
+			r := runCLI(t, nil, nil, "auth", "logout")
+			if r.exit != exitAuth {
+				t.Fatalf("exit = %d, want %d (err %v)", r.exit, exitAuth, r.err)
+			}
+			if strings.Contains(r.stdout, "already invalid") {
+				t.Errorf("stdout = %q, called a refused mint already invalid", r.stdout)
+			}
+			credentialAndMetaKept(t)
+		})
+	}
+}
+
+// A scoped credential may be refused deleting itself; once the user revokes
+// it in C1.ai, its mint 401s and a rerun removes it.
+func TestLogoutGuidesAScopedCredentialThatCannotRevokeItself(t *testing.T) {
+	p0Clear(t)
+	stubLogoutServer(t, 200, livePC1, 403)
+	t.Setenv("C1I_URL", p0TestBase)
+	p0Store(t, "cid", "secret", &keychain.Meta{ClientID: "cid", ID: "pc-1", Kind: keychain.MetaKindPersonalClient})
+
+	r := runCLI(t, nil, nil, "auth", "logout")
+	if r.exit != exitAuth {
+		t.Fatalf("exit = %d, want %d (err %v)", r.exit, exitAuth, r.err)
+	}
+	if !strings.Contains(r.stderr, "scoped credential may be unable to revoke itself") || !strings.Contains(r.stderr, "pc-1") {
+		t.Errorf("stderr = %q, want the scoped-credential guidance", r.stderr)
+	}
+	credentialAndMetaKept(t)
+
+	stubTokenRejected(t, http.StatusUnauthorized)
+	r = runCLI(t, nil, nil, "auth", "logout")
+	if r.exit != 0 {
+		t.Fatalf("rerun exit = %d, want 0 (err %v)", r.exit, r.err)
+	}
+	if !strings.Contains(r.stdout, "already invalid") {
+		t.Errorf("rerun stdout = %q, want the already-invalid note", r.stdout)
+	}
+	credentialAndMetaRemoved(t)
 }
 
 // Only the unusable alias file goes: the alias's metadata (and any keyring
