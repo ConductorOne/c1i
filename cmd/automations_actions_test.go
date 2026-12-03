@@ -85,6 +85,9 @@ func TestAutomationsExecuteWait(t *testing.T) {
 		if r.exit != exitServer || r.errorObject(t)["applied"] != true {
 			t.Errorf("exit %d stderr %s, want 6 and applied:true", r.exit, r.stderr)
 		}
+		if r.err == nil || !strings.Contains(r.err.Error(), "executions list --automation-id a-1") {
+			t.Errorf("err = %v, want the executions list --automation-id hint", r.err)
+		}
 		if got := s.requests(); len(got) != 1 {
 			t.Errorf("requests = %+v, want only the POST", got)
 		}

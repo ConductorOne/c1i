@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -50,11 +49,7 @@ func TestExecutionRowCompletedAtIsNullNotEmptyString(t *testing.T) {
 // The search route wraps each item in "automationExecution"; every field must
 // survive the unwrap, and --state/--template-id must still filter.
 func TestAutomationsExecutionsListUnwrapsSearchItems(t *testing.T) {
-	item := func(id, tmpl, state string) string {
-		return fmt.Sprintf(`{"automationExecution":{"id":%q,"automationTemplateId":%q,"state":%q,`+
-			`"createdAt":"2026-01-01T00:00:00Z","completedAt":"2026-01-01T00:01:00Z","duration":"60s","isDraft":true},`+
-			`"automationPath":""}`, id, tmpl, state)
-	}
+	item := executionSearchItemJSON
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || r.URL.Path != "/api/v1/search/automation_executions" {
 			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
@@ -104,106 +99,55 @@ func TestAutomationsExecutionsListUnwrapsSearchItems(t *testing.T) {
 	}
 }
 
-// --automation-id is an alias for --template-id and applies the same filter.
+// executionSearchItemJSON is one search_automation_executions list item.
+func executionSearchItemJSON(id, tmpl, state string) string {
+	return fmt.Sprintf(`{"automationExecution":{"id":%q,"automationTemplateId":%q,"state":%q,`+
+		`"createdAt":"2026-01-01T00:00:00Z","completedAt":"2026-01-01T00:01:00Z","duration":"60s","isDraft":true},`+
+		`"automationPath":""}`, id, tmpl, state)
+}
+
+// --automation-id and --template-id filter alike; both with different values
+// exits 2 before any request.
 func TestAutomationsExecutionsListAutomationIDAlias(t *testing.T) {
-	item := func(id, tmpl, state string) string {
-		return fmt.Sprintf(`{"automationExecution":{"id":%q,"automationTemplateId":%q,"state":%q,`+
-			`"createdAt":"2026-01-01T00:00:00Z","completedAt":"2026-01-01T00:01:00Z","duration":"60s","isDraft":false}}`,
-			id, tmpl, state)
+	page := fmt.Sprintf(`{"list":[%s,%s],"nextPageToken":""}`,
+		executionSearchItemJSON("e1", "auto1", "AUTOMATION_EXECUTION_STATE_DONE"),
+		executionSearchItemJSON("e2", "auto2", "AUTOMATION_EXECUTION_STATE_DONE"))
+	cases := []struct {
+		name  string
+		flags []string
+		exit  int
+	}{
+		{"template-id only", []string{"--template-id", "auto1"}, 0},
+		{"automation-id only", []string{"--automation-id", "auto1"}, 0},
+		{"both same value", []string{"--template-id", "auto1", "--automation-id", "auto1"}, 0},
+		{"both different values", []string{"--template-id", "auto1", "--automation-id", "auto2"}, exitUsage},
 	}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = fmt.Fprintf(w, `{"list":[%s,%s],"nextPageToken":""}`,
-			item("e1", "auto1", "AUTOMATION_EXECUTION_STATE_DONE"),
-			item("e2", "auto2", "AUTOMATION_EXECUTION_STATE_DONE"))
-	}))
-	defer srv.Close()
-
-	orig := newListClient
-	newListClient = func(_ *cobra.Command, _ string) (*client.Client, error) {
-		return client.NewForTesting(srv.URL, srv.Client()), nil
-	}
-	t.Cleanup(func() { newListClient = orig })
-	t.Setenv("C1I_URL", "https://example.invalid")
-
-	resetCmdFlags(t, automationsExecutionsListCmd)
-	if err := automationsExecutionsListCmd.Flags().Set("automation-id", "auto1"); err != nil {
-		t.Fatal(err)
-	}
-	var out strings.Builder
-	restoreCmdWriters(t)
-	automationsExecutionsListCmd.SetOut(&out)
-	automationsExecutionsListCmd.SetContext(context.Background())
-	if err := automationsExecutionsListCmd.RunE(automationsExecutionsListCmd, nil); err != nil {
-		t.Fatalf("RunE: %v", err)
-	}
-	rows := decodeNDJSONRows(t, out.String())
-	if len(rows) != 1 || rows[0]["id"] != "e1" {
-		t.Fatalf("rows = %v, want only e1", rows)
-	}
-}
-
-// --template-id and --automation-id set to different values is a usage error (exit 2).
-func TestAutomationsExecutionsListConflictingIDs(t *testing.T) {
-	t.Setenv("C1I_URL", "https://example.invalid")
-
-	resetCmdFlags(t, automationsExecutionsListCmd)
-	if err := automationsExecutionsListCmd.Flags().Set("template-id", "tid1"); err != nil {
-		t.Fatal(err)
-	}
-	if err := automationsExecutionsListCmd.Flags().Set("automation-id", "tid2"); err != nil {
-		t.Fatal(err)
-	}
-	restoreCmdWriters(t)
-	automationsExecutionsListCmd.SetContext(context.Background())
-	err := automationsExecutionsListCmd.RunE(automationsExecutionsListCmd, nil)
-	if err == nil {
-		t.Fatal("expected error, got nil")
-	}
-	var ue *usageError
-	if !errors.As(err, &ue) {
-		t.Errorf("got %T (%v), want *usageError", err, err)
-	}
-}
-
-// --template-id and --automation-id set to the same value is not a conflict.
-func TestAutomationsExecutionsListSameIDsNoConflict(t *testing.T) {
-	item := func(id, tmpl, state string) string {
-		return fmt.Sprintf(`{"automationExecution":{"id":%q,"automationTemplateId":%q,"state":%q,`+
-			`"createdAt":"2026-01-01T00:00:00Z","completedAt":"","duration":"","isDraft":false}}`,
-			id, tmpl, state)
-	}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = fmt.Fprintf(w, `{"list":[%s],"nextPageToken":""}`,
-			item("e1", "auto1", "AUTOMATION_EXECUTION_STATE_DONE"))
-	}))
-	defer srv.Close()
-
-	orig := newListClient
-	newListClient = func(_ *cobra.Command, _ string) (*client.Client, error) {
-		return client.NewForTesting(srv.URL, srv.Client()), nil
-	}
-	t.Cleanup(func() { newListClient = orig })
-	t.Setenv("C1I_URL", "https://example.invalid")
-
-	resetCmdFlags(t, automationsExecutionsListCmd)
-	if err := automationsExecutionsListCmd.Flags().Set("template-id", "auto1"); err != nil {
-		t.Fatal(err)
-	}
-	if err := automationsExecutionsListCmd.Flags().Set("automation-id", "auto1"); err != nil {
-		t.Fatal(err)
-	}
-	var out strings.Builder
-	restoreCmdWriters(t)
-	automationsExecutionsListCmd.SetOut(&out)
-	automationsExecutionsListCmd.SetContext(context.Background())
-	if err := automationsExecutionsListCmd.RunE(automationsExecutionsListCmd, nil); err != nil {
-		t.Fatalf("RunE: %v", err)
-	}
-	rows := decodeNDJSONRows(t, out.String())
-	if len(rows) != 1 || rows[0]["id"] != "e1" {
-		t.Fatalf("rows = %v, want only e1", rows)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("C1I_URL", mutTestURL)
+			srv := newMutServer(t, fixedReply(200, page))
+			args := append([]string{"automations", "executions", "list"}, tc.flags...)
+			res := runListCLI(t, srv.srv, args...)
+			if res.exit != tc.exit {
+				t.Fatalf("exit = %d, err = %v; want %d", res.exit, res.err, tc.exit)
+			}
+			if tc.exit != 0 {
+				if got := srv.requests(); len(got) != 0 {
+					t.Errorf("requests sent: %v, want none", got)
+				}
+				if res.stdout != "" {
+					t.Errorf("stdout = %q, want nothing written", res.stdout)
+				}
+				return
+			}
+			if got := srv.requests(); len(got) != 1 {
+				t.Errorf("requests sent: %v, want 1", got)
+			}
+			rows := decodeNDJSONRows(t, res.stdout)
+			if len(rows) != 1 || rows[0]["id"] != "e1" {
+				t.Fatalf("rows = %v, want only e1", rows)
+			}
+		})
 	}
 }
 
