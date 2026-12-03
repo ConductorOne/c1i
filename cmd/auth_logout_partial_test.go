@@ -397,3 +397,22 @@ func TestRemoveUnusableAliasesKeepsTheAliasMetadata(t *testing.T) {
 		t.Errorf("alias meta = %+v (%v), want it kept", m, err)
 	}
 }
+
+// C1I_CLIENT_ID alone is not a usable credential, so the stored copy is the
+// only one that can reach the client: revoke it rather than orphan it.
+func TestLogoutRevokesWhenOnlyTheEnvClientIDIsSet(t *testing.T) {
+	p0Clear(t)
+	deletes := stubLogoutServer(t, 200, livePC1, 200)
+	t.Setenv("C1I_URL", p0TestBase)
+	p0Store(t, "cid", "secret", &keychain.Meta{ClientID: "cid", ID: "pc-1", Kind: keychain.MetaKindPersonalClient})
+	t.Setenv("C1I_CLIENT_ID", "cid")
+
+	r := runCLI(t, nil, nil, "auth", "logout")
+	if r.exit != 0 {
+		t.Fatalf("exit = %d, want 0 (err %v)", r.exit, r.err)
+	}
+	if *deletes != 1 || strings.Contains(r.stdout, "C1I_CLIENT_ID uses") {
+		t.Errorf("deletes = %d stdout = %q, want the client revoked", *deletes, r.stdout)
+	}
+	credentialAndMetaRemoved(t)
+}

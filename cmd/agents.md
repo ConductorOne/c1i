@@ -69,7 +69,7 @@ then log out. An expired or deleted credential (token request 400
 `invalid_client` or 401, or a call 401) is removed as already invalid, with a
 note. A personal client the credential cannot find (404) is kept and logout
 exits 4: check it in C1.ai. Logout does not revoke the client `C1I_CLIENT_ID`
-names; it removes the stored copy with a note. If the previous credential is
+names (with `C1I_CLIENT_SECRET` set); it removes the stored copy with a note. If the previous credential is
 in the OS keyring and the keyring fails before the new one is stored, login
 and rotate delete the new client and change nothing. `c1i auth status` reports
 the credential class and expiry. `C1I_REFUSE_FILE_CREDENTIAL=1` makes a

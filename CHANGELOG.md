@@ -115,6 +115,8 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   previous credential is in the OS keyring and the keyring fails before the new
   one is stored: a file copy would be shadowed by the keyring copy once it
   recovers. A host with no keyring at all stores to the file as before.
+- Logout, login and rotate treat `C1I_CLIENT_ID` as the credential in use only
+  when `C1I_CLIENT_SECRET` is set too.
 - `c1i mcp gateway` re-mints its bearer once when the gateway answers 401, so a
   long session survives the API token's TTL.
 

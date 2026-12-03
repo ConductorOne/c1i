@@ -83,6 +83,12 @@ func removeUnusableAliases(cmd *cobra.Command, baseURL string) {
 	}
 }
 
+// envUses reports whether the env credential is clientID. C1I_CLIENT_ID alone
+// is not usable, so then the stored copy is the only one that reaches it.
+func envUses(clientID string) bool {
+	return keychain.EnvCredentialsSet() && keychain.EnvClientID() == clientID
+}
+
 // firstStoredIdentity returns the first alias holding a credential.
 func firstStoredIdentity(baseURL string) (storedIdentity, bool, error) {
 	ids, err := storedIdentities(baseURL)
@@ -204,7 +210,7 @@ func revokeStoredCredentials(cmd *cobra.Command, baseURL string, identities []st
 			continue
 		}
 		seen[id.meta.ID] = true
-		if keychain.EnvClientID() == id.clientID {
+		if envUses(id.clientID) {
 			o.envKept = append(o.envKept, id.meta.ID)
 			continue
 		}

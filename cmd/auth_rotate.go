@@ -161,7 +161,7 @@ func notePreviousAlreadyRevoked(cmd *cobra.Command, previous storedIdentity) err
 // envUsesPrevious notes, and reports, that C1I_CLIENT_ID names the previous
 // credential: revoking it would break the env credential.
 func envUsesPrevious(cmd *cobra.Command, previous storedIdentity) (bool, error) {
-	if keychain.EnvClientID() != previous.clientID {
+	if !envUses(previous.clientID) {
 		return false, nil
 	}
 	if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Note: C1I_CLIENT_ID is the previous credential (client id %s), so c1i did not revoke it; it is still active in C1.ai.\n", printable(previous.clientID)); err != nil {

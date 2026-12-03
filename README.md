@@ -154,7 +154,7 @@ replaced; if the revoke fails, the old credential stays active and the command
 exits non-zero, naming it. A previous client already revoked is noted. One the
 approving user cannot find (`404`: deleted, or a different user approved) may
 still be active: login warns, and rotate exits `1`. Neither revokes the client
-`C1I_CLIENT_ID` names. If the previous
+`C1I_CLIENT_ID` names when `C1I_CLIENT_SECRET` is set too. If the previous
 credential is in the OS keyring and the keyring fails before the new one is
 stored, they delete the new client and change nothing: a file copy would be
 shadowed by the keyring copy. If `c1i auth logout` cannot revoke, it removes nothing
