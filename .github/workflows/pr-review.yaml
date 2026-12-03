@@ -1,0 +1,56 @@
+# Advisory LLM review via the org's shared reviewer. It never approves: it
+# posts a report, then a neutral comment or, on blocking findings, a
+# request-changes review. Not a required check.
+#
+# c1i's criteria are .claude/skills/ci-review.md, read from the PR's BASE
+# commit and only for PRs targeting main, so a PR cannot rewrite the rules it
+# is judged by -- but under pull_request it can still edit this file. Only a
+# required check or ruleset makes the review un-removable.
+name: PR review
+
+on:
+  pull_request:
+    # No ready_for_review: it re-reviews an unchanged SHA.
+    types: [opened, reopened, synchronize]
+
+# The callee's permissions cannot exceed these.
+permissions:
+  actions: read
+  contents: read
+  issues: write
+  pull-requests: write
+
+jobs:
+  # A missing key (fork PRs, or the org secret scoped away) is a notice and a
+  # skip, not a red check nobody can fix. The value is only tested for
+  # emptiness, never echoed.
+  key:
+    runs-on: ubuntu-latest
+    permissions: {}
+    outputs:
+      present: ${{ steps.probe.outputs.present }}
+    steps:
+      - id: probe
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          if [ -n "$ANTHROPIC_API_KEY" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=PR review skipped::ANTHROPIC_API_KEY is not available to this run, so the LLM review did not run. This is a skip, not a pass."
+          fi
+
+  review:
+    needs: key
+    if: >-
+      needs.key.outputs.present == 'true' &&
+      !startsWith(github.head_ref, 'dependabot/')
+    # Pinned by SHA: a review whose behaviour can change between two runs of
+    # the same PR is not a control. Bump with the other pins (CLAUDE.md,
+    # Dependency scan).
+    uses: ConductorOne/github-workflows/.github/workflows/general-pr-review.yaml@57082aafd78e29ca0bf0494b170143b1805eee5e # v4.5.4
+    # One named secret, never `inherit`: the release signing secrets must not
+    # reach a model.
+    secrets:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
