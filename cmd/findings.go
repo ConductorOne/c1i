@@ -34,7 +34,24 @@ var findingsSearchCmd = &cobra.Command{
 The object may contain query, severities, states, findingTypes, appIds, target
 IDs, sourceKinds, refs, assigneeIdentityUserIds, and the other public search
 filters. A missing --body-file searches all accessible findings. Paging belongs
-to --page-size and --page-token; a pageToken or pageSize in the file is refused.`,
+to --page-size, --page-token, and --limit; a pageToken or pageSize in the file
+is refused.`,
+	RunE: func(cmd *cobra.Command, _ []string) error {
+		body, err := readOptionalJSONObject(cmd, "body-file")
+		if err != nil {
+			return err
+		}
+		return postBodyList(cmd, "/api/v1/findings/search", body, findingRow, "id")
+	},
+}
+
+// findingsListCmd is a hidden alias for findingsSearchCmd. Users who type
+// "findings list" by analogy with other resource groups reach the search
+// endpoint instead of an unhelpful "unknown command" error.
+var findingsListCmd = &cobra.Command{
+	Use:    "list",
+	Hidden: true,
+	Short:  "Hidden alias for 'findings search'; use 'findings search'",
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		body, err := readOptionalJSONObject(cmd, "body-file")
 		if err != nil {
@@ -354,19 +371,20 @@ func findingType(item map[string]any) any {
 }
 
 func init() {
-	for _, command := range []*cobra.Command{findingsSearchCmd, findingsCreateCmd, findingsStateCmd, findingsAssigneeCmd, findingsBulkStateCmd, findingsBulkCreateTasksCmd, findingsAuditsSearchCmd, findingsShadowMCPOccurrencesSearchCmd} {
+	for _, command := range []*cobra.Command{findingsSearchCmd, findingsListCmd, findingsCreateCmd, findingsStateCmd, findingsAssigneeCmd, findingsBulkStateCmd, findingsBulkCreateTasksCmd, findingsAuditsSearchCmd, findingsShadowMCPOccurrencesSearchCmd} {
 		command.Flags().String("body-file", "", "JSON request object file (or \"-\" for stdin)")
 	}
 	for _, command := range []*cobra.Command{findingsCreateCmd, findingsStateCmd, findingsAssigneeCmd, findingsBulkStateCmd, findingsBulkCreateTasksCmd, findingsShadowMCPOccurrencesSearchCmd} {
 		annotateRequired(command, "body-file")
 	}
-	for _, command := range []*cobra.Command{findingsSearchCmd, findingsAuditsSearchCmd, findingsShadowMCPOccurrencesSearchCmd} {
+	for _, command := range []*cobra.Command{findingsSearchCmd, findingsListCmd, findingsAuditsSearchCmd, findingsShadowMCPOccurrencesSearchCmd} {
 		ownBodyKeys(command, "body-file", pagingBodyKeys)
 	}
 	for _, command := range []*cobra.Command{findingsStateCmd, findingsAssigneeCmd} {
 		ownBodyKeys(command, "body-file", argBodyKeys(0, "<finding-id>", "findingId", "finding_id"))
 	}
 	addPaginationFlags(findingsSearchCmd)
+	addPaginationFlags(findingsListCmd)
 	addPaginationFlags(findingsAuditsSearchCmd)
 	addPaginationFlags(findingsShadowMCPOccurrencesSearchCmd)
 	for _, command := range []*cobra.Command{findingsCreateCmd, findingsStateCmd, findingsAssigneeCmd, findingsCreateTaskCmd, findingsBulkStateCmd, findingsBulkCreateTasksCmd, findingsSettingsUpdateCmd} {
@@ -382,6 +400,6 @@ func init() {
 	findingsSettingsCmd.AddCommand(findingsSettingsShowCmd, findingsSettingsUpdateCmd, findingsSettingsEdgeCmd)
 	findingsAuditsCmd.AddCommand(findingsAuditsSearchCmd)
 	findingsShadowMCPOccurrencesCmd.AddCommand(findingsShadowMCPOccurrencesSearchCmd)
-	findingsCmd.AddCommand(findingsSearchCmd, findingsGetCmd, findingsCreateCmd, findingsStateCmd, findingsAssigneeCmd, findingsCreateTaskCmd, findingsBulkStateCmd, findingsBulkCreateTasksCmd, findingsRoutingRulesCmd, findingsTransformationRulesCmd, findingsSettingsCmd, findingsAuditsCmd, findingsShadowMCPOccurrencesCmd)
+	findingsCmd.AddCommand(findingsSearchCmd, findingsListCmd, findingsGetCmd, findingsCreateCmd, findingsStateCmd, findingsAssigneeCmd, findingsCreateTaskCmd, findingsBulkStateCmd, findingsBulkCreateTasksCmd, findingsRoutingRulesCmd, findingsTransformationRulesCmd, findingsSettingsCmd, findingsAuditsCmd, findingsShadowMCPOccurrencesCmd)
 	rootCmd.AddCommand(findingsCmd)
 }

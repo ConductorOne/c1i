@@ -420,6 +420,7 @@ var spellingExempt = map[string]string{
 	"connectors update --body-file":                             "sent verbatim; the owned id key is covered by findings state",
 	"findings assignee --body-file":                             "owned findingId key, same declaration as findings state",
 	"findings audits search --body-file":                        "owned paging keys, covered by role-mining suggestions users",
+	"findings list --body-file":                                 "hidden alias for findings search; owned paging keys, covered by role-mining suggestions users",
 	"findings bulk-create-tasks --body-file":                    "sent verbatim, no guard reads it",
 	"findings bulk-state --body-file":                           "sent verbatim, no guard reads it",
 	"findings create --body-file":                               "sent verbatim, no guard reads it",

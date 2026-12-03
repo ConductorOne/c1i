@@ -47,6 +47,12 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   back). It reads the rule list first (authenticated, even with `--dry-run`);
   a list that returns another page exits `6`, and a rule already at 999 blocks
   the shift. N is 1-999, the server's order range.
+- `findings list` is a hidden alias for `findings search`, accepting the same
+  `--body-file`, `--page-size`, `--page-token`, and `--limit` flags and routing
+  to the same search endpoint. Users who type `c1i findings list` following the
+  pattern of other resource groups now reach the search endpoint instead of an
+  unhelpful "unknown command" error. `findings search` remains the canonical
+  name and is the only one shown in `findings --help`.
 - `decoys list|get|search|create|update|rotate|delete` manages decoy
   credentials (honeytokens): `create` takes exactly one selector
   (`--user-client-credential-user-id`, `--access-token-subject-user-id`,
