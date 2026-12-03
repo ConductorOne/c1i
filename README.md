@@ -1729,9 +1729,8 @@ by CreateRevokeTasksV2") rather than running them.
 `automations execute` prints `{"executionId": "..."}`; `--context-file` is a
 JSON object sent as the execution's context. `--body-file` instead sends the
 full request verbatim (`{"context":{"context":{...}}}`); giving both exits
-`2`. `--wait` polls
-`automations executions get` until the execution ends, printing the id first and
-progress on stderr. An execution that ends in `AUTOMATION_EXECUTION_STATE_ERROR`
+`2`. `--wait` polls `automations executions get` until the execution ends,
+printing the id first and progress on stderr. An execution that ends in `AUTOMATION_EXECUTION_STATE_ERROR`
 or `_TERMINATE`, or is paused by the circuit breaker, exits `1` with an error
 naming the state and `applied: true` (the execution was started). A
 `--wait-timeout` (default 4m) also exits `1`, and the execution may still be

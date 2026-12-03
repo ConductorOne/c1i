@@ -33,9 +33,9 @@ with "automations executions terminate <execution-id>".
 
 --context-file is a JSON object sent as the execution's context (the request's
 context.context), the values the automation's steps read. --body-file is the
-full ExecuteAutomation request, sent verbatim like every other --body-file, so
-a context there goes under {"context":{"context":{...}}}. The two are
-mutually exclusive.
+full ExecuteAutomation request, sent verbatim, so a context there goes under
+{"context":{"context":{...}}}. The request has one field, context. The two
+flags are mutually exclusive.
 
 --wait polls "automations executions get" until the execution ends. The
 executionId is printed as soon as the execution is accepted; progress goes to
