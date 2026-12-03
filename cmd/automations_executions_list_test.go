@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -100,6 +101,109 @@ func TestAutomationsExecutionsListUnwrapsSearchItems(t *testing.T) {
 	}}
 	if !reflect.DeepEqual(rows, want) {
 		t.Errorf("rows = %v, want %v", rows, want)
+	}
+}
+
+// --automation-id is an alias for --template-id and applies the same filter.
+func TestAutomationsExecutionsListAutomationIDAlias(t *testing.T) {
+	item := func(id, tmpl, state string) string {
+		return fmt.Sprintf(`{"automationExecution":{"id":%q,"automationTemplateId":%q,"state":%q,`+
+			`"createdAt":"2026-01-01T00:00:00Z","completedAt":"2026-01-01T00:01:00Z","duration":"60s","isDraft":false}}`,
+			id, tmpl, state)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"list":[%s,%s],"nextPageToken":""}`,
+			item("e1", "auto1", "AUTOMATION_EXECUTION_STATE_DONE"),
+			item("e2", "auto2", "AUTOMATION_EXECUTION_STATE_DONE"))
+	}))
+	defer srv.Close()
+
+	orig := newListClient
+	newListClient = func(_ *cobra.Command, _ string) (*client.Client, error) {
+		return client.NewForTesting(srv.URL, srv.Client()), nil
+	}
+	t.Cleanup(func() { newListClient = orig })
+	t.Setenv("C1I_URL", "https://example.invalid")
+
+	resetCmdFlags(t, automationsExecutionsListCmd)
+	if err := automationsExecutionsListCmd.Flags().Set("automation-id", "auto1"); err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	restoreCmdWriters(t)
+	automationsExecutionsListCmd.SetOut(&out)
+	automationsExecutionsListCmd.SetContext(context.Background())
+	if err := automationsExecutionsListCmd.RunE(automationsExecutionsListCmd, nil); err != nil {
+		t.Fatalf("RunE: %v", err)
+	}
+	rows := decodeNDJSONRows(t, out.String())
+	if len(rows) != 1 || rows[0]["id"] != "e1" {
+		t.Fatalf("rows = %v, want only e1", rows)
+	}
+}
+
+// --template-id and --automation-id set to different values is a usage error (exit 2).
+func TestAutomationsExecutionsListConflictingIDs(t *testing.T) {
+	t.Setenv("C1I_URL", "https://example.invalid")
+
+	resetCmdFlags(t, automationsExecutionsListCmd)
+	if err := automationsExecutionsListCmd.Flags().Set("template-id", "tid1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := automationsExecutionsListCmd.Flags().Set("automation-id", "tid2"); err != nil {
+		t.Fatal(err)
+	}
+	restoreCmdWriters(t)
+	automationsExecutionsListCmd.SetContext(context.Background())
+	err := automationsExecutionsListCmd.RunE(automationsExecutionsListCmd, nil)
+	if err == nil {
+		t.Fatal("expected error, got nil")
+	}
+	var ue *usageError
+	if !errors.As(err, &ue) {
+		t.Errorf("got %T (%v), want *usageError", err, err)
+	}
+}
+
+// --template-id and --automation-id set to the same value is not a conflict.
+func TestAutomationsExecutionsListSameIDsNoConflict(t *testing.T) {
+	item := func(id, tmpl, state string) string {
+		return fmt.Sprintf(`{"automationExecution":{"id":%q,"automationTemplateId":%q,"state":%q,`+
+			`"createdAt":"2026-01-01T00:00:00Z","completedAt":"","duration":"","isDraft":false}}`,
+			id, tmpl, state)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"list":[%s],"nextPageToken":""}`,
+			item("e1", "auto1", "AUTOMATION_EXECUTION_STATE_DONE"))
+	}))
+	defer srv.Close()
+
+	orig := newListClient
+	newListClient = func(_ *cobra.Command, _ string) (*client.Client, error) {
+		return client.NewForTesting(srv.URL, srv.Client()), nil
+	}
+	t.Cleanup(func() { newListClient = orig })
+	t.Setenv("C1I_URL", "https://example.invalid")
+
+	resetCmdFlags(t, automationsExecutionsListCmd)
+	if err := automationsExecutionsListCmd.Flags().Set("template-id", "auto1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := automationsExecutionsListCmd.Flags().Set("automation-id", "auto1"); err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	restoreCmdWriters(t)
+	automationsExecutionsListCmd.SetOut(&out)
+	automationsExecutionsListCmd.SetContext(context.Background())
+	if err := automationsExecutionsListCmd.RunE(automationsExecutionsListCmd, nil); err != nil {
+		t.Fatalf("RunE: %v", err)
+	}
+	rows := decodeNDJSONRows(t, out.String())
+	if len(rows) != 1 || rows[0]["id"] != "e1" {
+		t.Fatalf("rows = %v, want only e1", rows)
 	}
 }
 

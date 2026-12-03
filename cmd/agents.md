@@ -1107,6 +1107,11 @@ resource with `--resource-id` likewise means you drop
   `--context-file`; the two flags are mutually exclusive.
   With `--wait`, an end state of ERROR or TERMINATE, or a circuit-breaker
   pause, exits `1` with `applied: true`; so does a timeout.
+  `automations executions list [--state STATE] [--automation-id ID]` streams
+  execution history; `--automation-id` and `--template-id` both filter by
+  automation ID (the API field is `automation_template_id`); they are
+  interchangeable, but supplying both with different values exits `2`. State
+  and ID filters are applied client-side.
   `automations executions get <execution-id>` reads one execution (`.state`);
   `executions terminate` prints `{}`, and the state becomes
   `AUTOMATION_EXECUTION_STATE_TERMINATE` shortly after. `automations
