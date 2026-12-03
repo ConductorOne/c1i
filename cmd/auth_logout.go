@@ -92,6 +92,11 @@ the stored credential.`,
 				return wrapOutputErr(err)
 			}
 		}
+		for _, id := range revoke.envKept {
+			if _, err := fmt.Fprintf(out, "Note: C1I_CLIENT_ID uses personal client %s, so c1i did not revoke it; it is still active in C1.ai.\n", printable(id)); err != nil {
+				return wrapOutputErr(err)
+			}
+		}
 		if revoke.provided {
 			notice(cmd, noticeInfo, "Warning: the stored credential was provided with --client-id; c1i cannot revoke it. Delete it under personal clients in C1.ai if needed", nil)
 		}

@@ -145,19 +145,13 @@ func lookupPersonalClient(ctx context.Context, c *client.Client, id, clientID st
 	return clientLive, resp.Client.ClientID == clientID, nil
 }
 
-// personalClientMatches is lookupPersonalClient for a caller that treats a
-// deleted and a missing client alike.
-func personalClientMatches(ctx context.Context, c *client.Client, id, clientID string) (exists, matches bool, err error) {
-	state, matches, err := lookupPersonalClient(ctx, c, id, clientID)
-	return state == clientLive, matches, err
-}
-
 // revokeOutcome is what revokeStoredCredentials did. err holds only failures
 // that leave the credential usable; one C1 no longer accepts is in invalid.
 type revokeOutcome struct {
 	revoked  []string
 	invalid  []string
 	failed   []string
+	envKept  []string // personal clients C1I_CLIENT_ID still uses
 	provided bool
 	// selfDeleteDenied: a credential was refused deleting itself, as a
 	// scoped one may be.
@@ -208,18 +202,28 @@ func revokeStoredCredentials(cmd *cobra.Command, baseURL string, identities []st
 			continue
 		}
 		seen[id.meta.ID] = true
+		if keychain.EnvClientID() == id.clientID {
+			o.envKept = append(o.envKept, id.meta.ID)
+			continue
+		}
 		c, berr := newCredentialClient(cmd, baseURL, id.clientID, id.clientSecret)
 		if berr != nil {
 			fail(id, berr)
 			continue
 		}
-		exists, ok, oerr := personalClientMatches(cmd.Context(), c, id.meta.ID, id.clientID)
+		state, ok, oerr := lookupPersonalClient(cmd.Context(), c, id.meta.ID, id.clientID)
 		if oerr != nil {
 			fail(id, fmt.Errorf("checking personal client %s: %w", printable(id.meta.ID), oerr))
 			continue
 		}
-		if !exists {
-			notice(cmd, noticeInfo, fmt.Sprintf("Warning: the recorded personal client %s was not found; assuming it is already revoked", printable(id.meta.ID)), nil)
+		switch state {
+		case clientDeleted:
+			notice(cmd, noticeInfo, fmt.Sprintf("Warning: the recorded personal client %s is deleted; assuming it is already revoked", printable(id.meta.ID)), nil)
+			continue
+		case clientNotFound:
+			// The token mint just succeeded, so the client is live: a 404
+			// says only that this credential cannot read it.
+			fail(id, &refNotFoundError{msg: fmt.Sprintf("personal client %s could not be found with this credential; check it under personal clients in C1.ai", printable(id.meta.ID))})
 			continue
 		}
 		if !ok {

@@ -160,7 +160,6 @@ func TestLogoutTreatsAGoneClientAsRevoked(t *testing.T) {
 		getStatus int
 		getBody   string
 	}{
-		{"404", 404, `{"code":5,"message":"not found"}`},
 		{"soft-deleted", 200, `{"client":{"id":"pc-1","clientId":"cid","deletedAt":"2026-01-01T00:00:00Z"}}`},
 	}
 	for _, tt := range tests {
@@ -183,6 +182,54 @@ func TestLogoutTreatsAGoneClientAsRevoked(t *testing.T) {
 			credentialAndMetaRemoved(t)
 		})
 	}
+}
+
+// The mint succeeded, so the client is live: a 404 on its own read means this
+// credential cannot see it, not that it is gone.
+func TestLogoutKeepsACredentialWhoseClientIsNotFound(t *testing.T) {
+	p0Clear(t)
+	deletes := stubLogoutServer(t, 404, `{"code":5,"message":"not found"}`, 200)
+	t.Setenv("C1I_URL", p0TestBase)
+	t.Setenv("C1I_MAX_RETRIES", "0")
+	p0Store(t, "cid", "secret", &keychain.Meta{ClientID: "cid", ID: "pc-1", Kind: keychain.MetaKindPersonalClient})
+
+	r := runCLI(t, nil, nil, "auth", "logout")
+	if r.exit != exitNotFound {
+		t.Fatalf("exit = %d, want %d (err %v)", r.exit, exitNotFound, r.err)
+	}
+	if *deletes != 0 {
+		t.Errorf("deletes = %d, want 0", *deletes)
+	}
+	for _, want := range []string{"could not be found with this credential", "pc-1", "C1.ai", "nothing was removed"} {
+		if !strings.Contains(r.stderr, want) {
+			t.Errorf("stderr = %q, want %q", r.stderr, want)
+		}
+	}
+	if strings.Contains(r.stdout+r.stderr, "already revoked") {
+		t.Errorf("output = %q %q, calls a live client revoked", r.stdout, r.stderr)
+	}
+	credentialAndMetaKept(t)
+}
+
+func TestLogoutKeepsTheClientTheEnvUses(t *testing.T) {
+	p0Clear(t)
+	deletes := stubLogoutServer(t, 200, livePC1, 200)
+	t.Setenv("C1I_URL", p0TestBase)
+	p0Store(t, "cid", "secret", &keychain.Meta{ClientID: "cid", ID: "pc-1", Kind: keychain.MetaKindPersonalClient})
+	t.Setenv("C1I_CLIENT_ID", "cid")
+	t.Setenv("C1I_CLIENT_SECRET", "secret")
+
+	r := runCLI(t, nil, nil, "auth", "logout")
+	if r.exit != 0 {
+		t.Fatalf("exit = %d, want 0 (err %v)", r.exit, r.err)
+	}
+	if *deletes != 0 {
+		t.Errorf("deletes = %d, revoked the client C1I_CLIENT_ID uses", *deletes)
+	}
+	if !strings.Contains(r.stdout, "C1I_CLIENT_ID uses personal client pc-1") {
+		t.Errorf("stdout = %q, want a note about the env credential", r.stdout)
+	}
+	credentialAndMetaRemoved(t)
 }
 
 // writeAliasFile writes raw as the file credential of the first alias key.

@@ -368,18 +368,18 @@ func TestLoginRefusesBeforeTheDeviceFlow(t *testing.T) {
 	}
 }
 
-func TestPersonalClientMatchesTreatsSoftDeleteAsGone(t *testing.T) {
+func TestLookupPersonalClientReportsASoftDelete(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"client":{"id":"pc-1","clientId":"cid","deletedAt":"2026-01-01T00:00:00Z"}}`))
 	}))
 	t.Cleanup(srv.Close)
 	c := client.NewForTesting(srv.URL, srv.Client(), globalClientOptions()...)
-	exists, matches, err := personalClientMatches(context.Background(), c, "pc-1", "cid")
+	state, matches, err := lookupPersonalClient(context.Background(), c, "pc-1", "cid")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if exists || matches {
-		t.Fatalf("exists=%v matches=%v, want a soft-deleted client treated as gone", exists, matches)
+	if state != clientDeleted || matches {
+		t.Fatalf("state=%v matches=%v, want a soft-deleted client reported as deleted", state, matches)
 	}
 }
 
