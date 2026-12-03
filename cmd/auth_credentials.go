@@ -37,14 +37,14 @@ func (s storedIdentity) metaMatches() bool {
 func storedIdentities(baseURL string) ([]storedIdentity, error) {
 	var out []storedIdentity
 	var firstErr error
-	for i, service := range config.KeychainServices(baseURL) {
+	for _, service := range config.KeychainServices(baseURL) {
 		id, sec, backend, err := keychain.LoadStored(service)
 		if err != nil {
 			// A readable store with no credential is normal; an unreachable
 			// keyring is not, and must not make logout claim there was nothing.
 			// An unusable alias file is not the credential in use, so it must
 			// not block acting on the primary one.
-			skip := errors.Is(err, keychain.ErrNoCredentials) || (i > 0 && errors.Is(err, keychain.ErrCorruptCredential))
+			skip := (errors.Is(err, keychain.ErrNoCredentials) && !errors.Is(err, keychain.ErrKeyringUnavailable)) || errors.Is(err, keychain.ErrCorruptCredential)
 			if !skip && firstErr == nil {
 				firstErr = err
 			}
@@ -70,7 +70,7 @@ func storedIdentities(baseURL string) ([]storedIdentity, error) {
 // Only the file goes: the alias's metadata may belong to a keyring entry that
 // is unreachable right now.
 func removeUnusableAliases(cmd *cobra.Command, baseURL string) {
-	for _, service := range config.KeychainServices(baseURL)[1:] {
+	for _, service := range config.KeychainServices(baseURL) {
 		_, _, _, err := keychain.LoadStored(service)
 		if !errors.Is(err, keychain.ErrCorruptCredential) {
 			continue
@@ -101,13 +101,16 @@ func firstStoredIdentity(baseURL string) (storedIdentity, bool, error) {
 // rememberCredential records non-secret metadata beside the stored credential.
 // It is best-effort: a credential that works is not thrown away because the
 // metadata file could not be written, but the user is told what is missing.
-func rememberCredential(cmd *cobra.Command, baseURL string, creds *login.Credentials, kind string) {
+func rememberCredential(cmd *cobra.Command, baseURL string, creds *login.Credentials, kind string, requestedExpiry ...string) {
 	m := keychain.Meta{
 		ClientID:    creds.ClientID,
 		ID:          creds.ID,
 		Kind:        kind,
 		Scopes:      creds.ScopedRoles,
 		ExpiresTime: creds.ExpiresTime,
+	}
+	if len(requestedExpiry) > 0 {
+		m.RequestedExpiry = requestedExpiry[0]
 	}
 	if kind == keychain.MetaKindPersonalClient {
 		m.CreatedAt = time.Now().UTC().Format(time.RFC3339)

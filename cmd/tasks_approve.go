@@ -23,7 +23,7 @@ not on stdout.
 
 If C1 requires step-up authentication for the step, a plain approve exits 1
 with the task's C1.ai URL. Complete the step-up there; C1 may apply the
-approval when you return. If the task is still open, re-run with
+approval when you return. If the task is still open, re-run with --policy-step-id set to the step and
 --step-up-transaction-id set to the step_up_txn value in the page URL.
 
 Prints the task as pretty JSON, unwrapped like "tasks get": the id is .id.

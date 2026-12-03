@@ -6,6 +6,16 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Upgrading from 0.12.0
+
+- Browser `auth login` credentials expire after 30 days by default. Re-run
+  `auth login` periodically, or pass `--no-expiry` for an offline install.
+- `auth logout`, `auth login`, and `auth rotate` revoke the c1i-created
+  personal client server-side, so a credential copied to another host stops
+  working when one host logs out or re-logs-in.
+- `tasks approve` on a step that requires step-up exits `1` instead of `2`;
+  scripts that branch on exit `2` must update.
+
 ### Added
 - `automations execute --body-file` sends the full ExecuteAutomation request
   verbatim; a context goes under `{"context":{"context":{...}}}`. The automation
@@ -81,8 +91,8 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   personal client.
 - `c1i auth login --expires` / `--no-expiry`; browser-login credentials expire
   after 30 days by default instead of never.
-- `c1i auth login` and `c1i auth rotate` print the issued credential's expiry,
-  or explicitly say that it does not expire, after storing it.
+- Browser `c1i auth login` and `c1i auth rotate` print the issued credential's
+  expiry, or explicitly say that it does not expire, after storing it.
 - `c1i auth status` reports the credential class (personal client or supplied
   credentials) and its expiry.
 - `C1I_REFUSE_FILE_CREDENTIAL=1` fails instead of storing a user credential in

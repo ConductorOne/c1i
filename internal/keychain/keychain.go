@@ -48,6 +48,15 @@ const (
 // errors.Is, so it wraps this sentinel.
 var ErrNoCredentials = errors.New("no credentials found")
 
+// ErrKeyringUnavailable marks LoadStored falling back from an OS keyring that
+// is currently unreachable. It is distinct from ErrNoCredentials: a credential
+// may exist in the keyring but be unreadable right now.
+var ErrKeyringUnavailable = errors.New("OS keyring is unavailable")
+
+// ErrInvalidRefuseFileCredential marks an unparsable
+// C1I_REFUSE_FILE_CREDENTIAL value. It is a usage error, not a generic failure.
+var ErrInvalidRefuseFileCredential = errors.New("invalid C1I_REFUSE_FILE_CREDENTIAL")
+
 // ErrCorruptCredential marks a credential file that was read but cannot be
 // used (unparseable or missing a field), as opposed to a store that cannot be
 // read at all.
@@ -147,11 +156,11 @@ func LoadStored(service string) (string, string, Backend, error) {
 	if fileErr != nil {
 		if unavailable && errors.Is(fileErr, ErrNoCredentials) {
 			return "", "", "", fmt.Errorf(
-				"no credentials found for %s in the file store, and the OS keyring is currently unavailable (%w; %w) — "+
+				"no credentials found for %s in the file store, and the OS keyring is currently unavailable (%w; %w; %w) — "+
 					"if a credential was saved to the keyring earlier, it is unreachable until the keyring is "+
 					"available again; running 'c1i auth login' now stores a new credential in the file store, "+
 					"not the keyring",
-				service, ErrNoCredentials, keyringErr)
+				service, ErrNoCredentials, ErrKeyringUnavailable, keyringErr)
 		}
 		return "", "", "", fileErr
 	}
@@ -209,7 +218,7 @@ func refuseFileCredential() (bool, error) {
 	}
 	b, err := envbool.Parse(v)
 	if err != nil {
-		return false, fmt.Errorf("%s: %w", envRefuseFileCredential, err)
+		return false, fmt.Errorf("%w: %v", ErrInvalidRefuseFileCredential, err)
 	}
 	return b, nil
 }

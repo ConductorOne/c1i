@@ -18,12 +18,13 @@ var ErrNoMeta = errors.New("no credential metadata")
 // credential's class and expiry, and `auth logout`/`auth rotate` name the
 // personal client to revoke without a live lookup.
 type Meta struct {
-	ClientID    string   `json:"clientId"`
-	ID          string   `json:"id,omitempty"`
-	Kind        string   `json:"kind,omitempty"`
-	Scopes      []string `json:"scopes,omitempty"`
-	ExpiresTime string   `json:"expiresTime,omitempty"`
-	CreatedAt   string   `json:"createdAt,omitempty"`
+	ClientID        string   `json:"clientId"`
+	ID              string   `json:"id,omitempty"`
+	Kind            string   `json:"kind,omitempty"`
+	Scopes          []string `json:"scopes,omitempty"`
+	ExpiresTime     string   `json:"expiresTime,omitempty"`
+	RequestedExpiry string   `json:"requestedExpiry,omitempty"`
+	CreatedAt       string   `json:"createdAt,omitempty"`
 }
 
 // MetaKind values. A browser login creates a personal client; --client-id

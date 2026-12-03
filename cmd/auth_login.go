@@ -357,7 +357,7 @@ func loginWithBrowser(cmd *cobra.Command, in *lineReader, baseURL string, scope 
 	if err != nil {
 		return leftover, browserGrant{}, err
 	}
-	if err := keepNewCredential(cmd, baseURL, deviceToken, opts, creds, ids, keyringOnly); err != nil {
+	if err := keepNewCredential(cmd, baseURL, deviceToken, opts, creds, ids, expires, keyringOnly); err != nil {
 		return leftover, browserGrant{}, err
 	}
 	reportScope(cmd, creds.ScopedRoles, named)
@@ -388,7 +388,7 @@ func reportCredentialExpiry(cmd *cobra.Command, creds *login.Credentials, reques
 
 // keepNewCredential checks a just-created credential and stores it. If either
 // fails, the credential is deleted so nothing unwanted is left behind.
-func keepNewCredential(cmd *cobra.Command, baseURL, accessToken string, opts []transport.Option, creds *login.Credentials, requested []string, keyringOnly bool) error {
+func keepNewCredential(cmd *cobra.Command, baseURL, accessToken string, opts []transport.Option, creds *login.Credentials, requested []string, expires string, keyringOnly bool) error {
 	c, introspect, problem := verifyCredential(cmd, baseURL, creds.ClientID, creds.ClientSecret)
 	switch {
 	case !scopeWithin(requested, creds.ScopedRoles):
@@ -400,7 +400,7 @@ func keepNewCredential(cmd *cobra.Command, baseURL, accessToken string, opts []t
 		problem = storeCredential(cmd, baseURL, creds.ClientID, creds.ClientSecret, keyringOnly)
 	}
 	if problem == nil {
-		rememberCredential(cmd, baseURL, creds, keychain.MetaKindPersonalClient)
+		rememberCredential(cmd, baseURL, creds, keychain.MetaKindPersonalClient, expires)
 		return nil
 	}
 	if errors.Is(problem, context.Canceled) {
@@ -439,7 +439,8 @@ func loginWithCredentials(cmd *cobra.Command, baseURL, clientID, clientSecret st
 	if err != nil {
 		notice(cmd, noticeInfo, fmt.Sprintf("Warning: could not read the stored credential (%v); continuing", err), nil)
 	}
-	if err := storeCredential(cmd, baseURL, clientID, clientSecret, false); err != nil {
+	keyringOnly := havePrevious && previousIdentity.backend == keychain.BackendKeyring
+	if err := storeCredential(cmd, baseURL, clientID, clientSecret, keyringOnly); err != nil {
 		return err
 	}
 	if havePrevious && (previousIdentity.clientID != clientID || previousIdentity.clientSecret != clientSecret) {

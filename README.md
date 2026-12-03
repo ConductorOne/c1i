@@ -85,6 +85,11 @@ c1i docs endpoints --filter task
 > register` exit `4` (unknown) or `2` (deleted) and run under `--dry-run`, so
 > a preview needs credentials; several raw reads refuse `--fields` with exit
 > `2`; and a checked `--*-file` field in both spellings is refused.
+>
+> **Upgrading from 0.12.0?** Browser credentials now expire after 30 days by
+> default; `auth login`, `auth logout`, and `auth rotate` also revoke the
+> managed personal client, and a step-up approval exits `1` instead of `2`. See "Upgrading from
+> 0.12.0" in [CHANGELOG.md](CHANGELOG.md).
 
 ## Authentication
 
@@ -146,8 +151,8 @@ that never expires (use it only for an offline install). Both apply only to
 browser login; a credential stored with `--client-id` has whatever lifetime it
 had in C1. A browser login records the new credential's id and expiry locally,
 so `c1i auth status` can report them and `c1i auth logout` can revoke it. After
-login or rotate, c1i prints the issued credential's expiry, or explicitly says
-that it does not expire.
+a browser login or rotate, c1i prints the issued credential's expiry, or
+explicitly says that it does not expire.
 A browser login over a personal client c1i created for the same URL revokes
 that client once the new credential is stored (`--keep-previous` keeps it); if
 that revoke fails, the login still succeeds and warns with the old client id.
@@ -600,14 +605,17 @@ U+200B) exits 2 on every create and update, before any request is sent.
 ### Durations
 
 Every duration flag (`--duration-grant`, `requests create grant --duration`,
-`tasks update-grant-duration --duration`, `--expires`, `--callback-timeout`, and
-the `settings ... update` lifetimes, intervals and timeouts)
+`tasks update-grant-duration --duration`, `service-principals credentials create
+--expires`, `--callback-timeout`, and the `settings ... update` lifetimes,
+intervals and timeouts)
 takes a whole-number Go (`8h`, `1h30m`) or protobuf (`3600s`) duration and sends
 it in seconds. There is no sign, no decimal and no `d` unit: `-1h`, `1.5h` and
 `7d` exit `2`, as does an empty value. `0s` is accepted by c1i and sent as is;
 whether the server takes it is its call (it stores it for `--duration-grant` and
 `tasks update-grant-duration`, and refuses it for `requests create grant`).
-Ranges beyond that are the server's too and are noted per flag.
+Ranges beyond that are the server's too and are noted per flag. `auth login`
+and `auth rotate --expires` are the exception: they accept day counts (`30d`),
+`none`/`never`/`no`, and a minimum of one minute; see Authentication.
 
 ### Update masks
 

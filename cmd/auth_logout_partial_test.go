@@ -309,6 +309,45 @@ func TestStoredIdentitiesFailsOnAnUnreadableStore(t *testing.T) {
 	}
 }
 
+func TestStoredIdentitiesFailsOnAnUnavailableKeyring(t *testing.T) {
+	p0Clear(t)
+	for _, service := range config.KeychainServices(p0TestBase) {
+		_, _ = keychain.DeleteFile(service)
+	}
+	keyring.MockInitWithError(keyring.ErrUnsupportedPlatform)
+	t.Cleanup(keyring.MockInit)
+	_, err := storedIdentities(p0TestBase)
+	if !errors.Is(err, keychain.ErrKeyringUnavailable) {
+		t.Fatalf("err = %v, want ErrKeyringUnavailable", err)
+	}
+}
+
+func TestStoredIdentitiesSkipsACorruptPrimary(t *testing.T) {
+	p0Clear(t)
+	services := config.KeychainServices(p0TestBase)
+	p, err := keychain.FilePath(services[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(`{"client_id":"x"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Remove(p) })
+
+	restoreCmdWriters(t)
+	authRotateCmd.SetErr(&bytes.Buffer{})
+	removeUnusableAliases(authRotateCmd, p0TestBase)
+	if _, ok, err := firstStoredIdentity(p0TestBase); err != nil || ok {
+		t.Fatalf("identity ok=%v err=%v, want no identity and no error", ok, err)
+	}
+	if _, err := os.Stat(p); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("corrupt primary still present (%v)", err)
+	}
+}
+
 // A 403, or a 400 other than invalid_client (a WAF, an IP allow-list,
 // invalid_scope), says nothing about whether the client is still live.
 func TestLogoutKeepsCredentialWhenTheMintIsRefusedOtherwise(t *testing.T) {

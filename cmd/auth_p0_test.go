@@ -231,6 +231,23 @@ func TestStatusShowsCredentialClassAndExpiry(t *testing.T) {
 	}
 }
 
+func TestStatusShowsRequestedExpiryWithoutTimestamp(t *testing.T) {
+	p0Clear(t)
+	srv := newMutServer(t, fixedReply(200, `{}`))
+	t.Setenv("C1I_URL", p0TestBase)
+	p0Store(t, "cid", "secret", &keychain.Meta{
+		ClientID: "cid", ID: "pc-1", Kind: keychain.MetaKindPersonalClient,
+		RequestedExpiry: "2592000s",
+	})
+	r := runMutationCLI(t, srv.srv, 0, nil, "auth", "status")
+	if r.err != nil || r.exit != 0 {
+		t.Fatalf("status: exit %d err %v", r.exit, r.err)
+	}
+	if !strings.Contains(r.stdout, "expiry requested (2592000s); server returned no timestamp") {
+		t.Errorf("stdout = %q, want requested-expiry wording", r.stdout)
+	}
+}
+
 func TestStatusIgnoresMetadataForAnotherCredential(t *testing.T) {
 	p0Clear(t)
 	srv := newMutServer(t, fixedReply(200, `{}`))
@@ -260,6 +277,16 @@ func TestRememberCredentialWritesMetadata(t *testing.T) {
 	}
 	if m.ID != "pc-1" || m.ClientID != "cid" || m.Kind != keychain.MetaKindPersonalClient || m.ExpiresTime != "2027-01-01T00:00:00Z" || m.CreatedAt == "" {
 		t.Fatalf("metadata = %+v", m)
+	}
+}
+
+func TestInvalidRefuseFileCredentialIsUsage(t *testing.T) {
+	p0Clear(t)
+	t.Setenv("C1I_URL", p0TestBase)
+	t.Setenv("C1I_REFUSE_FILE_CREDENTIAL", "maybe")
+	r := runCLI(t, nil, nil, "auth", "login", "--client-id", "id", "--client-secret", "secret")
+	if r.exit != exitUsage {
+		t.Fatalf("exit = %d (%v), want %d", r.exit, r.err, exitUsage)
 	}
 }
 

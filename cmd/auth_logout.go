@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/ConductorOne/c1i/internal/client"
@@ -42,7 +43,13 @@ the stored credential.`,
 		// identity and ignores env credentials.
 		identities, err := storedIdentities(baseURL)
 		if err != nil {
-			return fmt.Errorf("logout: %w", err)
+			// A keyring that is temporarily unavailable must not hide usable
+			// file-backed credentials, but it must still block a logout that
+			// has nothing else to act on.
+			if len(identities) == 0 || !errors.Is(err, keychain.ErrKeyringUnavailable) {
+				return fmt.Errorf("logout: %w", err)
+			}
+			notice(cmd, noticeInfo, "Warning: the OS keyring is unavailable; continuing with file-backed credentials", nil)
 		}
 		revoke := revokeStoredCredentials(cmd, baseURL, identities)
 		out := cmd.OutOrStdout()

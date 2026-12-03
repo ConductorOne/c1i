@@ -121,12 +121,14 @@ func TestApproveWithTransactionStillGuidesOnRefusal(t *testing.T) {
 func TestApproveTreatsARedirectAsPending(t *testing.T) {
 	t.Setenv("C1I_URL", mutTestURL)
 	srv, _, _ := newStepUpServer(t, stepUpRedirect)
-	r := runMutationCLI(t, srv, 0, nil, "tasks", "approve", stepUpTaskID, "--step-up-transaction-id", "txn-1")
+	r := runMutationCLI(t, srv, 0, nil, "tasks", "approve", stepUpTaskID, "--step-up-transaction-id", "txn-1", "--policy-step-id", stepUpStepID, "--comment", "please approve")
 	if r.exit != exitError {
 		t.Fatalf("exit = %d (%v), want %d", r.exit, r.err, exitError)
 	}
-	if !strings.Contains(r.stderr, "https://idp.example/authorize?tx=1") {
-		t.Errorf("stderr = %q, want the redirect URL", r.stderr)
+	for _, want := range []string{"https://idp.example/authorize?tx=1", "/task/" + stepUpTaskID, "--policy-step-id " + stepUpStepID, "--comment <same comment>"} {
+		if !strings.Contains(r.stderr, want) {
+			t.Errorf("stderr missing %q:\n%s", want, r.stderr)
+		}
 	}
 }
 

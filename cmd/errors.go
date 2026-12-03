@@ -89,7 +89,11 @@ func (e *stepUpRequiredError) Error() string {
 	}
 	retry += " --step-up-transaction-id <step_up_txn>"
 	if e.redirectURL != "" {
-		return fmt.Sprintf("this approval needs step-up authentication: complete it at %s; C1 may apply the approval when you return, and if the task is still open re-run '%s' with the transaction id from the page URL", printable(e.redirectURL), retry)
+		where := printable(e.redirectURL)
+		if e.taskURL != "" {
+			where += " (task: " + printable(e.taskURL) + ")"
+		}
+		return fmt.Sprintf("this approval needs step-up authentication: complete it at %s; C1 may apply the approval when you return, and if the task is still open re-run '%s' with the transaction id from the page URL", where, retry)
 	}
 	return fmt.Sprintf("this approval step requires step-up authentication: complete the step-up at %s; C1 may apply the approval when you return, and if the task is still open re-run '%s' with the transaction id from the page URL", where, retry)
 }
@@ -347,6 +351,9 @@ func exitCode(err error) int {
 	var stuckErr *stuckPaginationCursorError
 	if errors.As(err, &stuckErr) {
 		return exitServer
+	}
+	if errors.Is(err, keychain.ErrInvalidRefuseFileCredential) {
+		return exitUsage
 	}
 	var nonJSONErr *nonJSONResponseError
 	if errors.As(err, &nonJSONErr) || errors.Is(err, tokensource.ErrBadTokenResponse) {

@@ -91,7 +91,12 @@ func (a taskAction) runTaskAction(cmd *cobra.Command, args []string) error {
 				RedirectURL string `json:"redirectUrl"`
 			}
 			if json.Unmarshal(resp, &r) == nil && r.RedirectURL != "" {
-				return &stepUpRequiredError{taskID: taskID, redirectURL: r.RedirectURL, err: fmt.Errorf("C1 returned a step-up redirect; the approval was not confirmed")}
+				baseURL, _ := GetBaseURL()
+				return &stepUpRequiredError{
+					taskID: taskID, taskURL: taskWebURL(baseURL, taskData, taskID),
+					redirectURL: r.RedirectURL, policyStepID: resolvedStepID, comment: comment,
+					err: fmt.Errorf("C1 returned a step-up redirect; the approval was not confirmed"),
+				}
 			}
 			return nil
 		}))
