@@ -46,13 +46,16 @@ warning on stderr. With --paginate, a pageToken in the body (or page_token in
 sent as given. You supply the request method and body; use --dry-run before an
 intended non-GET REST write.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		path, _ := cmd.Flags().GetString("path")
+		if err := checkNoControl("--path", "", "path", path, false); err != nil {
+			return &usageError{fmt.Errorf("%w (path: %s)", err, redact.URL(path))}
+		}
 
 		baseURL, err := GetBaseURL()
 		if err != nil {
 			return err
 		}
 
-		path, _ := cmd.Flags().GetString("path")
 		// Without a leading slash, path gets concatenated straight onto
 		// baseURL (e.g. "https://host" + "api/v1/users" -> the host becomes
 		// "hostapi", not "host") and fails as a DNS lookup error that never

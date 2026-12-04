@@ -38,6 +38,7 @@ For raw API exploration, also with no authentication required:
   c1i docs search "access reviews"     Search documentation by keyword
   c1i docs endpoints --filter task      List API endpoints matching a pattern
   c1i docs endpoint /api/v1/tasks/{id}  Show full request/response schema
+  c1i docs schema AutomationStep        Show a named component schema
   c1i docs page product/admin/campaigns Fetch a documentation page`,
 	SilenceUsage:  true,
 	SilenceErrors: true,
