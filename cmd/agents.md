@@ -1128,8 +1128,8 @@ resource with `--resource-id` likewise means you drop
 - `automations create` takes `--display-name`, `--description`, `--enabled`,
   `--steps-file` (array, sent as `automationSteps`) and `--triggers-file` (array,
   sent as `triggers`). Each step needs a non-empty `stepName` and one step kind;
-  durations are Go/protobuf strings (`5s`, `2h`), not phrases such as
-  "30 minutes"; use `c1i docs schema AutomationStep` for the component schema.
+  durations are protobuf strings (`5s`, `7200s`); Go-style values such as `2h`
+  are rejected. Use `c1i docs schema AutomationStep` for the component schema.
   `--body-file` sends the full request and excludes every other flag. An
   enabled creation with no steps exits `2` instead of reaching the server's
   500 "steps cannot be nil". It prints the automation unwrapped (`jq -er .id`).

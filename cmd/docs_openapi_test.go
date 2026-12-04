@@ -422,6 +422,17 @@ components:
       properties:
         fromSuffix:
           type: string
+    c1.api.automations.v1.CreateAutomationRequest:
+      type: object
+      properties:
+        displayName:
+          type: string
+    c1.api.app.v1.CreateAutomationRequestInput:
+      type: object
+      x-speakeasy-name-override: CreateAutomationRequest
+      properties:
+        automation:
+          type: string
     c1.api.dup.v1.Dup:
       type: object
     c1.api.other.v1.Dup:
@@ -472,7 +483,17 @@ func TestDocsSchemaResolvesComponent(t *testing.T) {
 		t.Errorf("AutomationStep output = %s, want the short-name match", got)
 	}
 
-	// A unique x-speakeasy-name-override outranks a shared dot-suffix.
+	// A unique dot-suffix outranks an unrelated SDK alias.
+	got, err = runDocsSchema(t, "CreateAutomationRequest")
+	if err != nil {
+		t.Fatalf("CreateAutomationRequest: RunE: %v", err)
+	}
+	if !strings.Contains(got, `"displayName"`) || strings.Contains(got, `"automation"`) {
+		t.Errorf("CreateAutomationRequest output = %s, want the exact suffix schema", got)
+	}
+
+	// A unique x-speakeasy-name-override still resolves when no unique suffix
+	// exists (Form has two suffix matches, one override).
 	got, err = runDocsSchema(t, "Form")
 	if err != nil {
 		t.Fatalf("Form: RunE: %v", err)

@@ -27,8 +27,8 @@ project.
 
 The token is not written to disk; a new one is minted on each invocation.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		if f := cmd.Flags().Lookup("fields"); f != nil && f.Changed {
-			return &usageError{errors.New("--fields does not apply to auth token; the token is printed raw for shell composition, or as an object with --json")}
+		if err := refuseMutationFields(cmd); err != nil {
+			return err
 		}
 		baseURL, err := GetBaseURL()
 		if err != nil {

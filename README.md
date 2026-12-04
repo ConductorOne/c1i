@@ -511,7 +511,7 @@ $ cat trace.log
   `requests create`) is the server's snapshot, not the outcome: re-read with
   `tasks get`. `mcp tools|prompts|resources approve` print one compact JSON line per id.
 - **`api`** outputs pretty-printed JSON. With `--paginate`, outputs NDJSON (one list item per line). A `200` whose body is not JSON is an error (exit `6`), not a silent pass-through — a `--path` that escapes the API prefix can reach the web app and return HTML. An empty body still succeeds, since some endpoints answer a write with nothing.
-- **`docs`** commands output NDJSON (`search`, `endpoints`), pretty JSON (`endpoint`), YAML (`openapi`), or plain text (`page`).
+- **`docs`** commands output NDJSON (`search`, `endpoints`), pretty JSON (`endpoint`, `schema`), YAML (`openapi`), or plain text (`page`).
 - List commands auto-paginate by default, except the single-request ones the
   agent guide names under Pagination: `apps routing-rules list`,
   `attribute-types list`, `bridges services`, `grants accounts`, `settings
@@ -1783,16 +1783,16 @@ top-level siblings.
 `automations create` takes the common fields as flags: `--steps-file` and
 `--triggers-file` are JSON arrays sent as `automationSteps` and `triggers`.
 Each step needs a non-empty `stepName` and exactly one step kind; durations are
-Go/protobuf strings such as `5s` or `2h`, not product-doc phrases such as
-"30 minutes". For example:
+protobuf duration strings such as `5s` or `7200s`; Go-style values such as
+`2h` are rejected. For example:
 `[{"stepName":"wait","waitForDuration":{"duration":"5s"}}]`. Use
 `c1i docs schema AutomationStep` for the component schema.
 `--body-file` sends a full CreateAutomationRequest verbatim (circuit breaker,
 drafts, `appId`, annotations) and excludes every other flag. It prints the
 automation unwrapped like `update`. Omitting `--enabled` leaves the server
-default, `false`. The API currently returns a 500 for creating an enabled
-automation with no steps; create it disabled, add steps, then enable it with
-`automations update --enabled`. An automation with no triggers runs only
+default, `false`. An enabled creation with no steps exits `2` before the
+request; the API would otherwise return a 500 "steps cannot be nil". Create it
+disabled, add steps, then enable it with `automations update --enabled`. An automation with no triggers runs only
 through `automations execute`, which also starts a disabled automation.
 
 `automations create|update` refuse a step naming `evaluateExpressions` or
@@ -3354,7 +3354,7 @@ c1i docs endpoints --filter task
 c1i docs endpoint /api/v1/search/tasks
 c1i docs endpoint /api/v1/search/tasks --method post
 
-# Show a named component schema with its $refs resolved
+# Show a named component schema with local $refs expanded where reachable
 c1i docs schema AutomationStep
 
 # Dump the raw OpenAPI spec
@@ -3380,7 +3380,7 @@ paths and aliases. `-o/--output` writes to a file.
 
 `docs endpoint --method get|post|put|patch|delete` (case-insensitive) scopes the schema to one HTTP method instead of every method the path defines, keeping the path's shared parameters and other path-level metadata. An unknown value exits `2` and lists the accepted methods; a supported method the path doesn't define exits `2` and lists the methods it does define.
 
-`docs schema <component-name>` resolves one `components/schemas` object, such as
+`docs schema <component-name>` shows one `components/schemas` object, such as
 `AutomationStep`, with local `$refs` expanded where the resolver reaches them
 (repeated refs may remain pointers because of the cycle/depth guard). The name
 may be bare, prefixed with `components/schemas/`, or a
@@ -3399,7 +3399,7 @@ slash, or the full URL.
 `docs skill` is kept as an alias of `docs agents` for backward compatibility;
 both print identical output.
 
-`~/.c1i/cache/` belongs to c1i: when `docs openapi`, `docs endpoints` or `docs endpoint` refreshes the spec, any file there that the running version doesn't use (such as one left by an older release) is deleted. Don't keep your own files in it.
+`~/.c1i/cache/` belongs to c1i: when `docs openapi`, `docs endpoints`, `docs endpoint` or `docs schema` refreshes the spec, any file there that the running version doesn't use (such as one left by an older release) is deleted. Don't keep your own files in it.
 
 ## Shell Completion
 

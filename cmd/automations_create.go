@@ -17,9 +17,10 @@ var automationsCreateCmd = &cobra.Command{
 array sent as triggers. Each step requires a non-empty stepName and exactly one
 step kind, for example:
   [{"stepName":"wait","waitForDuration":{"duration":"5s"}}]
-Durations are Go/protobuf strings ("5s", "2h"), not product-doc phrases such as
-"30 minutes". Use "c1i docs schema AutomationStep" for the component schema and
-"c1i docs endpoint /api/v1/automations" for the endpoint schemas. An automation
+Durations are protobuf duration strings ("5s", "7200s"); Go-style values such
+as "2h" are rejected. Use "c1i docs schema AutomationStep" for the component
+schema and "c1i docs endpoint /api/v1/automations" for the endpoint schemas.
+An automation
 with no triggers runs only through "automations execute". A step naming
 evaluateExpressions or createRevokeTasks (either spelling, here or in
 --body-file) exits 2 before anything is sent (a JSON "null" value means
@@ -136,7 +137,7 @@ func init() {
 	f.String("display-name", "", "Display name ("+displayNameRule+") (required unless --body-file)")
 	f.String("description", "", "Description")
 	f.Bool("enabled", false, "Create enabled (--enabled) or disabled (--enabled=false); omit to send neither")
-	f.String("steps-file", "", "JSON array of AutomationStep objects, sent as automationSteps (each needs stepName; durations are Go strings such as 5s; file, or \"-\" for stdin)")
+	f.String("steps-file", "", "JSON array of AutomationStep objects, sent as automationSteps (each needs stepName; durations are protobuf strings such as 5s, not 2h; file, or \"-\" for stdin)")
 	f.String("triggers-file", "", "JSON array of AutomationTrigger objects, sent as triggers (file, or \"-\" for stdin)")
 	allowEmpty(automationsCreateCmd, emptyIsOmitted, "description", "steps-file", "triggers-file")
 	f.String("body-file", "", "Full CreateAutomationRequest JSON body, verbatim (file, or \"-\" for stdin); mutually exclusive with the flags above")

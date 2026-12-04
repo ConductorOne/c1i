@@ -17,8 +17,8 @@ var authStatusCmd = &cobra.Command{
 
 Prints text, not JSON: the tenant, the credential source, and the credential
 class/expiry when metadata is available. It has no --json or --verbose flag;
-use "auth whoami --json" or "auth whoami --verbose" for identity and its
-roles/permissions arrays.`,
+use "auth whoami" (JSON by default) for the identity summary, or
+"auth whoami --verbose" for the full roles/permissions arrays.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		baseURL, err := GetBaseURL()
 		if err != nil {

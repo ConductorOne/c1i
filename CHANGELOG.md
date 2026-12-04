@@ -19,8 +19,8 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 - `docs schema <component-name>` prints a `components/schemas` object from the
   public OpenAPI spec, accepting the bare name, `components/schemas/...`, or
-  `#/components/schemas/...` and preferring a unique
-  `x-speakeasy-name-override` over a dot-suffix. It expands local `$refs` where
+  `#/components/schemas/...` and preferring a unique dot-suffix, then a unique
+  `x-speakeasy-name-override`. It expands local `$refs` where
   the resolver reaches them; repeated refs may remain pointers. It closes the
   gap where a POST request body names a component schema by `$ref`; for example,
   `docs schema AutomationStep`.

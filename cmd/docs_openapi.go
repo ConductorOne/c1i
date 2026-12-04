@@ -153,17 +153,12 @@ Examples:
   c1i docs endpoint /api/v1/auth/introspect`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		data, err := fetchOpenAPISpec(cmd)
+		spec, err := loadOpenAPISpec(cmd)
 		if err != nil {
 			return err
 		}
 
 		target := args[0]
-
-		var spec map[string]any
-		if err := yaml.Unmarshal(data, &spec); err != nil {
-			return fmt.Errorf("failed to parse OpenAPI spec: %w", err)
-		}
 
 		paths, ok := spec["paths"].(map[string]any)
 		if !ok {
@@ -217,14 +212,9 @@ Examples:
   c1i docs schema AutomationStep --fields properties`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		data, err := fetchOpenAPISpec(cmd)
+		spec, err := loadOpenAPISpec(cmd)
 		if err != nil {
 			return err
-		}
-
-		var spec map[string]any
-		if err := yaml.Unmarshal(data, &spec); err != nil {
-			return fmt.Errorf("failed to parse OpenAPI spec: %w", err)
 		}
 
 		ref, candidates, ok := componentSchemaRef(spec, args[0])
@@ -246,8 +236,8 @@ Examples:
 // componentSchemaRef normalizes the accepted spellings to a local ref. The
 // public spec keys most components by their fully-qualified message name (for
 // example c1.api.automations.v1.AutomationStep); a bare name resolves to a
-// unique x-speakeasy-name-override first, then a unique dot-suffix. candidates
-// is non-empty only when the name was ambiguous.
+// unique dot-suffix first, otherwise a unique x-speakeasy-name-override.
+// candidates is non-empty only when the name was ambiguous.
 func componentSchemaRef(spec map[string]any, target string) (ref string, candidates []string, ok bool) {
 	name := strings.TrimPrefix(target, "#/")
 	name = strings.TrimPrefix(name, "components/schemas/")
@@ -282,12 +272,12 @@ func componentSchemaRef(spec map[string]any, target string) (ref string, candida
 		}
 	}
 	switch {
+	case len(suffixes) == 1:
+		return "#/components/schemas/" + suffixes[0], nil, true
 	case len(overrides) == 1:
 		return "#/components/schemas/" + overrides[0], nil, true
 	case len(overrides) > 1:
 		return "", overrides, false
-	case len(suffixes) == 1:
-		return "#/components/schemas/" + suffixes[0], nil, true
 	case len(suffixes) > 1:
 		return "", suffixes, false
 	default:
@@ -345,6 +335,18 @@ func init() {
 	docsCmd.AddCommand(docsEndpointsCmd)
 	docsCmd.AddCommand(docsEndpointCmd)
 	docsCmd.AddCommand(docsSchemaCmd)
+}
+
+func loadOpenAPISpec(cmd *cobra.Command) (map[string]any, error) {
+	data, err := fetchOpenAPISpec(cmd)
+	if err != nil {
+		return nil, err
+	}
+	var spec map[string]any
+	if err := yaml.Unmarshal(data, &spec); err != nil {
+		return nil, fmt.Errorf("failed to parse OpenAPI spec: %w", err)
+	}
+	return spec, nil
 }
 
 func fetchOpenAPISpec(cmd *cobra.Command) ([]byte, error) {
