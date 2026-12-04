@@ -201,9 +201,10 @@ logout`/`auth rotate` warn instead of deleting it.
   it; it stays active in C1.ai. A c1i-managed client is revoked.
 
 `c1i auth token` prints just the access token, newline-terminated, so it
-composes into `curl -H "Authorization: Bearer $(c1i auth token)" ...`. `auth
-token` and `mcp gateway` mint a new token per invocation and never write it to
-disk.
+composes into `curl -H "Authorization: Bearer $(c1i auth token)" ...`. `--json`
+also prints the token type and absolute expiry. `--fields` is rejected because
+the default output is a raw token, not a JSON object to project. `auth token`
+and `mcp gateway` mint a new token per invocation and never write it to disk.
 
 ### Credential sources
 
@@ -762,7 +763,7 @@ APP_ID=$(c1i apps create --display-name "Example" | jq -er .id)
     `functions usage` do the same, since their filters run after the fetch.
 - Missing fields are silently omitted, so requesting a superset is safe.
 - Also settable via `C1I_FIELDS`. Applies to read output — list commands, `api`,
-  single-object `get` commands, and `docs endpoint`. Mutation output is never projected, so a
+  single-object `get` commands, `docs endpoint`, and `docs schema`. Mutation output is never projected, so a
   session-wide `C1I_FIELDS` is ignored there. The raw reads `findings settings
   show`, `findings settings edge show`, `settings ai-governance
   tenant-defaults` and `mcp gateway call` are not projected either: an explicit
@@ -1781,6 +1782,11 @@ top-level siblings.
 
 `automations create` takes the common fields as flags: `--steps-file` and
 `--triggers-file` are JSON arrays sent as `automationSteps` and `triggers`.
+Each step needs a non-empty `stepName` and exactly one step kind; durations are
+Go/protobuf strings such as `5s` or `2h`, not product-doc phrases such as
+"30 minutes". For example:
+`[{"stepName":"wait","waitForDuration":{"duration":"5s"}}]`. Use
+`c1i docs schema AutomationStep` for the component schema.
 `--body-file` sends a full CreateAutomationRequest verbatim (circuit breaker,
 drafts, `appId`, annotations) and excludes every other flag. It prints the
 automation unwrapped like `update`. Omitting `--enabled` leaves the server
@@ -3348,6 +3354,9 @@ c1i docs endpoints --filter task
 c1i docs endpoint /api/v1/search/tasks
 c1i docs endpoint /api/v1/search/tasks --method post
 
+# Show a named component schema with its $refs resolved
+c1i docs schema AutomationStep
+
 # Dump the raw OpenAPI spec
 c1i docs openapi
 
@@ -3367,9 +3376,16 @@ docs page against the installed version. The text outline opens with the
 version and family/command/leaf counts; `--json` carries them too, plus full
 paths and aliases. `-o/--output` writes to a file.
 
-`docs openapi`, `docs endpoints`, and `docs endpoint` use the current public API contract at `https://www.c1.ai/api/openapi.yaml`, including MCP server, tool, and toolset operations. The spec is cached for 24 hours at `~/.c1i/cache/api-openapi.yaml`; fetch failures fall back to that cache, however old, with a one-line warning on stderr naming its age. A response over 32 MiB counts as a failed fetch. With a cache to fall back on, a fetch makes one attempt unless you set `--max-retries` or `C1I_MAX_RETRIES`. With no cache, a failed fetch exits `4` for a `404`, `5` for a `429`, `6` for a `5xx`, and `8` for anything else, such as an unreachable host, a refused redirect or a redirect loop.
+`docs openapi`, `docs endpoints`, `docs endpoint`, and `docs schema` use the current public API contract at `https://www.c1.ai/api/openapi.yaml`, including MCP server, tool, and toolset operations. The spec is cached for 24 hours at `~/.c1i/cache/api-openapi.yaml`; fetch failures fall back to that cache, however old, with a one-line warning on stderr naming its age. A response over 32 MiB counts as a failed fetch. With a cache to fall back on, a fetch makes one attempt unless you set `--max-retries` or `C1I_MAX_RETRIES`. With no cache, a failed fetch exits `4` for a `404`, `5` for a `429`, `6` for a `5xx`, and `8` for anything else, such as an unreachable host, a refused redirect or a redirect loop.
 
 `docs endpoint --method get|post|put|patch|delete` (case-insensitive) scopes the schema to one HTTP method instead of every method the path defines, keeping the path's shared parameters and other path-level metadata. An unknown value exits `2` and lists the accepted methods; a supported method the path doesn't define exits `2` and lists the methods it does define.
+
+`docs schema <component-name>` resolves one `components/schemas` object, such as
+`AutomationStep`, with local `$refs` expanded where the resolver reaches them
+(repeated refs may remain pointers because of the cycle/depth guard). The name
+may be bare, prefixed with `components/schemas/`, or a
+`#/components/schemas/` pointer. This closes the `$ref` gap in POST request
+bodies, which name component schemas but do not inline them.
 
 `docs search` and `docs page` send your query to a third-party documentation
 search API (`api.mintlify.com`), not to the C1 API. The docs site is

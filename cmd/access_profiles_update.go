@@ -15,14 +15,16 @@ var accessProfilesUpdateCmd = &cobra.Command{
 The API requires {"catalog": {"id": "...", ...}, "updateMask": "..."}.
 The update mask is derived exactly from the flags you pass: an explicit false
 or empty --description is a change, while an omitted flag is left alone.
-A blank --display-name (empty, whitespace or invisible-only) exits 2,
-nothing sent. Sent as is, the server stores "" as an empty name and keeps
-"  " verbatim.
+A blank --display-name (empty, whitespace or invisible-only) exits 2 before
+anything is sent; display names cannot be cleared.
 
 Behavior flags accept their short values (for example, "bypass", "enforce",
 "revoke-all") or the full REQUEST_CATALOG_* enum value.
 
---type changes the access profile type (catalog, birthright/role, or hybrid).
+--type changes the access profile type: catalog maps to
+REQUEST_CATALOG_TYPE_CATALOG, birthright/role to REQUEST_CATALOG_TYPE_BUNDLE,
+and hybrid to REQUEST_CATALOG_TYPE_CATALOG_AND_BUNDLE. The server calls catalog
+"Requestable" in one refusal, so do not treat that word as a fourth type.
 Changing type requires access profile types to be enabled for your tenant.
 Changing a published profile to birthright returns 400 "turn off requests before
 changing the profile type to Birthright"; unpublish it first. A profile with
@@ -73,7 +75,7 @@ func init() {
 	allowEmpty(accessProfilesUpdateCmd, emptyIsSent, "description")
 	f.String("type", "", "New access profile type: birthright, catalog, or hybrid (or a full REQUEST_CATALOG_TYPE_* name; unspecified is create-only and PROFILE is refused) (omit to leave unchanged; not supported by all tenants; birthright profiles reject true --published and --request-bundle)")
 	f.Bool("published", false, "Publish or unpublish the access profile (omit to leave unchanged; true is not allowed with --type birthright)")
-	f.Bool("visible-to-everyone", false, "Set whether every user can see the access profile (omit to leave unchanged)")
+	f.Bool("visible-to-everyone", false, "Set whether every user can see the access profile (omit to leave unchanged); visibility additions are refused while this is true, but requestable additions may still be accepted")
 	f.Bool("request-bundle", false, "Set whether all profile entitlements can be requested together (omit to leave unchanged; true requires a hybrid profile, the stored type when --type is omitted; the server refuses it on birthright and catalog)")
 	f.String("enrollment-behavior", "", "Enrollment request-policy behavior: "+catalogEnrollmentFlag.usage()+` (omit to leave unchanged; "" is sent and the server rejects it as an invalid enum)`)
 	f.String("unenrollment-behavior", "", "Unenrollment behavior: "+catalogUnenrollmentFlag.usage()+` (omit to leave unchanged; "" is sent and the server rejects it as an invalid enum)`)

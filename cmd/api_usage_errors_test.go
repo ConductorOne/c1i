@@ -50,6 +50,10 @@ func TestAPIGuardsExitUsage(t *testing.T) {
 			args: []string{"api", "--path", "/api/v1/apps", "--method", "DELETE", "--body", `{}`},
 		},
 		{
+			name: "control character in --path",
+			args: []string{"api", "--path", "/api/v1/apps/\x1b"},
+		},
+		{
 			name: "invalid --query key=value",
 			args: []string{"api", "--path", "/api/v1/apps", "--query", "no-equals-sign"},
 		},

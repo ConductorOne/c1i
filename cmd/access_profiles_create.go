@@ -23,8 +23,11 @@ where jq -r exits 0 with null.
 
 --type sets the access profile type: catalog (Catalog in the UI), birthright
 (displayed as Role; also accepted as "role"), or hybrid (the default when
---type is omitted). Your tenant must have access profile types enabled to send
-a non-unspecified type; the server returns a 400 if the feature is off.
+--type is omitted). The wire values are REQUEST_CATALOG_TYPE_CATALOG,
+REQUEST_CATALOG_TYPE_BUNDLE, and REQUEST_CATALOG_TYPE_CATALOG_AND_BUNDLE; the
+server calls catalog "Requestable" in one refusal. Your tenant must have access
+profile types enabled to send a non-unspecified type; the server returns a 400
+if the feature is off.
 
 Birthright (Role) profiles do not support --published or --request-bundle: the
 server returns 400 "access profile type Birthright does not support entitlement
@@ -186,7 +189,7 @@ func init() {
 	f.String("description", "", `Description for the new access profile; "" is sent as an empty value`)
 	f.String("type", "", "Access profile type: birthright, catalog, hybrid, or unspecified (or a full REQUEST_CATALOG_TYPE_* name; the server rejects PROFILE) (omit for the server default; not supported by all tenants; birthright profiles reject true --published and --request-bundle)")
 	f.Bool("published", false, "Create the access profile already published (omit to leave it unset; true is not allowed with --type birthright)")
-	f.Bool("visible-to-everyone", false, "Let every user see the access profile regardless of its access entitlements; while set, the API refuses to add new ones (\"catalog is visible to everyone, cannot add access entitlements\") (omit to leave it unset)")
+	f.Bool("visible-to-everyone", false, "Let every user see the access profile regardless of its access entitlements; while set, visibility additions are refused (\"catalog is visible to everyone, cannot add access entitlements\"), but requestable additions may still be accepted; verify with requestable-entitlements list (omit to leave it unset)")
 	f.Bool("request-bundle", false, "Allow requesting every entitlement in the profile at once; the API spec notes \"Your tenant must have the bundles feature to use this\" (omit to leave it unset; true requires a hybrid profile, the default when --type is omitted; the server refuses it on birthright and catalog)")
 	f.String("enrollment-behavior", "", "Enrollment request-policy behavior: "+catalogEnrollmentFlag.usage()+` (omit to leave it unset; "" is sent and the server rejects it as an invalid enum)`)
 	f.String("unenrollment-behavior", "", "Unenrollment behavior: "+catalogUnenrollmentFlag.usage()+` (omit to leave it unset; "" is sent and the server rejects it as an invalid enum)`)

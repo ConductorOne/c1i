@@ -50,7 +50,8 @@ reused across invocations until it nears expiry, so a run of one-shot commands
 does not write a `client_credentials` audit event each time. It uses the OS
 keychain when available; on Unix-like hosts without a usable keyring, it uses
 a hardened `0600` file fallback. `auth token` and `mcp gateway` always mint a
-fresh bearer and never persist it.
+fresh bearer and never persist it; `auth token --fields` is a usage error
+because its default output is a raw token, not a JSON object.
 `C1I_NO_TOKEN_CACHE=1`/`true` disables the REST-client cache (`0`/`false` keep
 it; any other value exits 2). Exactly one of `C1I_CLIENT_ID`/`C1I_CLIENT_SECRET`
 set also exits 2; `auth login`, `auth logout` and `auth rotate` still run and warn on stderr.
@@ -69,11 +70,12 @@ API error's code (for example 3 or 6), so rerun it, or revoke the client in C1.a
 then log out. An expired or deleted credential (token request 400
 `invalid_client` or 401, or a call 401) is removed as already invalid, with a
 note. A personal client the credential cannot find (404) is kept and logout
-exits 4: check it in C1.ai. Logout does not revoke the client `C1I_CLIENT_ID`
+exits 4: check it in C1.ai. With no stored credential, logout prints a no-op line and exits 0 when the file store is readable; if the OS keyring is unavailable and the file store is empty, it exits 1 because it cannot rule out an unreachable keyring credential. Logout does not revoke the client `C1I_CLIENT_ID`
 names (with `C1I_CLIENT_SECRET` set); it removes the stored copy with a note. If the previous credential is
 in the OS keyring and the keyring fails before the new one is stored, login
 and rotate delete the new client and change nothing. `c1i auth status` reports
-the credential class and expiry. `C1I_REFUSE_FILE_CREDENTIAL=1` makes a
+the credential class and expiry as text; it has no `--json` or `--verbose`.
+`C1I_REFUSE_FILE_CREDENTIAL=1` makes a
 missing OS keyring an error instead of falling back to a 0600 file.
 `c1i auth login` to authenticate; then `c1i auth whoami` before doing
 anything else — it reports both the identity you're acting as (principleId,
@@ -156,15 +158,17 @@ an unparseable body) exits `8`, whatever the status.
 
 Nor do the fetching `docs` commands call the same place, which matters for
 egress rules and for why one can fail while another works: `docs openapi`,
-`docs endpoints` and `docs endpoint` fetch
+`docs endpoints`, `docs endpoint` and `docs schema` fetch
 `https://www.c1.ai/api/openapi.yaml` (cached 24h at
 `~/.c1i/cache/api-openapi.yaml`, so a run can return rows without sending a
 request), while `docs search` and `docs page` call a third party —
 `api.mintlify.com` — with a public client-side key. `docs search` is semantic
 with no relevance threshold, so it always returns up to 10 plausible hits even
 for a nonsense query: never read a result as proof a concept exists, or an
-unexpected result as proof it is absent. `docs endpoints --filter` DOES have a
-true no-match. If a spec fetch fails, an expired cache is served with a
+unexpected result as proof it is absent. `docs schema <component-name>`
+shows a named `components/schemas` object (such as `AutomationStep`), expanding
+local `$refs` where the resolver reaches them (repeated refs may remain
+pointers). `docs endpoints --filter` DOES have a true no-match. If a spec fetch fails, an expired cache is served with a
 one-line `Warning:` on stderr naming its age; with no cache, it exits 4 for a
 404, 5 for a 429, 6 for a 5xx, and 8 otherwise. With a cache
 to fall back on, the fetch makes one attempt unless you set `--max-retries` or
@@ -335,7 +339,9 @@ authenticating. Which one depends on what you are after:
   (case-insensitive) scopes the schema to one method instead, keeping
   path-level parameters and metadata; an unknown value exits 2 listing the
   accepted methods, and a supported method the path doesn't define exits 2
-  listing the methods it does define.
+  listing the methods it does define. For a named component schema such as
+  `AutomationStep`, use `docs schema <component-name>`; it expands local
+  `$refs` where the resolver reaches them (repeated refs may remain pointers).
 - **A step-by-step runbook**: `docs guide` lists the embedded guides with a
   one-line purpose, and `docs guide <name>` prints one. These are static
   content, no network call. The complete workflow index is:
@@ -1121,8 +1127,12 @@ resource with `--resource-id` likewise means you drop
   siblings; `automations delete` prints `{}`.
 - `automations create` takes `--display-name`, `--description`, `--enabled`,
   `--steps-file` (array, sent as `automationSteps`) and `--triggers-file` (array,
-  sent as `triggers`). `--body-file` sends the full request and excludes every
-  other flag. It prints the automation unwrapped (`jq -er .id`).
+  sent as `triggers`). Each step needs a non-empty `stepName` and one step kind;
+  durations are Go/protobuf strings (`5s`, `2h`), not phrases such as
+  "30 minutes"; use `c1i docs schema AutomationStep` for the component schema.
+  `--body-file` sends the full request and excludes every other flag. An
+  enabled creation with no steps exits `2` instead of reaching the server's
+  500 "steps cannot be nil". It prints the automation unwrapped (`jq -er .id`).
   `automations create|update` refuse a step naming `evaluateExpressions` or
   `createRevokeTasks` in `automationSteps`/`draftAutomationSteps` (any
   spelling, `--steps-file` or `--body-file`), exit `2` before sending

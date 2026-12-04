@@ -26,6 +26,10 @@ client the credential cannot find (404) is kept, and logout exits 4: check it
 in C1.ai. An expired or deleted credential (its token request answers 400
 invalid_client or 401) is removed as already invalid. The client C1I_CLIENT_ID
 names is not revoked; its stored copy is removed with a note.
+With no stored credential, logout prints "No stored credentials to remove" and
+exits 0 when the file store is readable. If the OS keyring is unavailable and
+the file store is empty, it exits 1: it cannot rule out an unreachable keyring
+credential and will not claim a logout it could not perform.
 
 --dry-run is rejected (exit 2): a logout cannot be previewed, and it deletes
 the stored credential.`,

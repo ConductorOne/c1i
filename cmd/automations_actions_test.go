@@ -141,6 +141,9 @@ func TestAutomationsActionBodies(t *testing.T) {
 			`{"automationSteps":[{"waitForDuration":{"duration":"1s"}}],"displayName":"zz","triggers":[]}`},
 		{"create sends an explicit --enabled=false", created, []string{"automations", "create", "--display-name", "zz", "--enabled=false"},
 			`{"displayName":"zz","enabled":false}`},
+		{"create enabled with steps", created, []string{"automations", "create", "--display-name", "zz", "--enabled",
+			"--steps-file", writeTempFile(t, `[{"stepName":"wait","waitForDuration":{"duration":"1s"}}]`)},
+			`{"automationSteps":[{"stepName":"wait","waitForDuration":{"duration":"1s"}}],"displayName":"zz","enabled":true}`},
 		{"create from --body-file verbatim", created, []string{"automations", "create", "--body-file", writeTempFile(t, `{"displayName":"zz","circuitBreakerMax":3}`)},
 			`{"circuitBreakerMax":3,"displayName":"zz"}`},
 		{"execute without context", `{"executionId":"7"}`, []string{"automations", "execute", "a-1"}, `{}`},
@@ -172,6 +175,8 @@ func TestAutomationsActionUsageErrors(t *testing.T) {
 		want string
 	}{
 		{"create without a name", []string{"automations", "create"}, "--display-name is required"},
+		{"create enabled without steps", []string{"automations", "create", "--display-name", "zz", "--enabled"}, "at least one step"},
+		{"create enabled body without steps", []string{"automations", "create", "--body-file", writeTempFile(t, `{"displayName":"zz","enabled":true}`)}, "at least one step"},
 		{"create mixes --body-file with a field flag", []string{"automations", "create", "--body-file", writeTempFile(t, `{}`), "--enabled"}, "mutually exclusive with --enabled"},
 		{"create reads stdin twice", []string{"automations", "create", "--display-name", "zz", "--steps-file", "-", "--triggers-file", "-"}, "only one of"},
 		{"create --steps-file not an array", []string{"automations", "create", "--display-name", "zz", "--steps-file", writeTempFile(t, `{}`)}, "--steps-file"},

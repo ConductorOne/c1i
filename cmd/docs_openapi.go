@@ -137,7 +137,8 @@ var docsEndpointCmd = &cobra.Command{
 	Short: "Show full request/response schema for an API endpoint (no auth required)",
 	Long: `Show the full request and response schema for a specific C1 API
 endpoint. The path is one of the values returned by 'c1i docs endpoints'
-(no auth required for either command).
+(no auth required for either command). For a named component schema, use
+'c1i docs schema <component-name>'.
 
 --method get|post|put|patch|delete (case-insensitive) scopes the output to
 one HTTP method instead of every method the path defines, keeping the path's
@@ -198,6 +199,102 @@ Examples:
 	},
 }
 
+var docsSchemaCmd = &cobra.Command{
+	Use:   "schema <component-name>",
+	Short: "Show a component schema from the OpenAPI spec (no auth required)",
+	Long: `Show one components/schemas object from the public C1 OpenAPI spec,
+with local $refs expanded where the resolver reaches them; repeated refs may
+remain pointers because of the cycle/depth guard. Use it when an endpoint's
+request or response points at a named schema whose fields you need, such as
+AutomationStep.
+
+The name may be the bare component name (AutomationStep), a
+components/schemas/ path, or a #/components/schemas/ pointer.
+
+Examples:
+  c1i docs schema AutomationStep
+  c1i docs schema components/schemas/AutomationStep
+  c1i docs schema AutomationStep --fields properties`,
+	Args: cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		data, err := fetchOpenAPISpec(cmd)
+		if err != nil {
+			return err
+		}
+
+		var spec map[string]any
+		if err := yaml.Unmarshal(data, &spec); err != nil {
+			return fmt.Errorf("failed to parse OpenAPI spec: %w", err)
+		}
+
+		ref, candidates, ok := componentSchemaRef(spec, args[0])
+		if !ok {
+			if len(candidates) > 0 {
+				return &usageError{fmt.Errorf("component schema %s is ambiguous; matches: %s", args[0], strings.Join(candidates, ", "))}
+			}
+			return &usageError{fmt.Errorf("component schema %s not found in the public OpenAPI spec", args[0])}
+		}
+		resolved := resolveRefs(map[string]any{"$ref": ref}, spec, 0, nil)
+		out, err := json.Marshal(resolved)
+		if err != nil {
+			return err
+		}
+		return writeObject(cmd, out)
+	},
+}
+
+// componentSchemaRef normalizes the accepted spellings to a local ref. The
+// public spec keys most components by their fully-qualified message name (for
+// example c1.api.automations.v1.AutomationStep); a bare name resolves to a
+// unique x-speakeasy-name-override first, then a unique dot-suffix. candidates
+// is non-empty only when the name was ambiguous.
+func componentSchemaRef(spec map[string]any, target string) (ref string, candidates []string, ok bool) {
+	name := strings.TrimPrefix(target, "#/")
+	name = strings.TrimPrefix(name, "components/schemas/")
+	if name == "" || strings.Contains(name, "/") {
+		return "", nil, false
+	}
+	components, ok := spec["components"].(map[string]any)
+	if !ok {
+		return "", nil, false
+	}
+	schemas, ok := components["schemas"].(map[string]any)
+	if !ok {
+		return "", nil, false
+	}
+	if _, ok := schemas[name]; ok {
+		return "#/components/schemas/" + name, nil, true
+	}
+	keys := make([]string, 0, len(schemas))
+	for key := range schemas {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	var overrides, suffixes []string
+	for _, key := range keys {
+		if obj, ok := schemas[key].(map[string]any); ok {
+			if override, _ := obj["x-speakeasy-name-override"].(string); override == name {
+				overrides = append(overrides, key)
+			}
+		}
+		if strings.HasSuffix(key, "."+name) {
+			suffixes = append(suffixes, key)
+		}
+	}
+	switch {
+	case len(overrides) == 1:
+		return "#/components/schemas/" + overrides[0], nil, true
+	case len(overrides) > 1:
+		return "", overrides, false
+	case len(suffixes) == 1:
+		return "#/components/schemas/" + suffixes[0], nil, true
+	case len(suffixes) > 1:
+		return "", suffixes, false
+	default:
+		return "", nil, false
+	}
+}
+
 // filterEndpointByMethod narrows a resolved path item to the single named HTTP
 // method, keeping its path-level metadata. method is matched case-insensitively
 // against docsEndpointHTTPMethods; an unrecognized method, or one target
@@ -247,6 +344,7 @@ func init() {
 	docsCmd.AddCommand(docsOpenapiCmd)
 	docsCmd.AddCommand(docsEndpointsCmd)
 	docsCmd.AddCommand(docsEndpointCmd)
+	docsCmd.AddCommand(docsSchemaCmd)
 }
 
 func fetchOpenAPISpec(cmd *cobra.Command) ([]byte, error) {

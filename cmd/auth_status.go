@@ -13,6 +13,12 @@ import (
 var authStatusCmd = &cobra.Command{
 	Use:   "status",
 	Short: "Check whether valid C1 credentials are stored and working",
+	Long: `Check the current credential and the tenant it targets.
+
+Prints text, not JSON: the tenant, the credential source, and the credential
+class/expiry when metadata is available. It has no --json or --verbose flag;
+use "auth whoami --json" or "auth whoami --verbose" for identity and its
+roles/permissions arrays.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		baseURL, err := GetBaseURL()
 		if err != nil {

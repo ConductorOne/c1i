@@ -17,6 +17,13 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   scripts that branch on exit `2` must update.
 
 ### Added
+- `docs schema <component-name>` prints a `components/schemas` object from the
+  public OpenAPI spec, accepting the bare name, `components/schemas/...`, or
+  `#/components/schemas/...` and preferring a unique
+  `x-speakeasy-name-override` over a dot-suffix. It expands local `$refs` where
+  the resolver reaches them; repeated refs may remain pointers. It closes the
+  gap where a POST request body names a component schema by `$ref`; for example,
+  `docs schema AutomationStep`.
 - `automations execute --body-file` sends the full ExecuteAutomation request
   verbatim; a context goes under `{"context":{"context":{...}}}`. The automation
   id comes from the positional, so a body id must be absent or equal it; a plain
@@ -134,6 +141,21 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- `automations create` refuses an enabled creation with no steps locally with
+  exit `2` instead of sending it for the API's `500 "steps cannot be nil"`.
+  Its help now documents the required `stepName`, the one-step-kind rule, and
+  protobuf duration strings.
+- `api --path` rejects a control character as a usage error (exit `2`) before
+  any request, instead of reaching the URL parser and surfacing as a generic
+  API error (exit `1`).
+- `auth token` rejects an explicit `--fields`: the default output is a raw
+  token, not a JSON object to project.
+- Access-profile help now names the wire values behind
+  `catalog`/`birthright`/`hybrid`, warns that `visible-to-everyone` blocks
+  visibility additions but may still accept requestable additions, and no
+  longer claims a blank `--display-name` can be sent. `auth status` and
+  `auth logout` help now state their text-only/no-op and keyring-unavailable
+  behavior.
 - A failed credential store leaves the previous credential and its metadata
   intact, instead of dropping the metadata (file store) or half of the
   id/secret pair (OS keyring).

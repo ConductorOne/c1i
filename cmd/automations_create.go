@@ -14,9 +14,13 @@ var automationsCreateCmd = &cobra.Command{
 	Long: `Create an automation.
 
 --steps-file is a JSON array sent as automationSteps; --triggers-file a JSON
-array sent as triggers. Each element is one AutomationStep or AutomationTrigger
-object (see "c1i docs endpoint /api/v1/automations"). An automation with no
-triggers runs only through "automations execute". A step naming
+array sent as triggers. Each step requires a non-empty stepName and exactly one
+step kind, for example:
+  [{"stepName":"wait","waitForDuration":{"duration":"5s"}}]
+Durations are Go/protobuf strings ("5s", "2h"), not product-doc phrases such as
+"30 minutes". Use "c1i docs schema AutomationStep" for the component schema and
+"c1i docs endpoint /api/v1/automations" for the endpoint schemas. An automation
+with no triggers runs only through "automations execute". A step naming
 evaluateExpressions or createRevokeTasks (either spelling, here or in
 --body-file) exits 2 before anything is sent (a JSON "null" value means
 unset, not a use): the server 400s both as no longer supported, the latter in
@@ -26,10 +30,10 @@ favor of createRevokeTasksV2.
 flags don't cover (circuitBreakerMax/circuitBreakerPeriod, draft steps and
 triggers, appId, annotations, context). It is mutually exclusive with every
 other flag here. Only one of --body-file, --steps-file and --triggers-file can
-read stdin ("-"). Omitting --enabled leaves the server default (false). The
-API currently rejects an enabled creation with no steps with a 500 "steps
-cannot be nil"; create it disabled, add steps, then enable it with
-"automations update --enabled".
+read stdin ("-"). Omitting --enabled leaves the server default (false). An
+enabled creation with no steps exits 2 before the request: the API otherwise
+returns a 500 "steps cannot be nil". Create it disabled, add steps, then enable
+it with "automations update --enabled".
 
 Prints the automation as pretty JSON, unwrapped like "automations get": the id
 is .id. The response's webhookCapabilityUrl and webhookHmacSecret stay
@@ -70,6 +74,9 @@ func buildAutomationCreateBody(cmd *cobra.Command) (map[string]any, error) {
 		if err := refuseDeprecatedAutomationSteps(body); err != nil {
 			return nil, err
 		}
+		if err := refuseEnabledAutomationWithoutSteps(body); err != nil {
+			return nil, err
+		}
 		return body, nil
 	}
 
@@ -100,7 +107,28 @@ func buildAutomationCreateBody(cmd *cobra.Command) (map[string]any, error) {
 	if err := refuseDeprecatedAutomationSteps(body); err != nil {
 		return nil, err
 	}
+	if err := refuseEnabledAutomationWithoutSteps(body); err != nil {
+		return nil, err
+	}
 	return body, nil
+}
+
+// refuseEnabledAutomationWithoutSteps turns the server's 500 "steps cannot be
+// nil" into a local usage error.
+func refuseEnabledAutomationWithoutSteps(body map[string]any) error {
+	enabled, _ := body["enabled"].(bool)
+	if !enabled {
+		return nil
+	}
+	raw, _, err := bodyField(body, "automationSteps")
+	if err != nil {
+		return err
+	}
+	steps, _ := raw.([]any)
+	if len(steps) == 0 {
+		return &usageError{errors.New("an enabled automation requires at least one step; create it disabled, add steps, then enable it with \"automations update --enabled\"")}
+	}
+	return nil
 }
 
 func init() {
@@ -108,7 +136,7 @@ func init() {
 	f.String("display-name", "", "Display name ("+displayNameRule+") (required unless --body-file)")
 	f.String("description", "", "Description")
 	f.Bool("enabled", false, "Create enabled (--enabled) or disabled (--enabled=false); omit to send neither")
-	f.String("steps-file", "", "JSON array of AutomationStep objects, sent as automationSteps (file, or \"-\" for stdin)")
+	f.String("steps-file", "", "JSON array of AutomationStep objects, sent as automationSteps (each needs stepName; durations are Go strings such as 5s; file, or \"-\" for stdin)")
 	f.String("triggers-file", "", "JSON array of AutomationTrigger objects, sent as triggers (file, or \"-\" for stdin)")
 	allowEmpty(automationsCreateCmd, emptyIsOmitted, "description", "steps-file", "triggers-file")
 	f.String("body-file", "", "Full CreateAutomationRequest JSON body, verbatim (file, or \"-\" for stdin); mutually exclusive with the flags above")

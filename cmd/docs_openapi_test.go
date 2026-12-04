@@ -393,3 +393,129 @@ func TestDocsEndpointMethodNotDefinedIgnoresPathMetadata(t *testing.T) {
 		}
 	}
 }
+
+const stubComponentSchemaSpec = `
+paths: {}
+components:
+  schemas:
+    Thing:
+      type: object
+      properties:
+        id:
+          type: string
+    Wrapper:
+      $ref: "#/components/schemas/Thing"
+    c1.api.automations.v1.AutomationStep:
+      type: object
+      x-speakeasy-name-override: AutomationStep
+      properties:
+        stepName:
+          type: string
+    c1.api.form.v1.Form:
+      type: object
+      x-speakeasy-name-override: Form
+      properties:
+        fromOverride:
+          type: string
+    c1.api.policy.v1.Form:
+      type: object
+      properties:
+        fromSuffix:
+          type: string
+    c1.api.dup.v1.Dup:
+      type: object
+    c1.api.other.v1.Dup:
+      type: object
+`
+
+func runDocsSchema(t *testing.T, name string) (string, error) {
+	t.Helper()
+	var out bytes.Buffer
+	restoreCmdWriters(t)
+	resetCmdFlags(t, docsSchemaCmd)
+	docsSchemaCmd.SetOut(&out)
+	docsSchemaCmd.SetErr(&bytes.Buffer{})
+	err := docsSchemaCmd.RunE(docsSchemaCmd, []string{name})
+	return out.String(), err
+}
+
+// docs schema resolves the bare, components/schemas/ and #/components/schemas/
+// spellings, and follows a component whose whole body is a $ref.
+func TestDocsSchemaResolvesComponent(t *testing.T) {
+	primeOpenAPICacheWith(t, stubComponentSchemaSpec)
+
+	for _, name := range []string{"Thing", "components/schemas/Thing", "#/components/schemas/Thing"} {
+		got, err := runDocsSchema(t, name)
+		if err != nil {
+			t.Fatalf("%s: RunE: %v", name, err)
+		}
+		if !strings.Contains(got, `"type": "object"`) || !strings.Contains(got, `"id"`) {
+			t.Errorf("%s: output = %s, want the resolved Thing schema", name, got)
+		}
+	}
+
+	got, err := runDocsSchema(t, "Wrapper")
+	if err != nil {
+		t.Fatalf("Wrapper: RunE: %v", err)
+	}
+	if !strings.Contains(got, `"properties"`) || strings.Contains(got, `$ref`) {
+		t.Errorf("Wrapper output = %s, want the $ref resolved", got)
+	}
+
+	// The public spec keys the automation step by its fully-qualified message
+	// name and exposes the short name as an x-speakeasy-name-override.
+	got, err = runDocsSchema(t, "AutomationStep")
+	if err != nil {
+		t.Fatalf("AutomationStep: RunE: %v", err)
+	}
+	if !strings.Contains(got, `"stepName"`) {
+		t.Errorf("AutomationStep output = %s, want the short-name match", got)
+	}
+
+	// A unique x-speakeasy-name-override outranks a shared dot-suffix.
+	got, err = runDocsSchema(t, "Form")
+	if err != nil {
+		t.Fatalf("Form: RunE: %v", err)
+	}
+	if !strings.Contains(got, `"fromOverride"`) || strings.Contains(got, `"fromSuffix"`) {
+		t.Errorf("Form output = %s, want the override schema", got)
+	}
+}
+
+func TestDocsSchemaAmbiguousIsUsage(t *testing.T) {
+	primeOpenAPICacheWith(t, stubComponentSchemaSpec)
+
+	_, err := runDocsSchema(t, "Dup")
+	if err == nil || exitCode(err) != exitUsage || !strings.Contains(err.Error(), "ambiguous") {
+		t.Fatalf("err = %v (exit %d), want an ambiguous usage error", err, exitCode(err))
+	}
+}
+
+func TestDocsSchemaUnknownIsUsage(t *testing.T) {
+	primeOpenAPICacheWith(t, stubComponentSchemaSpec)
+
+	_, err := runDocsSchema(t, "NoSuchSchema")
+	if err == nil || exitCode(err) != exitUsage {
+		t.Fatalf("err = %v (exit %d), want exit %d", err, exitCode(err), exitUsage)
+	}
+}
+
+// docs schema projects --fields like every other single-object read.
+func TestDocsSchemaProjectsFields(t *testing.T) {
+	primeOpenAPICacheWith(t, stubComponentSchemaSpec)
+	clearViperOverrides(t, "fields")
+	viper.Set("fields", "properties")
+	t.Cleanup(func() { clearViperOverrides(t, "fields") })
+
+	got, err := runDocsSchema(t, "Thing")
+	if err != nil {
+		t.Fatalf("RunE: %v", err)
+	}
+	var obj map[string]any
+	if err := json.Unmarshal([]byte(got), &obj); err != nil {
+		t.Fatalf("projected output is not JSON: %v (%s)", err, got)
+	}
+	if len(obj) != 1 || obj["properties"] == nil {
+		t.Errorf("projected output = %s, want only properties", got)
+	}
+}
