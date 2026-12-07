@@ -465,7 +465,8 @@ something up so the previewed body is exact:
 - `findings routing-rules`/`transformation-rules create --insert-at` read the
   existing rules to compute the shift;
 - `decoys update` without `--display-name` reads the decoy to resend its
-  current name;
+  current name, and `decoys delete` reads it to refuse a workload-federation
+  decoy before sending;
 - the pre-send existence checks (a `--user-id`, `--owner-id` or `--to-user-id`
   user on a write (`remove-owner` excepted), a policy id on `apps` and `entitlements` writes, the policy type
   `policies update` looks up) run on a preview too, so it refuses what a real
