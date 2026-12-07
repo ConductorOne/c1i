@@ -36,6 +36,9 @@ func p0Store(t *testing.T, clientID, secret string, meta *keychain.Meta) {
 		service := service
 		t.Cleanup(func() {
 			_, _ = keychain.Delete(service)
+			// Delete can refuse while a residual keyring copy is unreachable;
+			// tests must still remove the file so one seed cannot leak.
+			_, _ = keychain.DeleteFile(service)
 			_ = keychain.DeleteMeta(service)
 		})
 	}
