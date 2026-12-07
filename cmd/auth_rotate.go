@@ -13,7 +13,7 @@ var authRotateCmd = &cobra.Command{
 	Use:   "rotate",
 	Short: "Replace the stored credential with a newly created one",
 	Long: `Create a new browser-login credential, store it, and revoke the previous
-personal client c1i created. The new credential expires after 30 days by
+personal client c1i created and recorded. The new credential expires after 30 days by
 default (--expires, or --no-expiry for an offline install). After it is stored,
 c1i prints the credential's expiry, or that it does not expire.
 

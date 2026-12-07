@@ -90,8 +90,9 @@ c1i docs endpoints --filter task
 > default; `auth login`, `auth logout`, and `auth rotate` also revoke the
 > managed personal client, and a step-up approval exits `1` instead of `2`.
 > A credential stored by 0.12.0 or earlier has no recorded metadata, so c1i
-> cannot revoke it (delete it in C1.ai). Revocation stops new token mints, but
-> an already-minted bearer stays valid until it expires, and `auth logout` can
+> cannot revoke it (delete it in C1.ai). Revocation stops new token mints; an
+> already-minted bearer is rejected once C1's credential cache refreshes
+> (roughly a minute), not after the token's full lifetime, and `auth logout` can
 > now exit non-zero (`1` with nothing stored and no keyring, or on a transport
 > failure; `3`/`4`/`6` for auth, not-found and server errors; `5` when rate
 > limited). See "Upgrading from 0.12.0" in [CHANGELOG.md](CHANGELOG.md).
@@ -179,8 +180,9 @@ invalid, with a note. Logout does not revoke the client `C1I_CLIENT_ID` names;
 it removes the stored copy and notes that the env credential still uses it.
 Revocation only
 covers credentials c1i created and recorded: a credential stored by an older
-c1i (or supplied with `--client-id`) has no record, and `auth login`/`auth
-logout`/`auth rotate` warn instead of deleting it.
+c1i has no record, and `auth login`/`auth logout`/`auth rotate` warn instead of
+deleting it. A `--client-id` credential is recorded as provided but never
+revoked.
 
 - **Which roles.** A scoped credential keeps only the overlap between its roles
   and your own access. The menu and role names offer the roles you hold, Basic
@@ -249,7 +251,11 @@ token and reuses it until it nears expiry. It uses the OS keyring when
 available. On Unix-like hosts without a usable keyring, it instead uses a
 hardened `0600` file under the config directory (`~/.config/c1i/tokens/` on
 Linux). A cached token the server rejects (clock skew, or a revoked credential)
-is dropped and re-minted once automatically. Each file-cache write also deletes
+is dropped and re-minted once automatically. `auth status` does not use the
+cache: it always mints a fresh bearer for its identity check, so a status check
+can write one `client_credentials` audit event. A login or rotate that cannot
+read a keyring-backed credential refuses before verifying (no token request,
+no audit event). Each file-cache write also deletes
 the other token files there that c1i would refuse to load (expired or expiring
 within a minute, corrupt or unreadable, or open to group or other users) and
 temp files over a minute old.
@@ -675,13 +681,14 @@ always exit `4`:
   still returns it at exit `0` with `deletedAt` set.
 - `decoys delete`: soft-deletes the decoy; `decoys list` and `search` omit
   it, and a repeat delete exits `0`. `decoys get` still returns it at exit `0`
-  with no `deletedAt` field (`disabled` stays `false`), and `update` and
-  `rotate` still succeed on it; `rotate` returns fresh material. The paired
-  API's delete contract also disables the paired credential, but the decoy
-  projection does not expose that state, so do not treat delete as proof that
-  a vended secret was invalidated. A workload-federation decoy cannot be
-  deleted (`DELETE` answers
-  `404`); remove its service-principal trust instead.
+  with no `deletedAt` field (`disabled` keeps its pre-delete value), and
+  `update` and `rotate` still succeed on it; `rotate` returns fresh material.
+  The API's delete also disables the paired credential in the same transaction;
+  the decoy projection does not show that state, so `get`'s `disabled: false`
+  is not evidence the paired credential is live. A workload-federation decoy
+  cannot be deleted: the API would answer `404`, but c1i refuses before sending
+  (exit `2`). Remove its service-principal trust instead. Every delete reads
+  the decoy first (even with `--dry-run`), so it needs decoy read access.
 - `attribute-mappings delete`: reflected immediately. `attribute-mappings get`
   exits `4` and the list omits it; deleting again exits `0`.
 - `service-principals delete`: reflected immediately. `service-principals get`
@@ -3147,7 +3154,8 @@ secret and cannot be rotated. `decoys get`/`list`/`search` never show it.
 per-key PATCH semantics: a key you pass overwrites that key, an omitted key
 stays, and `key=` (an empty value) deletes it. Without `--display-name`,
 `update` first reads the decoy and resends its current display name; that read
-runs with `--dry-run` too and needs decoy read access. `search`'s `--kind` and
+runs with `--dry-run` too and needs decoy read access. `delete` also reads the
+decoy first, on every delete and with `--dry-run`, and needs the same access. `search`'s `--kind` and
 `--status` are each repeatable and OR within themselves; `--has-been-used`
 filters to decoys that have fired at least once (there is no "never used"
 filter).

@@ -16,14 +16,19 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   with a warning. Delete it under personal clients in C1.ai, or log in again
   and remove the old client.
 - Revocation stops new token mints. An access token minted before the revoke
-  remains valid until it expires (the API's token TTL, about 30 minutes), and
-  c1i's token cache (on disk, or the OS keyring when available) can keep using
-  it for that window on a host that copied the credential.
+  is rejected on its next request once C1's session credential cache
+  refreshes - typically within about a minute. It does not stay valid for the
+  token's full lifetime; a host that copied the credential can use it only for
+  that short window.
 - `auth logout` can now exit non-zero. It exits `1` when nothing is stored and
   the OS keyring is unavailable (0.12.0 exited `0`). A failed revoke keeps the
   credential and exits with that error's mapped code: commonly `3`/`4`/`6`,
   `5` when rate limited, or `1` for a transport failure. Teardown scripts that
   run `auth logout` under `set -e` must tolerate this.
+- `auth status` mints a fresh bearer for its identity check instead of using
+  the token cache, so a status check can write one `client_credentials` audit
+  event. A login or rotate that cannot read a keyring-backed credential
+  refuses before verifying (no token request, no audit event).
 - `tasks approve` on a step that requires step-up exits `1` instead of `2`;
   scripts that branch on exit `2` must update. The message prints the task URL;
   after completing the step-up, retry with `--policy-step-id` and
@@ -131,7 +136,7 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `--step-up-transaction-id` with `--policy-step-id` retries through
   approve-with-step-up. The task page may already have applied the approval
   on load, so check `c1i tasks get <id>` before retrying.
-- `c1i auth logout` revokes the personal client c1i created, not just the local
+- `c1i auth logout` revokes the personal client c1i created and recorded, not just the local
   copy. A failed revoke removes nothing and exits with the API error's code
   (for example `3` or `6`), so a rerun can still revoke it; an expired or
   deleted credential (its token request answers 400 `invalid_client` or 401,
