@@ -63,7 +63,11 @@ the issued credential's expiry, or explicitly says that it does not expire.
 too unless `--keep-previous` is given (a failed revoke there only warns).
 Neither revokes the client `C1I_CLIENT_ID` names. A previous client the
 approving user cannot find (404) may still be active: login warns, rotate
-exits 1.
+exits 1. Revocation only covers a credential c1i created **and recorded**: one
+stored by c1i 0.12.0 or earlier has no recorded metadata, so login, logout and
+rotate warn and leave it active (delete it in C1.ai). Revocation also stops
+new token mints only; an already-minted bearer stays valid until its TTL
+(about 30 minutes), which c1i's token cache (on disk, or the OS keyring when available) can keep using.
 `c1i auth logout` revokes the personal client c1i created and then removes the
 stored credential; if the revoke fails it removes nothing and exits with the
 API error's code (for example 3 or 6), so rerun it, or revoke the client in C1.ai and
@@ -1263,6 +1267,11 @@ resource with `--resource-id` likewise means you drop
 - `policies delete <policy-id>` is soft: the policy leaves `policies list` and
   the default `search`, but `policies get` still returns it at exit `0` with
   `deletedAt` set (`search --include-deleted` also finds it).
+- `decoys delete <decoy-id>` is soft but has no `deletedAt` projection:
+  `list`/`search` omit it and a repeat delete exits `0`, while `get` still
+  returns it (disabled stays false) and `update`/`rotate` still succeed;
+  `rotate` returns fresh material. A workload-federation decoy cannot be
+  deleted (404); remove its service-principal trust instead.
 - `users list` with no `--origin` returns directory-origin users only, so
   local-origin users (service principals among them) and system users are
   missing. Pass `--origin all` for every user, or `--origin local` for
