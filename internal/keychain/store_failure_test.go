@@ -116,10 +116,129 @@ func TestStoreKeyringOnlyRefusesTheFileFallback(t *testing.T) {
 	if _, err := StoreKeyringOnly(testService, "id2", "sec2"); !errors.Is(err, ErrKeyringRequired) {
 		t.Fatalf("store err = %v, want ErrKeyringRequired", err)
 	}
-	if _, _, _, err := LoadStored(testService); !errors.Is(err, ErrNoCredentials) {
-		t.Errorf("LoadStored err = %v, want nothing written to the file store", err)
+	if _, _, _, err := LoadStored(testService); !errors.Is(err, ErrKeyringUnavailable) {
+		t.Errorf("LoadStored err = %v, want the keyring credential recorded and no file fallback", err)
 	}
 	if b, err := Store(testService, "id3", "sec3"); err != nil || b != BackendFile {
 		t.Errorf("Store = %v (%v), want the file fallback", b, err)
+	}
+}
+
+// A credential written to the file store after a keyring failure must stay
+// visible once the keyring recovers: metadata, not store order, decides which
+// copy is current.
+func TestRecordedBackendKeepsTheFileCredentialAfterKeyringRecovers(t *testing.T) {
+	clearEnv(t)
+	withTempConfigDir(t)
+	keyring.MockInit()
+	t.Cleanup(keyring.MockInit)
+
+	if b, err := Store(testService, "old-keyring", "old-secret"); err != nil || b != BackendKeyring {
+		t.Fatalf("seed keyring = %v (%v)", b, err)
+	}
+	keyring.MockInitWithError(keyring.ErrUnsupportedPlatform)
+	if b, err := Store(testService, "new-file", "new-secret"); err != nil || b != BackendFile {
+		t.Fatalf("fallback store = %v (%v)", b, err)
+	}
+	keyring.MockInit()
+
+	id, sec, backend, err := LoadStored(testService)
+	if err != nil || id != "new-file" || sec != "new-secret" || backend != BackendFile {
+		t.Fatalf("LoadStored = %q/%q/%s (%v), want the file credential", id, sec, backend, err)
+	}
+	if got := StoredClientID(testService); got != "new-file" {
+		t.Errorf("StoredClientID = %q, want the file credential", got)
+	}
+}
+
+// A file fallback over an unreachable keyring copy records the residual so
+// logout cannot claim a clean removal while the old credential can reappear.
+func TestFileFallbackRecordsKeyringResidualAndLogoutRefuses(t *testing.T) {
+	clearEnv(t)
+	withTempConfigDir(t)
+	keyring.MockInit()
+	t.Cleanup(keyring.MockInit)
+	if _, err := Store(testService, "old-keyring", "old-secret"); err != nil {
+		t.Fatal(err)
+	}
+	keyring.MockInitWithError(keyring.ErrUnsupportedPlatform)
+	if _, err := Store(testService, "new-file", "new-secret"); err != nil {
+		t.Fatal(err)
+	}
+	m, err := LoadMeta(testService)
+	if err != nil || m.Backend != string(BackendFile) || !m.KeyringResidual {
+		t.Fatalf("meta = %+v (%v), want file with keyring residual", m, err)
+	}
+	if _, err := Delete(testService); !errors.Is(err, ErrKeyringUnavailable) {
+		t.Fatalf("Delete err = %v, want a refusal while the keyring copy is unreachable", err)
+	}
+	if id, _, _, err := LoadStored(testService); err != nil || id != "new-file" {
+		t.Fatalf("credential removed by a refused logout: %q (%v)", id, err)
+	}
+	keyring.MockInit()
+	if _, err := Delete(testService); err != nil {
+		t.Fatalf("Delete after keyring recovery: %v", err)
+	}
+	if _, _, _, err := LoadStored(testService); !errors.Is(err, ErrNoCredentials) {
+		t.Fatalf("LoadStored after logout = %v, want no credential", err)
+	}
+}
+
+// Recording a different client must drop the old client's ownership fields.
+func TestRecordBackendClearsAnotherClientsOwnership(t *testing.T) {
+	clearEnv(t)
+	withTempConfigDir(t)
+	keyring.MockInitWithError(keyring.ErrUnsupportedPlatform)
+	t.Cleanup(keyring.MockInit)
+	if _, err := Store(testService, "old", "old-secret"); err != nil {
+		t.Fatal(err)
+	}
+	if err := StoreMeta(testService, Meta{ClientID: "old", ID: "pc-old", Kind: MetaKindPersonalClient}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Store(testService, "new", "new-secret"); err != nil {
+		t.Fatal(err)
+	}
+	m, err := LoadMeta(testService)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.ClientID != "new" || m.ID != "" || m.Kind != "" || m.Backend != string(BackendFile) {
+		t.Fatalf("meta = %+v, want the new client with no old ownership", m)
+	}
+}
+
+// If neither the backend record nor the old file can be updated/removed after
+// a keyring store, Store must fail rather than report a login the next command
+// cannot resolve.
+func TestStoreKeyringCleanupFailureIsReported(t *testing.T) {
+	clearEnv(t)
+	withTempConfigDir(t)
+	keyring.MockInitWithError(keyring.ErrUnsupportedPlatform)
+	t.Cleanup(keyring.MockInit)
+	if _, err := Store(testService, "old", "old-secret"); err != nil {
+		t.Fatal(err)
+	}
+	credPath, err := FilePath(testService)
+	if err != nil {
+		t.Fatal(err)
+	}
+	metaPath, err := MetaPath(testService)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Dir(credPath), 0o500); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Dir(metaPath), 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = os.Chmod(filepath.Dir(credPath), 0o700)
+		_ = os.Chmod(filepath.Dir(metaPath), 0o700)
+	})
+	keyring.MockInit()
+	if _, err := Store(testService, "new", "new-secret"); err == nil {
+		t.Fatal("Store reported success with a stale backend record and an undeleted file")
 	}
 }

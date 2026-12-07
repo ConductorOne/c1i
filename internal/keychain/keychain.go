@@ -96,8 +96,14 @@ func store(service, clientID, clientSecret string, allowFile bool) (Backend, err
 	// C1I_REFUSE_FILE_CREDENTIAL must not lose a working file credential to a
 	// refused login.
 	if err := storeKeyring(service, clientID, clientSecret); err == nil {
-		_, _ = deleteFile(service)
-		_ = DeleteMeta(service)
+		// Record where the credential lives before removing the other copy.
+		// If both the record and the cleanup fail, report the failure instead
+		// of claiming a login whose credential the next command cannot find.
+		recErr := recordBackend(service, clientID, BackendKeyring, false)
+		_, delErr := deleteFile(service)
+		if recErr != nil && delErr != nil {
+			return BackendKeyring, fmt.Errorf("stored the credential in the OS keyring but could not record or remove the old file copy: %w", errors.Join(recErr, delErr))
+		}
 		return BackendKeyring, nil
 	} else if !isKeyringUnavailable(err) {
 		return "", fmt.Errorf("storing in keyring: %w", err)
@@ -113,10 +119,55 @@ func store(service, clientID, clientSecret string, allowFile bool) (Backend, err
 	if err := storeFile(service, clientID, clientSecret); err != nil {
 		return "", err
 	}
-	_ = keyring.Delete(service, acctClientID)
-	_ = keyring.Delete(service, acctClientSecret)
-	_ = DeleteMeta(service)
+	// An older keyring copy cannot be deleted while the keyring is
+	// unavailable. Record that residual so logout does not delete the file and
+	// metadata while the keyring copy can still reappear.
+	priorKeyring := false
+	if m, err := LoadMeta(service); err == nil {
+		priorKeyring = m.Backend == string(BackendKeyring) || m.KeyringResidual
+	}
+	recErr := recordBackend(service, clientID, BackendFile, priorKeyring)
+	delErr := errors.Join(keyring.Delete(service, acctClientID), keyring.Delete(service, acctClientSecret))
+	if priorKeyring && recErr == nil && delErr == nil {
+		// The residual was cleared above only if the deletes succeed; they
+		// did, so there is no keyring copy left.
+		_ = recordBackend(service, clientID, BackendFile, false)
+	}
+	if recErr != nil && delErr != nil {
+		return BackendFile, fmt.Errorf("stored the credential in the file store but could not record it or clear the keyring copy: %w", errors.Join(recErr, delErr))
+	}
 	return BackendFile, nil
+}
+
+// recordBackend writes the minimum metadata LoadStored needs to choose the
+// right store. It preserves any richer metadata the caller wrote earlier.
+func recordBackend(service, clientID string, backend Backend, residual bool) error {
+	m, err := LoadMeta(service)
+	if errors.Is(err, ErrNoMeta) {
+		m = Meta{}
+	} else if err != nil {
+		return err
+	}
+	if m.ClientID != "" && m.ClientID != clientID {
+		// Ownership fields describe the old client; keeping them would make
+		// the new credential look like it owns the old personal client.
+		m.ID, m.Kind, m.Scopes, m.ExpiresTime, m.RequestedExpiry, m.CreatedAt = "", "", nil, "", "", ""
+	}
+	m.ClientID = clientID
+	m.Backend = string(backend)
+	m.KeyringResidual = residual
+	return StoreMeta(service, m)
+}
+
+// recordedBackend returns the backend recorded in metadata, if any. Metadata
+// written by older versions has no backend and keeps the legacy keyring-first
+// fallback.
+func recordedBackend(service string) (Backend, bool) {
+	m, err := LoadMeta(service)
+	if err != nil || m.Backend == "" {
+		return "", false
+	}
+	return Backend(m.Backend), true
 }
 
 // Load returns credentials for service. Precedence: env vars (both set; one
@@ -136,6 +187,44 @@ func Load(service string) (string, string, Backend, error) {
 // env-var credentials. Logout and rotate must act on the stored identity even
 // when C1I_CLIENT_ID/C1I_CLIENT_SECRET select a different one.
 func LoadStored(service string) (string, string, Backend, error) {
+	// Metadata, when present, decides where the credential lives. Falling back
+	// to the other store after a keyring/file switch would let a stale copy
+	// shadow the credential the user just wrote.
+	if backend, ok := recordedBackend(service); ok {
+		switch backend {
+		case BackendKeyring:
+			id, sec, err := loadKeyring(service)
+			if err == nil {
+				return id, sec, BackendKeyring, nil
+			}
+			// Metadata can be stale after a failed metadata write or a store
+			// switch. Fall back to a readable file rather than strand a
+			// working credential; a healthy keyring still wins.
+			if errors.Is(err, keyring.ErrNotFound) || isKeyringUnavailable(err) {
+				if id, sec, ferr := loadFile(service); ferr == nil {
+					return id, sec, BackendFile, nil
+				}
+			}
+			if errors.Is(err, keyring.ErrNotFound) {
+				return "", "", "", fmt.Errorf("the recorded credential is not in the OS keyring: %w", ErrNoCredentials)
+			}
+			if isKeyringUnavailable(err) {
+				return "", "", "", fmt.Errorf("the recorded credential is in the OS keyring, which is unavailable now (%w; %w)", ErrKeyringUnavailable, err)
+			}
+			return "", "", "", fmt.Errorf("loading from keyring: %w", err)
+		case BackendFile:
+			id, sec, err := loadFile(service)
+			if err == nil {
+				return id, sec, BackendFile, nil
+			}
+			if errors.Is(err, ErrNoCredentials) {
+				if id, sec, kerr := loadKeyring(service); kerr == nil {
+					return id, sec, BackendKeyring, nil
+				}
+			}
+			return "", "", "", err
+		}
+	}
 	id, sec, keyringErr := loadKeyring(service)
 	unavailable := false
 	switch {
@@ -171,6 +260,37 @@ func LoadStored(service string) (string, string, Backend, error) {
 // ignoring env-var credentials, which are never stored.
 // It returns "" when nothing is stored.
 func StoredClientID(service string) string {
+	if backend, ok := recordedBackend(service); ok {
+		switch backend {
+		case BackendKeyring:
+			id, _, err := loadKeyring(service)
+			if err == nil {
+				return id
+			}
+			if fid, _, ferr := loadFile(service); ferr == nil {
+				return fid
+			}
+			// The keyring may be temporarily unreachable; the metadata still
+			// names the credential, which lets login/rotate revoke it later.
+			if isKeyringUnavailable(err) {
+				if m, merr := LoadMeta(service); merr == nil {
+					return m.ClientID
+				}
+			}
+			return ""
+		case BackendFile:
+			id, _, err := loadFile(service)
+			if err == nil {
+				return id
+			}
+			if errors.Is(err, ErrNoCredentials) {
+				if kid, _, kerr := loadKeyring(service); kerr == nil {
+					return kid
+				}
+			}
+			return ""
+		}
+	}
 	if id, _, err := loadKeyring(service); err == nil {
 		return id
 	}
@@ -188,8 +308,15 @@ func StoredClientID(service string) string {
 // whether anything was actually removed, so callers can distinguish a real
 // logout from a no-op.
 func Delete(service string) (bool, error) {
-	removed := keyring.Delete(service, acctClientID) == nil
-	if keyring.Delete(service, acctClientSecret) == nil {
+	m, _ := LoadMeta(service)
+	idErr := keyring.Delete(service, acctClientID)
+	secErr := keyring.Delete(service, acctClientSecret)
+	keyringGone := (idErr == nil || errors.Is(idErr, keyring.ErrNotFound)) && (secErr == nil || errors.Is(secErr, keyring.ErrNotFound))
+	if !keyringGone && (m.Backend == string(BackendKeyring) || m.KeyringResidual) {
+		return false, fmt.Errorf("the OS keyring is unavailable and still holds a credential copy: %w", ErrKeyringUnavailable)
+	}
+	removed := idErr == nil
+	if secErr == nil {
 		removed = true
 	}
 	fileRemoved, err := deleteFile(service)

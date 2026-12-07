@@ -241,12 +241,10 @@ func joinLeftover(err, leftover error) error {
 func browserLogin(cmd *cobra.Command, in *lineReader, baseURL string, scope loginScope, expires string, keepPrevious bool) (leftover, err error) {
 	previousIdentity, havePreviousIdentity, err := firstStoredIdentity(baseURL)
 	if err != nil {
-		// An unreachable keyring that still has metadata is the one error we
-		// must not continue past: a file copy would be shadowed on recovery.
-		if errors.Is(err, keychain.ErrKeyringUnavailable) {
-			return nil, keyringUnavailableLoginError(baseURL)
-		}
 		notice(cmd, noticeInfo, fmt.Sprintf("Warning: could not read the stored credential (%v); continuing", err), nil)
+	}
+	if previousIdentity.unreadable {
+		notice(cmd, noticeInfo, fmt.Sprintf("Warning: the previous credential (client id %s) is in the OS keyring, which is unavailable now; this login will store the new credential in the file store and revoke the previous client by its recorded id", printable(previousIdentity.clientID)), nil)
 	}
 	previous := storedClientID(baseURL)
 	if previous == "" && !scope.requested() && isTerminal() {
@@ -254,9 +252,9 @@ func browserLogin(cmd *cobra.Command, in *lineReader, baseURL string, scope logi
 			return nil, err
 		}
 	}
-	keyringOnly := havePreviousIdentity && previousIdentity.backend == keychain.BackendKeyring
+	keyringOnly := havePreviousIdentity && previousIdentity.backend == keychain.BackendKeyring && !previousIdentity.unreadable
 	leftover, grant, err := loginWithBrowser(cmd, in, baseURL, scope, expires, keyringOnly)
-	if err == nil && havePreviousIdentity {
+	if err == nil && havePreviousIdentity && previousIdentity.clientSecret != "" {
 		client.ClearCachedTokenFor(baseURL, previousIdentity.clientID, previousIdentity.clientSecret)
 	}
 	switch {
@@ -440,19 +438,12 @@ func loginWithCredentials(cmd *cobra.Command, baseURL, clientID, clientSecret st
 	previous := storedClientID(baseURL)
 	previousIdentity, havePrevious, err := firstStoredIdentity(baseURL)
 	if err != nil {
-		// Same guard as the browser path: do not write a file credential that
-		// a recovering keyring would shadow, and do not overwrite its metadata.
-		// Check this before verification so a refused login makes no network
-		// call (and writes no client_credentials audit event).
-		if errors.Is(err, keychain.ErrKeyringUnavailable) {
-			return keyringUnavailableLoginError(baseURL)
-		}
 		notice(cmd, noticeInfo, fmt.Sprintf("Warning: could not read the stored credential (%v); continuing", err), nil)
 	}
 	if _, _, err := verifyCredential(cmd, baseURL, clientID, clientSecret); err != nil {
 		return err
 	}
-	keyringOnly := havePrevious && previousIdentity.backend == keychain.BackendKeyring
+	keyringOnly := havePrevious && previousIdentity.backend == keychain.BackendKeyring && !previousIdentity.unreadable
 	backend, err := storeCredential(cmd, baseURL, clientID, clientSecret, keyringOnly)
 	if err != nil {
 		return err
@@ -466,8 +457,12 @@ func loginWithCredentials(cmd *cobra.Command, baseURL, clientID, clientSecret st
 		rememberCredential(cmd, baseURL, &login.Credentials{ClientID: clientID}, keychain.MetaKindProvided, backend)
 	case havePrevious && previousIdentity.metaMatches() && previousIdentity.meta.Kind == keychain.MetaKindPersonalClient:
 		// Re-storing the same client with --client-id keeps its recorded
-		// ownership, so a later logout can still revoke it.
-		if err := keychain.StoreMeta(config.KeychainService(baseURL), previousIdentity.meta); err != nil {
+		// ownership, so a later logout can still revoke it. Record the backend
+		// that was actually used: restoring the pre-login snapshot would point
+		// at the store the credential is no longer in.
+		m := previousIdentity.meta
+		m.Backend = string(backend)
+		if err := keychain.StoreMeta(config.KeychainService(baseURL), m); err != nil {
 			notice(cmd, noticeInfo, fmt.Sprintf("Warning: the credential was stored but its previous metadata could not be restored (%v); 'c1i auth logout' will not revoke it", err), nil)
 		}
 	default:

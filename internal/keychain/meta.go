@@ -24,7 +24,12 @@ type Meta struct {
 	// Backend records where this credential was stored (keyring or file).
 	// The keyring-at-start guard must not treat file metadata as an
 	// unreachable keyring copy.
-	Backend         string   `json:"backend,omitempty"`
+	Backend string `json:"backend,omitempty"`
+	// KeyringResidual records that the file fallback could not remove an
+	// older keyring copy. Logout must not delete the file/metadata while that
+	// copy is unreachable, or the old credential reappears when the keyring
+	// recovers.
+	KeyringResidual bool     `json:"keyringResidual,omitempty"`
 	Scopes          []string `json:"scopes,omitempty"`
 	ExpiresTime     string   `json:"expiresTime,omitempty"`
 	RequestedExpiry string   `json:"requestedExpiry,omitempty"`
