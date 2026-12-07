@@ -45,7 +45,7 @@ A terminal login with no stored credential asks which you want; Enter keeps all
 of your roles and --choose-roles=false skips the question. --choose-roles and
 --scoped-role can't be combined.
 
-A browser login revokes the personal client c1i created at the previous login
+A browser login revokes the personal client c1i created and recorded at the previous login
 once the new credential is stored; --keep-previous keeps it active. A failed
 revoke only warns. A credential supplied with --client-id is never revoked.
 
