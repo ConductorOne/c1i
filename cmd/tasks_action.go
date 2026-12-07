@@ -59,8 +59,10 @@ func (a taskAction) runTaskAction(cmd *cobra.Command, args []string) error {
 	// A verified step-up transaction turns the plain approve into the
 	// step-up action; the flag exists only on approve.
 	verb := a.verb
+	stepUpTxn := ""
 	if f := cmd.Flags().Lookup("step-up-transaction-id"); f != nil {
 		if tx, _ := cmd.Flags().GetString("step-up-transaction-id"); tx != "" {
+			stepUpTxn = tx
 			body["stepUpTransactionId"] = tx
 			verb = "approve-with-step-up"
 		}
@@ -69,14 +71,22 @@ func (a taskAction) runTaskAction(cmd *cobra.Command, args []string) error {
 	var taskData []byte
 	var resolvedStepID string
 	var opts []mutationOpt
+	explicitStep := ""
 	if a.step != stepUnused {
 		// An explicit step needs no lookup, so a preview needs no credentials.
 		if explicit, _ := cmd.Flags().GetString("policy-step-id"); explicit != "" {
+			explicitStep = explicit
 			body["policyStepId"] = explicit
 			resolvedStepID = explicit
 		} else {
 			opts = append(opts, withPreRead(a.stepLookup(taskID, verb, &taskData, &resolvedStepID)))
 		}
+	}
+	// The action routes require the canonical API id, while the task GET (and
+	// the guidance users follow) accepts a legacy numeric id. Canonicalize a
+	// numeric id before a retry that would otherwise skip the step lookup.
+	if stepUpTxn != "" && explicitStep != "" && isNumericTaskID(taskID) && !dryRunActive() {
+		opts = append(opts, withPreRead(a.canonicalTaskPreRead(taskID, verb, &taskData)))
 	}
 	if a.preReads != nil {
 		for _, p := range a.preReads(cmd) {
@@ -92,7 +102,7 @@ func (a taskAction) runTaskAction(cmd *cobra.Command, args []string) error {
 			}
 			if json.Unmarshal(resp, &r) == nil && r.RedirectURL != "" {
 				return &stepUpRequiredError{
-					taskID: taskID, taskURL: taskWebURL(baseURL, taskData, taskID),
+					taskID: taskGuidanceID(taskID, taskData), taskURL: taskWebURL(baseURL, taskData, taskID),
 					redirectURL: r.RedirectURL, policyStepID: resolvedStepID, comment: comment,
 					err: fmt.Errorf("C1 returned a step-up redirect; the approval was not confirmed"),
 				}
@@ -104,12 +114,54 @@ func (a taskAction) runTaskAction(cmd *cobra.Command, args []string) error {
 				return nil
 			}
 			return &stepUpRequiredError{
-				taskID: taskID, taskURL: taskWebURL(baseURL, taskData, taskID),
+				taskID: taskGuidanceID(taskID, taskData), taskURL: taskWebURL(baseURL, taskData, taskID),
 				policyStepID: resolvedStepID, comment: comment, err: err,
 			}
 		}))
 	}
 	return sendMutation(cmd, m, opts...)
+}
+
+// taskGuidanceID is the id a retry command should use: the canonical id the
+// task lookup returned, or the id the caller typed when no lookup ran.
+func taskGuidanceID(typed string, data []byte) string {
+	if id := taskViewID(data); id != "" {
+		return id
+	}
+	return typed
+}
+
+// isNumericTaskID reports a legacy numeric task id. The action routes accept
+// only the canonical API id; GET /api/v1/tasks accepts both.
+func isNumericTaskID(id string) bool {
+	if id == "" {
+		return false
+	}
+	for _, r := range id {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// canonicalTaskPreRead resolves a numeric id to the canonical API id without
+// touching the policy step, so an explicit --policy-step-id retry keeps its
+// step.
+func (a taskAction) canonicalTaskPreRead(taskID, verb string, capture *[]byte) preRead {
+	return preRead{Run: func(ctx context.Context, c *client.Client, m *mutation) ([]resolvedID, error) {
+		data, err := c.Get(ctx, client.Path("/api/v1/tasks/%s", taskID), nil)
+		if err != nil {
+			return nil, fmt.Errorf("resolving the task id for the step-up action: %w", err)
+		}
+		if capture != nil {
+			*capture = data
+		}
+		if id := taskViewID(data); id != "" {
+			m.Path = client.Path("/api/v1/tasks/%s/action/%s", id, verb)
+		}
+		return nil, nil
+	}}
 }
 
 // stepLookup resolves the current policy step before the send, on a dry run
