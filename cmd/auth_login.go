@@ -462,6 +462,20 @@ func loginWithCredentials(cmd *cobra.Command, baseURL, clientID, clientSecret st
 		// at the store the credential is no longer in.
 		m := previousIdentity.meta
 		m.Backend = string(backend)
+		if cur, cerr := keychain.LoadMeta(config.KeychainService(baseURL)); cerr == nil {
+			m.FileResidual = cur.FileResidual
+		} else {
+			m.FileResidual = false
+		}
+		if backend == keychain.BackendFile {
+			// Store has already recorded whether an unreachable keyring copy
+			// remains; the pre-login snapshot predates that record.
+			if cur, cerr := keychain.LoadMeta(config.KeychainService(baseURL)); cerr == nil {
+				m.KeyringResidual = cur.KeyringResidual
+			}
+		} else {
+			m.KeyringResidual = false
+		}
 		if err := keychain.StoreMeta(config.KeychainService(baseURL), m); err != nil {
 			notice(cmd, noticeInfo, fmt.Sprintf("Warning: the credential was stored but its previous metadata could not be restored (%v); 'c1i auth logout' will not revoke it", err), nil)
 		}

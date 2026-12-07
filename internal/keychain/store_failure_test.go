@@ -242,3 +242,117 @@ func TestStoreKeyringCleanupFailureIsReported(t *testing.T) {
 		t.Fatal("Store reported success with a stale backend record and an undeleted file")
 	}
 }
+
+// Legacy metadata plus an existing file credential is the normal headless
+// upgrade path; it must not be mistaken for a residual keyring copy, or logout
+// would be permanently impossible on a host with no keyring.
+func TestLegacyFileMetadataDoesNotBlockLogout(t *testing.T) {
+	clearEnv(t)
+	withTempConfigDir(t)
+	keyring.MockInitWithError(keyring.ErrUnsupportedPlatform)
+	t.Cleanup(keyring.MockInit)
+	if _, err := Store(testService, "old", "old-secret"); err != nil {
+		t.Fatal(err)
+	}
+	if err := StoreMeta(testService, Meta{ClientID: "old", ID: "pc-old", Kind: MetaKindPersonalClient}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Store(testService, "new", "new-secret"); err != nil {
+		t.Fatal(err)
+	}
+	m, err := LoadMeta(testService)
+	if err != nil || m.KeyringResidual {
+		t.Fatalf("meta = %+v (%v), want no residual for a legacy file credential", m, err)
+	}
+	if _, err := Delete(testService); err != nil {
+		t.Fatalf("Delete: %v, want a headless logout to work", err)
+	}
+}
+
+// Legacy metadata with no file credential can only describe a keyring copy;
+// the file fallback records the residual and refuses until the keyring returns.
+func TestLegacyKeyringMetadataRecordsResidual(t *testing.T) {
+	clearEnv(t)
+	withTempConfigDir(t)
+	keyring.MockInit()
+	t.Cleanup(keyring.MockInit)
+	if _, err := Store(testService, "old-keyring", "old-secret"); err != nil {
+		t.Fatal(err)
+	}
+	if err := StoreMeta(testService, Meta{ClientID: "old-keyring", ID: "pc-old", Kind: MetaKindPersonalClient}); err != nil {
+		t.Fatal(err)
+	}
+	keyring.MockInitWithError(keyring.ErrUnsupportedPlatform)
+	if _, err := Store(testService, "new-file", "new-secret"); err != nil {
+		t.Fatal(err)
+	}
+	if m, err := LoadMeta(testService); err != nil || !m.KeyringResidual {
+		t.Fatalf("meta = %+v (%v), want a keyring residual", m, err)
+	}
+	if _, err := Delete(testService); !errors.Is(err, ErrKeyringUnavailable) {
+		t.Fatalf("Delete err = %v, want a refusal", err)
+	}
+	keyring.MockInit()
+	if _, err := Delete(testService); err != nil {
+		t.Fatalf("Delete after keyring recovery: %v", err)
+	}
+}
+
+// If the old file copy survives a keyring store, mark it stale so a later
+// keyring outage cannot serve the superseded credential.
+func TestKeyringStoreMarksSurvivingFileStale(t *testing.T) {
+	clearEnv(t)
+	withTempConfigDir(t)
+	keyring.MockInitWithError(keyring.ErrUnsupportedPlatform)
+	if _, err := Store(testService, "old-file", "old-secret"); err != nil {
+		t.Fatal(err)
+	}
+	credPath, err := FilePath(testService)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Dir(credPath)
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	keyring.MockInit()
+	if _, err := Store(testService, "new-keyring", "new-secret"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	m, err := LoadMeta(testService)
+	if err != nil || !m.FileResidual {
+		t.Fatalf("meta = %+v (%v), want a stale-file marker", m, err)
+	}
+	keyring.MockInitWithError(keyring.ErrUnsupportedPlatform)
+	if id, _, _, err := LoadStored(testService); err == nil || id != "" {
+		t.Fatalf("LoadStored = %q (%v), want the stale file refused", id, err)
+	}
+	keyring.MockInit()
+	if _, err := Delete(testService); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(keyring.MockInit)
+}
+
+// A stale file backend record must not hide a keyring credential the host
+// cannot currently read: logout has to see the keyring cause, not "nothing".
+func TestStaleFileBackendStillSurfacesAnUnavailableKeyring(t *testing.T) {
+	clearEnv(t)
+	withTempConfigDir(t)
+	keyring.MockInit()
+	t.Cleanup(keyring.MockInit)
+	if _, err := Store(testService, "keyring-id", "keyring-secret"); err != nil {
+		t.Fatal(err)
+	}
+	if err := StoreMeta(testService, Meta{ClientID: "keyring-id", ID: "pc-1", Kind: MetaKindPersonalClient, Backend: string(BackendFile)}); err != nil {
+		t.Fatal(err)
+	}
+	keyring.MockInitWithError(keyring.ErrUnsupportedPlatform)
+	if _, _, _, err := LoadStored(testService); !errors.Is(err, ErrKeyringUnavailable) {
+		t.Fatalf("LoadStored err = %v, want ErrKeyringUnavailable", err)
+	}
+}

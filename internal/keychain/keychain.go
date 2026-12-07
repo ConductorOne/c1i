@@ -101,8 +101,12 @@ func store(service, clientID, clientSecret string, allowFile bool) (Backend, err
 		// of claiming a login whose credential the next command cannot find.
 		recErr := recordBackend(service, clientID, BackendKeyring, false)
 		_, delErr := deleteFile(service)
-		if recErr != nil && delErr != nil {
-			return BackendKeyring, fmt.Errorf("stored the credential in the OS keyring but could not record or remove the old file copy: %w", errors.Join(recErr, delErr))
+		if delErr != nil {
+			// Mark the surviving file as stale so a later keyring outage
+			// cannot silently fall back to the superseded credential.
+			if markErr := recordBackendState(service, clientID, BackendKeyring, false, true); markErr != nil && recErr != nil {
+				return BackendKeyring, fmt.Errorf("stored the credential in the OS keyring but could not record or remove the old file copy: %w", errors.Join(recErr, delErr, markErr))
+			}
 		}
 		return BackendKeyring, nil
 	} else if !isKeyringUnavailable(err) {
@@ -114,17 +118,27 @@ func store(service, clientID, clientSecret string, allowFile bool) (Backend, err
 		return "", fmt.Errorf("no OS keyring is available and %s is set; refusing to store the credential in a 0600 file", envRefuseFileCredential)
 	}
 
+	// An older keyring copy cannot be deleted while the keyring is
+	// unavailable. Decide the residual before writing the file: after the
+	// write, loadFile would see the new credential instead of the old state.
+	priorKeyring := false
+	if m, err := LoadMeta(service); err == nil {
+		priorKeyring = m.Backend == string(BackendKeyring) || m.KeyringResidual
+		if m.Backend == "" && (m.ID != "" || m.Kind != "") {
+			// Legacy metadata has no backend. A surviving file credential
+			// means it was file-backed; no file before this store means the
+			// previous credential could only have been in the keyring.
+			if _, _, ferr := loadFile(service); errors.Is(ferr, ErrNoCredentials) {
+				priorKeyring = true
+			}
+		}
+	}
+	// Keep the old file so a failed store can put it back.
+	prevID, prevSecret, prevErr := loadFile(service)
 	// The rename replaces any older file copy. Clearing the keyring copy after
 	// is best-effort: the keyring is unavailable here, so it usually fails.
 	if err := storeFile(service, clientID, clientSecret); err != nil {
 		return "", err
-	}
-	// An older keyring copy cannot be deleted while the keyring is
-	// unavailable. Record that residual so logout does not delete the file and
-	// metadata while the keyring copy can still reappear.
-	priorKeyring := false
-	if m, err := LoadMeta(service); err == nil {
-		priorKeyring = m.Backend == string(BackendKeyring) || m.KeyringResidual
 	}
 	recErr := recordBackend(service, clientID, BackendFile, priorKeyring)
 	delErr := errors.Join(keyring.Delete(service, acctClientID), keyring.Delete(service, acctClientSecret))
@@ -134,6 +148,11 @@ func store(service, clientID, clientSecret string, allowFile bool) (Backend, err
 		_ = recordBackend(service, clientID, BackendFile, false)
 	}
 	if recErr != nil && delErr != nil {
+		if prevErr == nil {
+			_ = storeFile(service, prevID, prevSecret)
+		} else {
+			_, _ = deleteFile(service)
+		}
 		return BackendFile, fmt.Errorf("stored the credential in the file store but could not record it or clear the keyring copy: %w", errors.Join(recErr, delErr))
 	}
 	return BackendFile, nil
@@ -142,6 +161,10 @@ func store(service, clientID, clientSecret string, allowFile bool) (Backend, err
 // recordBackend writes the minimum metadata LoadStored needs to choose the
 // right store. It preserves any richer metadata the caller wrote earlier.
 func recordBackend(service, clientID string, backend Backend, residual bool) error {
+	return recordBackendState(service, clientID, backend, residual, false)
+}
+
+func recordBackendState(service, clientID string, backend Backend, residual, fileResidual bool) error {
 	m, err := LoadMeta(service)
 	if errors.Is(err, ErrNoMeta) {
 		m = Meta{}
@@ -156,6 +179,7 @@ func recordBackend(service, clientID string, backend Backend, residual bool) err
 	m.ClientID = clientID
 	m.Backend = string(backend)
 	m.KeyringResidual = residual
+	m.FileResidual = fileResidual
 	return StoreMeta(service, m)
 }
 
@@ -201,7 +225,10 @@ func LoadStored(service string) (string, string, Backend, error) {
 			// switch. Fall back to a readable file rather than strand a
 			// working credential; a healthy keyring still wins.
 			if errors.Is(err, keyring.ErrNotFound) || isKeyringUnavailable(err) {
-				if id, sec, ferr := loadFile(service); ferr == nil {
+				if m, merr := LoadMeta(service); merr == nil && m.FileResidual {
+					// A known-stale file copy must not stand in for the
+					// keyring credential.
+				} else if id, sec, ferr := loadFile(service); ferr == nil {
 					return id, sec, BackendFile, nil
 				}
 			}
@@ -218,8 +245,12 @@ func LoadStored(service string) (string, string, Backend, error) {
 				return id, sec, BackendFile, nil
 			}
 			if errors.Is(err, ErrNoCredentials) {
-				if id, sec, kerr := loadKeyring(service); kerr == nil {
+				id, sec, kerr := loadKeyring(service)
+				if kerr == nil {
 					return id, sec, BackendKeyring, nil
+				}
+				if isKeyringUnavailable(kerr) {
+					return "", "", "", fmt.Errorf("no file credential is stored for %s, and the OS keyring is currently unavailable (%w; %w; %w)", service, ErrNoCredentials, ErrKeyringUnavailable, kerr)
 				}
 			}
 			return "", "", "", err
@@ -267,8 +298,10 @@ func StoredClientID(service string) string {
 			if err == nil {
 				return id
 			}
-			if fid, _, ferr := loadFile(service); ferr == nil {
-				return fid
+			if m, merr := LoadMeta(service); merr != nil || !m.FileResidual {
+				if fid, _, ferr := loadFile(service); ferr == nil {
+					return fid
+				}
 			}
 			// The keyring may be temporarily unreachable; the metadata still
 			// names the credential, which lets login/rotate revoke it later.
@@ -293,6 +326,10 @@ func StoredClientID(service string) string {
 	}
 	if id, _, err := loadKeyring(service); err == nil {
 		return id
+	} else if isKeyringUnavailable(err) {
+		if m, merr := LoadMeta(service); merr == nil && m.ClientID != "" {
+			return m.ClientID
+		}
 	}
 	if id, _, err := loadFile(service); err == nil {
 		return id

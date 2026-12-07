@@ -29,7 +29,11 @@ type Meta struct {
 	// older keyring copy. Logout must not delete the file/metadata while that
 	// copy is unreachable, or the old credential reappears when the keyring
 	// recovers.
-	KeyringResidual bool     `json:"keyringResidual,omitempty"`
+	KeyringResidual bool `json:"keyringResidual,omitempty"`
+	// FileResidual records that a keyring store could not remove an older
+	// file copy. LoadStored must not fall back to that known-stale file when
+	// the keyring is later unavailable.
+	FileResidual    bool     `json:"fileResidual,omitempty"`
 	Scopes          []string `json:"scopes,omitempty"`
 	ExpiresTime     string   `json:"expiresTime,omitempty"`
 	RequestedExpiry string   `json:"requestedExpiry,omitempty"`

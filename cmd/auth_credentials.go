@@ -48,7 +48,7 @@ func storedIdentities(baseURL string) ([]storedIdentity, error) {
 			// stored": keep the recorded identity so login/rotate can replace
 			// it and revoke it by client id. No secret is available.
 			if errors.Is(err, keychain.ErrKeyringUnavailable) {
-				if m, merr := keychain.LoadMeta(service); merr == nil && m.Backend == string(keychain.BackendKeyring) && m.ClientID != "" {
+				if m, merr := keychain.LoadMeta(service); merr == nil && m.Backend != string(keychain.BackendFile) && m.ClientID != "" {
 					out = append(out, storedIdentity{
 						clientID:   m.ClientID,
 						meta:       m,
@@ -137,6 +137,16 @@ func rememberCredential(cmd *cobra.Command, baseURL string, creds *login.Credent
 		Backend:     string(backend),
 		Scopes:      creds.ScopedRoles,
 		ExpiresTime: creds.ExpiresTime,
+	}
+	if prior, err := keychain.LoadMeta(config.KeychainService(baseURL)); err == nil {
+		if backend == keychain.BackendFile {
+			// A file credential may have replaced an unreachable keyring
+			// copy; keep the residual so logout still refuses to erase it.
+			m.KeyringResidual = prior.KeyringResidual
+		} else {
+			// A keyring store may have left a stale file copy behind.
+			m.FileResidual = prior.FileResidual
+		}
 	}
 	if len(requestedExpiry) > 0 {
 		m.RequestedExpiry = requestedExpiry[0]
@@ -229,9 +239,14 @@ func revokeStoredCredentials(cmd *cobra.Command, baseURL string, identities []st
 	for _, id := range identities {
 		switch {
 		case id.unreadable:
-			notice(cmd, noticeInfo, fmt.Sprintf("Warning: the OS keyring is unavailable, so c1i could not revoke the recorded personal client %s; make the keyring available and retry, or revoke it under personal clients in C1.ai", printable(id.meta.ID)), nil)
-			o.failed = append(o.failed, id.meta.ID)
-			o.err = errors.Join(o.err, keychain.ErrKeyringUnavailable)
+			// No secret is available. For a personal client, name it; for a
+			// provided or legacy credential there is nothing to revoke here.
+			// keychain.Delete still refuses and keeps the metadata.
+			if id.meta.Kind == keychain.MetaKindPersonalClient && id.meta.ID != "" {
+				notice(cmd, noticeInfo, fmt.Sprintf("Warning: the OS keyring is unavailable, so c1i could not revoke the recorded personal client %s; make the keyring available and retry, or revoke it under personal clients in C1.ai", printable(id.meta.ID)), nil)
+				o.failed = append(o.failed, id.meta.ID)
+				o.err = errors.Join(o.err, keychain.ErrKeyringUnavailable)
+			}
 			continue
 		case !id.hasMeta:
 			notice(cmd, noticeInfo, fmt.Sprintf("Warning: the stored credential (client id %s) has no recorded metadata, so c1i did not revoke it; delete it under personal clients in C1.ai if needed", printable(id.clientID)), nil)
