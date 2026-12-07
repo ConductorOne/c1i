@@ -960,7 +960,8 @@ checking once immediately.
   return. If the task is still open, re-read it with "c1i tasks get <task-id>", then
   retry with "tasks approve <canonical-task-id> --policy-step-id <step>
   --step-up-transaction-id <step_up_txn>" using the transaction id from the
-  page URL. Use the 27-character API task id, not a legacy numeric id.
+  page URL. A legacy numeric id also works on this retry (c1i canonicalizes it);
+the 27-character API task id is the safe form.
 - Entitlement-level grantPolicyId/revokePolicyId reading empty is normal,
   not a bug — it means the entitlement inherits the app's default policy.
   Read the task's embedded policy.policy, not the entitlement, to see
