@@ -232,3 +232,50 @@ func TestTaskWebURLEscapesTheSegment(t *testing.T) {
 		}
 	}
 }
+
+// A legacy numeric id is accepted by the task GET but not by the
+// approve-with-step-up route. The guidance must name the canonical id.
+func TestApproveGuidesWithCanonicalIDForNumericTask(t *testing.T) {
+	t.Setenv("C1I_URL", mutTestURL)
+	srv, _, _ := newStepUpServer(t, stepUpDeny)
+	r := runMutationCLI(t, srv, 0, nil, "tasks", "approve", "123")
+	if r.exit != exitError {
+		t.Fatalf("exit = %d (%v), want %d", r.exit, r.err, exitError)
+	}
+	if strings.Contains(r.stderr, "c1i tasks approve 123 ") {
+		t.Errorf("stderr = %q, still guides with the numeric id", r.stderr)
+	}
+	if !strings.Contains(r.stderr, "c1i tasks approve "+stepUpTaskID+" ") {
+		t.Errorf("stderr = %q, want the canonical id in the retry", r.stderr)
+	}
+}
+
+// An explicit --policy-step-id skips the step lookup, so a numeric id needs a
+// separate read to canonicalize the retry path.
+func TestApproveWithTransactionCanonicalizesNumericID(t *testing.T) {
+	t.Setenv("C1I_URL", mutTestURL)
+	srv, paths, _ := newStepUpServer(t, stepUpOK)
+	r := runMutationCLI(t, srv, 0, nil, "tasks", "approve", "123", "--policy-step-id", stepUpStepID, "--step-up-transaction-id", "txn-1")
+	if r.exit != 0 || r.err != nil {
+		t.Fatalf("exit = %d err %v", r.exit, r.err)
+	}
+	if len(*paths) != 1 || !strings.HasSuffix((*paths)[0], "/tasks/"+stepUpTaskID+"/action/approve-with-step-up") {
+		t.Errorf("paths = %v, want the canonical task id", *paths)
+	}
+}
+
+// A numeric id with an explicit step must still preview without credentials:
+// canonicalization is a live-call concern, not a preview one.
+func TestApproveNumericDryRunNeedsNoCredentials(t *testing.T) {
+	t.Setenv("C1I_URL", mutTestURL)
+	r := runCLI(t, nil, nil, "tasks", "approve", "123", "--policy-step-id", stepUpStepID, "--step-up-transaction-id", "txn-1", "--dry-run")
+	if r.exit != 0 || r.err != nil {
+		t.Fatalf("dry run: exit %d err %v", r.exit, r.err)
+	}
+	if !strings.Contains(r.stdout, "/tasks/123/action/approve-with-step-up") {
+		t.Errorf("preview = %q, want the typed numeric path", r.stdout)
+	}
+	if strings.Contains(r.stderr, "authentication failed") {
+		t.Errorf("stderr = %q, want no credential requirement", r.stderr)
+	}
+}

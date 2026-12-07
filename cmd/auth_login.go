@@ -241,6 +241,11 @@ func joinLeftover(err, leftover error) error {
 func browserLogin(cmd *cobra.Command, in *lineReader, baseURL string, scope loginScope, expires string, keepPrevious bool) (leftover, err error) {
 	previousIdentity, havePreviousIdentity, err := firstStoredIdentity(baseURL)
 	if err != nil {
+		// An unreachable keyring that still has metadata is the one error we
+		// must not continue past: a file copy would be shadowed on recovery.
+		if errors.Is(err, keychain.ErrKeyringUnavailable) {
+			return nil, fmt.Errorf("reading the previous credential: %w", err)
+		}
 		notice(cmd, noticeInfo, fmt.Sprintf("Warning: could not read the stored credential (%v); continuing", err), nil)
 	}
 	previous := storedClientID(baseURL)
@@ -437,6 +442,11 @@ func loginWithCredentials(cmd *cobra.Command, baseURL, clientID, clientSecret st
 	previous := storedClientID(baseURL)
 	previousIdentity, havePrevious, err := firstStoredIdentity(baseURL)
 	if err != nil {
+		// Same guard as the browser path: do not write a file credential that
+		// a recovering keyring would shadow, and do not overwrite its metadata.
+		if errors.Is(err, keychain.ErrKeyringUnavailable) {
+			return fmt.Errorf("reading the previous credential: %w", err)
+		}
 		notice(cmd, noticeInfo, fmt.Sprintf("Warning: could not read the stored credential (%v); continuing", err), nil)
 	}
 	keyringOnly := havePrevious && previousIdentity.backend == keychain.BackendKeyring

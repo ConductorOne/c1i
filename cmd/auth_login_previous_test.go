@@ -354,3 +354,76 @@ func TestRotateRevokesThePreviousClientWithoutAKeyring(t *testing.T) {
 		t.Errorf("events = %v stderr = %q, want the previous client revoked", tenant.events, r.stderr)
 	}
 }
+
+// A keyring that is unavailable before login starts must not be mistaken for
+// "no previous credential" when metadata says one was stored: a file copy
+// would be shadowed as soon as the keyring recovers.
+func TestRotateRefusesAKeyringCredentialItCannotRead(t *testing.T) {
+	tenant := &stubTenant{t: t, existing: map[string]string{"pc-old": "old-1@tenant/pcc"}}
+	seed := seedPrevious(t, "old-1@tenant/pcc", oldPersonal)
+	r, _ := runRotate(t, tenant, func(baseURL string) {
+		seed(baseURL)
+		keyring.MockInitWithError(keyring.ErrUnsupportedPlatform)
+		t.Cleanup(keyring.MockInit)
+	})
+	if r.exit == 0 {
+		t.Fatalf("rotate succeeded; stdout %q", r.stdout)
+	}
+	if len(tenant.events) != 0 {
+		t.Errorf("events = %v, want no new client while the keyring is unreadable", tenant.events)
+	}
+	for _, want := range []string{"previous credential", "keyring"} {
+		if !strings.Contains(r.stderr, want) {
+			t.Errorf("stderr = %q, want %q", r.stderr, want)
+		}
+	}
+}
+
+func TestLoginRefusesAKeyringCredentialItCannotRead(t *testing.T) {
+	tenant := &stubTenant{t: t, existing: map[string]string{"pc-old": "old-1@tenant/pcc"}}
+	seed := seedPrevious(t, "old-1@tenant/pcc", oldPersonal)
+	r := runLogin(t, tenant, loginScope{}, "", false, func(baseURL string) {
+		seed(baseURL)
+		keyring.MockInitWithError(keyring.ErrUnsupportedPlatform)
+		t.Cleanup(keyring.MockInit)
+	})
+	if r.err == nil {
+		t.Fatalf("login succeeded; stdout %q", r.out)
+	}
+	if len(tenant.events) != 0 {
+		t.Errorf("events = %v, want no new client while the keyring is unreadable", tenant.events)
+	}
+	if !strings.Contains(r.err.Error(), "previous credential") || !strings.Contains(r.err.Error(), "keyring") {
+		t.Errorf("err = %v, want previous-credential/keyring guidance", r.err)
+	}
+}
+
+// The --client-id path must apply the same keyring-at-start guard as the
+// browser path; otherwise it writes a file copy the recovering keyring shadows
+// and overwrites the previous credential's metadata.
+func TestLoginWithCredentialsRefusesAKeyringCredentialItCannotRead(t *testing.T) {
+	p0Clear(t)
+	t.Setenv("C1I_URL", p0TestBase)
+	p0Store(t, "old-id", "old-sec", &keychain.Meta{ClientID: "old-id", ID: "pc-old", Kind: keychain.MetaKindPersonalClient})
+	srv := newP0Server(t, "old-id")
+	stubCredentialClient(t, srv.srv)
+	keyring.MockInitWithError(keyring.ErrUnsupportedPlatform)
+	t.Cleanup(keyring.MockInit)
+
+	r := runCLI(t, nil, nil, "auth", "login", "--client-id", "new-id", "--client-secret", "new-sec")
+	if r.exit == 0 || r.err == nil {
+		t.Fatalf("login succeeded; stdout %q", r.stdout)
+	}
+	for _, want := range []string{"previous credential", "keyring"} {
+		if !strings.Contains(r.stderr, want) {
+			t.Errorf("stderr = %q, want %q", r.stderr, want)
+		}
+	}
+	path, err := keychain.FilePath(config.KeychainService(p0TestBase))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); err == nil {
+		t.Errorf("a file credential was written at %s", path)
+	}
+}

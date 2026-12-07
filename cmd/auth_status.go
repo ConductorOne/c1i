@@ -4,7 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"time"
 
+	"github.com/ConductorOne/c1i/internal/client"
 	"github.com/ConductorOne/c1i/internal/config"
 	"github.com/ConductorOne/c1i/internal/keychain"
 	"github.com/spf13/cobra"
@@ -18,34 +20,55 @@ var authStatusCmd = &cobra.Command{
 Prints text, not JSON: the tenant, the credential source, and the credential
 class/expiry when metadata is available. It has no --json or --verbose flag;
 use "auth whoami" (JSON by default) for the identity summary, or
-"auth whoami --verbose" for the full roles/permissions arrays.`,
+"auth whoami --verbose" for the full roles/permissions arrays.
+
+The API test mints a fresh bearer instead of reusing the on-disk token cache,
+so a revoked or expired client fails here even when a cached bearer would
+still work. This one check writes a client_credentials audit event.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		baseURL, err := GetBaseURL()
 		if err != nil {
 			return err
 		}
 
-		c, err := newClient(cmd, baseURL)
-		if err != nil {
-			return fmt.Errorf("not authenticated: %w", err)
-		}
-
-		// Probe Load directly to learn which backend served the credentials;
-		// client.New does its own Load but doesn't expose the backend. It runs
-		// after New, which may have moved an older key's credential to the
-		// current one, so the key reported is the one that still exists.
+		// Resolve the active credential once: status must report the source
+		// and verify that same credential, not whatever client.New selects.
+		// keychain.Load checks env vars first, then the keyring, then the file.
 		var service string
 		var backend keychain.Backend
-		loadErr := errors.New("no stored credentials")
+		var clientID, clientSecret string
+		var loadErr error
 		for _, k := range config.KeychainServices(baseURL) {
-			if _, _, b, err := keychain.Load(k); err == nil {
-				service, backend, loadErr = k, b, nil
+			id, secret, b, err := keychain.Load(k)
+			if err == nil {
+				service, backend, clientID, clientSecret, loadErr = k, b, id, secret, nil
 				break
 			}
+			// Keep the most useful diagnosis: prefer a real store/keyring
+			// error over the plain "nothing under this alias" miss.
+			if loadErr == nil || (errors.Is(loadErr, keychain.ErrNoCredentials) && !errors.Is(err, keychain.ErrNoCredentials)) {
+				loadErr = err
+			}
+		}
+		if loadErr != nil {
+			return &client.AuthError{Err: fmt.Errorf("not authenticated: %w", loadErr)}
 		}
 
+		// Mint a fresh bearer: the cached one can outlive a revoked or expired
+		// client, and status must not report that credential as authenticated.
+		c, err := newCredentialClient(cmd, baseURL, clientID, clientSecret)
+		if err != nil {
+			return fmt.Errorf("credentials found but API test failed: %w", err)
+		}
 		body := map[string]any{"pageSize": 1}
 		if _, err := c.Post(cmd.Context(), "/api/v1/search/users", body); err != nil {
+			// Recorded expiry belongs to a stored credential, not env vars:
+			// env credentials are never stored and have no managed lifetime.
+			if backend != keychain.BackendEnv {
+				if expired, ok := recordedExpiry(service); ok && !time.Now().Before(expired) {
+					return fmt.Errorf("credential expired at %s; API test failed: %w", printable(expired.Format(time.RFC3339)), err)
+				}
+			}
 			return fmt.Errorf("credentials found but API test failed: %w", err)
 		}
 
@@ -84,6 +107,19 @@ use "auth whoami" (JSON by default) for the identity summary, or
 		}
 		return nil
 	},
+}
+
+// recordedExpiry returns the expiry recorded beside a stored credential.
+func recordedExpiry(service string) (time.Time, bool) {
+	m, err := keychain.LoadMeta(service)
+	if err != nil || m.ExpiresTime == "" {
+		return time.Time{}, false
+	}
+	t, err := time.Parse(time.RFC3339Nano, m.ExpiresTime)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return t, true
 }
 
 // writeCredentialMeta reports the credential's class and expiry. Logins made

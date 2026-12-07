@@ -90,19 +90,39 @@ func envUses(clientID string) bool {
 }
 
 // firstStoredIdentity returns the first alias holding a credential.
+//
+// A keyring that is unavailable while the file store is empty is usually a
+// no-previous-credential state (a headless first login). It is not when the
+// config directory still holds metadata for this tenant: metadata lives
+// outside the keyring, so its presence means a credential was stored and is
+// currently unreachable. Login and rotate must fail rather than write a file
+// copy that the recovering keyring would shadow.
 func firstStoredIdentity(baseURL string) (storedIdentity, bool, error) {
 	ids, err := storedIdentities(baseURL)
 	if len(ids) == 0 {
-		// "No credential stored" is distinguishable from a real read failure.
-		// A keyring that is unavailable while the file store is empty is still
-		// a no-previous-credential state for login/rotate/status; logout uses
-		// storedIdentities directly so it can report the keyring diagnosis.
+		if errors.Is(err, keychain.ErrKeyringUnavailable) && storedMetaExists(baseURL) {
+			return storedIdentity{}, false, err
+		}
 		if errors.Is(err, keychain.ErrNoCredentials) {
 			return storedIdentity{}, false, nil
 		}
 		return storedIdentity{}, false, err
 	}
 	return ids[0], true, nil
+}
+
+// storedMetaExists reports whether any alias for baseURL has credential
+// metadata. Unreadable metadata counts as present: the safe action is to
+// refuse rather than overwrite a credential that may be in the keyring.
+func storedMetaExists(baseURL string) bool {
+	for _, service := range config.KeychainServices(baseURL) {
+		if _, err := keychain.LoadMeta(service); err == nil {
+			return true
+		} else if !errors.Is(err, keychain.ErrNoMeta) {
+			return true
+		}
+	}
+	return false
 }
 
 // rememberCredential records non-secret metadata beside the stored credential.
