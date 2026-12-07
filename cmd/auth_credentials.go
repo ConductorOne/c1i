@@ -113,8 +113,8 @@ func envUses(clientID string) bool {
 // no-previous-credential state (a headless first login). It is not when the
 // config directory still holds metadata for this tenant: metadata lives
 // outside the keyring, so its presence means a credential was stored and is
-// currently unreachable. Login and rotate must fail rather than write a file
-// copy that the recovering keyring would shadow.
+// currently unreachable. Return a recorded identity so login/rotate can
+// replace it with a file credential and revoke it by id.
 func firstStoredIdentity(baseURL string) (storedIdentity, bool, error) {
 	ids, err := storedIdentities(baseURL)
 	if len(ids) == 0 {
