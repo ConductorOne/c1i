@@ -556,7 +556,8 @@ sends no write): the pre-send existence checks (user and policy ids, `policies
 update`'s current type), which refuse as a real run does, a
 task action's current policy step without `--policy-step-id`, `functions invoke`'s commit (`--commit-id` checked, or the published one
 looked up), `functions update`'s current display name, `decoys update`'s
-current display name, a hosted MCP
+current display name, `decoys delete`'s kind (to refuse a
+workload-federation decoy), a hosted MCP
 server's catalog id (`mcp servers update-credentials` without `--catalog-id`), or the caller for
 `requests create` without `--user-id`. `mcp gateway call` rejects it: c1i
 cannot preview or suppress a tool's side effects, so inspect the tool first
