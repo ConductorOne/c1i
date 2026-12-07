@@ -85,14 +85,15 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   doesn't define is a usage error listing the methods it does define. Default
   behavior (every method) is unchanged when `--method` is omitted.
 - `findings routing-rules|transformation-rules create --insert-at N` puts the
-  new rule at priority/evaluation_order N, shifting every existing rule at or
-  after N down one first (highest order first, so none collide mid-move)
-  instead of 400ing on `create`'s own collision. `--insert-at` overrides any
+  new rule at priority/evaluation_order N, shifting the contiguous run of
+  existing rules at N, N+1, ... down one first (highest order first, so none
+  collide mid-move) instead of 400ing on `create`'s own collision. A gap stops
+  the shift, so rules after the gap stay put. `--insert-at` overrides any
   `priority`/`evaluationOrder` already in `--body-file`; a failure part-way
   through names exactly which rules already shifted (nothing is rolled
   back). It reads the rule list first (authenticated, even with `--dry-run`);
-  a list that returns another page exits `6`, and a rule already at 999 blocks
-  the shift. N is 1-999, the server's order range.
+  a list that returns another page exits `6`, and a rule at 999 blocks the
+  insert only when the shifting run reaches it. N is 1-999, the server's order range.
 - `findings list`, `findings audits list`, and `findings shadow-mcp-occurrences
   list` are aliases for their `search` commands (same flags and endpoint); the
   aliases are hidden from their parents' command lists (they appear under
@@ -172,6 +173,9 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- `automations executions list` reports `duration: null` for a non-terminal
+  execution, matching `completed_at`. Some server builds return a negative
+  duration for a PENDING row; c1i no longer prints it.
 - `automations create` refuses an enabled creation with no steps locally with
   exit `2` instead of sending it for the API's `500 "steps cannot be nil"`.
   Its help now documents the required `stepName`, the one-step-kind rule, and

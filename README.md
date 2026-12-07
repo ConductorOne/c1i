@@ -476,6 +476,8 @@ something up so the previewed body is exact:
   existing rules to compute the shift;
 - `decoys update` without `--display-name` reads the decoy to resend its
   current name;
+- `decoys delete` reads the decoy to refuse a workload-federation decoy before
+  sending;
 - the pre-send existence checks (a `--user-id`, `--owner-id` or `--to-user-id`
   user on a write (`remove-owner` excepted), a policy id on `apps` and `entitlements` writes, the policy type
   `policies update` looks up) run on a preview too, so it refuses what a real
@@ -2251,13 +2253,15 @@ The rule-list endpoints do not currently expose public filtering or paging; use
 and has no `priority` — `--fields priority` therefore matches nothing there.
 `priority`/`evaluation_order` is an exact, unique order: `create` 400s on a
 collision ("order N is already used by another rule") unless `--insert-at N`
-is given, which shifts every existing rule at or after N down one first
-(highest first, so none collide mid-move), then creates the new rule at N;
-it overrides any `priority`/`evaluationOrder` already in `--body-file`. It
+is given, which shifts the contiguous run of existing rules at N, N+1, ...
+down one first (highest first, so none collide mid-move), then creates the
+new rule at N. A gap stops the shift, so rules after the gap stay put; it
+overrides any `priority`/`evaluationOrder` already in `--body-file`. It
 reads the rule list first (authenticated, even with `--dry-run`); a list that
 returns another page exits `6`. N is 1-999 (the server's order range); a rule
-already at 999 cannot be shifted down. A failure part-way through names exactly
-which rules already shifted (nothing is rolled back).
+at 999 blocks the insert only when the shifting run reaches it. A failure
+part-way through names exactly which rules already shifted (nothing is rolled
+back).
 Use JSON files for oneof actions, custom
 finding targets, and nested rules; the commands insert positional IDs into the
 request. `findings create-task` accepts an optional `--policy-id`, looked up first (no
