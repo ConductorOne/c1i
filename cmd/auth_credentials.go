@@ -25,6 +25,10 @@ type storedIdentity struct {
 	meta         keychain.Meta
 	hasMeta      bool
 	backend      keychain.Backend
+	// unreadable is set when metadata records a keyring credential the OS
+	// keyring cannot currently read. The client ID and ownership are still
+	// usable for revocation; the secret is not stored here.
+	unreadable bool
 }
 
 // metaMatches reports whether the recorded metadata describes this credential.
@@ -40,10 +44,24 @@ func storedIdentities(baseURL string) ([]storedIdentity, error) {
 	for _, service := range config.KeychainServices(baseURL) {
 		id, sec, backend, err := keychain.LoadStored(service)
 		if err != nil {
-			// A readable store with no credential is normal; an unreachable
-			// keyring is not, and must not make logout claim there was nothing.
-			// An unusable alias file is not the credential in use, so it must
-			// not block acting on the primary one.
+			// An unavailable keyring with matching metadata is not "nothing
+			// stored": keep the recorded identity so login/rotate can replace
+			// it and revoke it by client id. No secret is available.
+			if errors.Is(err, keychain.ErrKeyringUnavailable) {
+				if m, merr := keychain.LoadMeta(service); merr == nil && m.Backend != string(keychain.BackendFile) && m.ClientID != "" {
+					out = append(out, storedIdentity{
+						clientID:   m.ClientID,
+						meta:       m,
+						hasMeta:    true,
+						backend:    keychain.BackendKeyring,
+						unreadable: true,
+					})
+					continue
+				}
+			}
+			// A readable store with no credential is normal; an unusable alias
+			// file is not the credential in use, so it must not block acting
+			// on the primary one.
 			skip := (errors.Is(err, keychain.ErrNoCredentials) && !errors.Is(err, keychain.ErrKeyringUnavailable)) || errors.Is(err, keychain.ErrCorruptCredential)
 			if !skip && firstErr == nil {
 				firstErr = err
@@ -58,7 +76,7 @@ func storedIdentities(baseURL string) ([]storedIdentity, error) {
 			clientID:     id,
 			clientSecret: sec,
 			meta:         m,
-			hasMeta:      merr == nil,
+			hasMeta:      merr == nil && (m.ID != "" || m.Kind != ""),
 			backend:      backend,
 		})
 	}
@@ -90,13 +108,16 @@ func envUses(clientID string) bool {
 }
 
 // firstStoredIdentity returns the first alias holding a credential.
+//
+// A keyring that is unavailable while the file store is empty is usually a
+// no-previous-credential state (a headless first login). It is not when the
+// config directory still holds metadata for this tenant: metadata lives
+// outside the keyring, so its presence means a credential was stored and is
+// currently unreachable. Return a recorded identity so login/rotate can
+// replace it with a file credential and revoke it by id.
 func firstStoredIdentity(baseURL string) (storedIdentity, bool, error) {
 	ids, err := storedIdentities(baseURL)
 	if len(ids) == 0 {
-		// "No credential stored" is distinguishable from a real read failure.
-		// A keyring that is unavailable while the file store is empty is still
-		// a no-previous-credential state for login/rotate/status; logout uses
-		// storedIdentities directly so it can report the keyring diagnosis.
 		if errors.Is(err, keychain.ErrNoCredentials) {
 			return storedIdentity{}, false, nil
 		}
@@ -108,13 +129,24 @@ func firstStoredIdentity(baseURL string) (storedIdentity, bool, error) {
 // rememberCredential records non-secret metadata beside the stored credential.
 // It is best-effort: a credential that works is not thrown away because the
 // metadata file could not be written, but the user is told what is missing.
-func rememberCredential(cmd *cobra.Command, baseURL string, creds *login.Credentials, kind string, requestedExpiry ...string) {
+func rememberCredential(cmd *cobra.Command, baseURL string, creds *login.Credentials, kind string, backend keychain.Backend, requestedExpiry ...string) {
 	m := keychain.Meta{
 		ClientID:    creds.ClientID,
 		ID:          creds.ID,
 		Kind:        kind,
+		Backend:     string(backend),
 		Scopes:      creds.ScopedRoles,
 		ExpiresTime: creds.ExpiresTime,
+	}
+	if prior, err := keychain.LoadMeta(config.KeychainService(baseURL)); err == nil {
+		if backend == keychain.BackendFile {
+			// A file credential may have replaced an unreachable keyring
+			// copy; keep the residual so logout still refuses to erase it.
+			m.KeyringResidual = prior.KeyringResidual
+		} else {
+			// A keyring store may have left a stale file copy behind.
+			m.FileResidual = prior.FileResidual
+		}
 	}
 	if len(requestedExpiry) > 0 {
 		m.RequestedExpiry = requestedExpiry[0]
@@ -206,6 +238,16 @@ func revokeStoredCredentials(cmd *cobra.Command, baseURL string, identities []st
 	}
 	for _, id := range identities {
 		switch {
+		case id.unreadable:
+			// No secret is available. For a personal client, name it; for a
+			// provided or legacy credential there is nothing to revoke here.
+			// keychain.Delete still refuses and keeps the metadata.
+			if id.meta.Kind == keychain.MetaKindPersonalClient && id.meta.ID != "" {
+				notice(cmd, noticeInfo, fmt.Sprintf("Warning: the OS keyring is unavailable, so c1i could not revoke the recorded personal client %s; make the keyring available and retry, or revoke it under personal clients in C1.ai", printable(id.meta.ID)), nil)
+				o.failed = append(o.failed, id.meta.ID)
+				o.err = errors.Join(o.err, keychain.ErrKeyringUnavailable)
+			}
+			continue
 		case !id.hasMeta:
 			notice(cmd, noticeInfo, fmt.Sprintf("Warning: the stored credential (client id %s) has no recorded metadata, so c1i did not revoke it; delete it under personal clients in C1.ai if needed", printable(id.clientID)), nil)
 			continue

@@ -20,12 +20,21 @@ import (
 func seedPrevious(t *testing.T, clientID string, meta *keychain.Meta) func(string) {
 	return func(baseURL string) {
 		service := config.KeychainService(baseURL)
-		if _, err := keychain.Store(service, clientID, "old-sec"); err != nil {
+		backend, err := keychain.Store(service, clientID, "old-sec")
+		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { _ = keychain.DeleteMeta(service) })
+		t.Cleanup(func() {
+			_, _ = keychain.Delete(service)
+			_, _ = keychain.DeleteFile(service)
+			_ = keychain.DeleteMeta(service)
+		})
 		if meta != nil {
-			if err := keychain.StoreMeta(service, *meta); err != nil {
+			m := *meta
+			if m.Backend == "" {
+				m.Backend = string(backend)
+			}
+			if err := keychain.StoreMeta(service, m); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -352,5 +361,284 @@ func TestRotateRevokesThePreviousClientWithoutAKeyring(t *testing.T) {
 	}
 	if !hasEvent(tenant.events, "delete pc-old ") || strings.Contains(r.stderr, "keyring copy") {
 		t.Errorf("events = %v stderr = %q, want the previous client revoked", tenant.events, r.stderr)
+	}
+}
+
+// A keyring that is unavailable before login starts must not be mistaken for
+// "no previous credential": login falls back to the file store and revokes the
+// recorded client by id, so the old credential does not stay active.
+func TestRotateReplacesAKeyringCredentialItCannotRead(t *testing.T) {
+	tenant := &stubTenant{t: t, existing: map[string]string{"pc-old": "old-1@tenant/pcc"}}
+	seed := seedPrevious(t, "old-1@tenant/pcc", oldPersonal)
+	r, _ := runRotate(t, tenant, func(baseURL string) {
+		seed(baseURL)
+		keyring.MockInitWithError(keyring.ErrUnsupportedPlatform)
+		t.Cleanup(keyring.MockInit)
+	})
+	if r.exit != 0 || r.err != nil {
+		t.Fatalf("rotate: exit %d err %v stderr %q", r.exit, r.err, r.stderr)
+	}
+	if !hasEvent(tenant.events, "delete pc-old ") {
+		t.Errorf("events = %v, want the unreadable previous client revoked by id", tenant.events)
+	}
+	if strings.Contains(r.stderr, "keyring copy") {
+		t.Errorf("stderr = %q, want no shadow warning", r.stderr)
+	}
+}
+
+func TestLoginReplacesAKeyringCredentialItCannotRead(t *testing.T) {
+	tenant := &stubTenant{t: t, existing: map[string]string{"pc-old": "old-1@tenant/pcc"}}
+	seed := seedPrevious(t, "old-1@tenant/pcc", oldPersonal)
+	r := runLogin(t, tenant, loginScope{}, "", false, func(baseURL string) {
+		seed(baseURL)
+		keyring.MockInitWithError(keyring.ErrUnsupportedPlatform)
+		t.Cleanup(keyring.MockInit)
+	})
+	if r.err != nil {
+		t.Fatalf("login failed: %v", r.err)
+	}
+	if !hasEvent(tenant.events, "delete pc-old ") {
+		t.Errorf("events = %v, want the unreadable previous client revoked by id", tenant.events)
+	}
+	if r.err != nil && strings.Contains(r.err.Error(), "keyring copy") {
+		t.Errorf("err = %v, want no shadow refusal", r.err)
+	}
+}
+
+// The --client-id path also falls back to the file store. It cannot revoke the
+// previous client, so it warns and leaves the new credential usable.
+func TestLoginWithCredentialsFallsBackFromAKeyringCredentialItCannotRead(t *testing.T) {
+	p0Clear(t)
+	t.Setenv("C1I_URL", p0TestBase)
+	p0Store(t, "old-id", "old-sec", &keychain.Meta{ClientID: "old-id", ID: "pc-old", Kind: keychain.MetaKindPersonalClient})
+	srv := newP0Server(t, "old-id")
+	stubCredentialClient(t, srv.srv)
+	keyring.MockInitWithError(keyring.ErrUnsupportedPlatform)
+	t.Cleanup(keyring.MockInit)
+
+	r := runCLI(t, nil, nil, "auth", "login", "--client-id", "new-id", "--client-secret", "new-sec")
+	if r.exit != 0 || r.err != nil {
+		t.Fatalf("login: exit %d err %v stderr %q", r.exit, r.err, r.stderr)
+	}
+	if !strings.Contains(r.stderr, "still active") {
+		t.Errorf("stderr = %q, want the previous-client warning", r.stderr)
+	}
+	path, err := keychain.FilePath(config.KeychainService(p0TestBase))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Errorf("file credential missing at %s: %v", path, err)
+	}
+	m, err := keychain.LoadMeta(config.KeychainService(p0TestBase))
+	if err != nil || m.Backend != string(keychain.BackendFile) || m.ClientID != "new-id" || !m.KeyringResidual {
+		t.Errorf("meta = %+v (%v), want a file-backed new-id record with the keyring residual", m, err)
+	}
+}
+
+// File-backed metadata with no file credential must not lock a headless host
+// out of login: no keyring copy can exist to shadow the new credential.
+func TestFirstStoredIdentityIgnoresFileMetadataWhenTheFileIsGone(t *testing.T) {
+	p0Clear(t)
+	keyring.MockInitWithError(keyring.ErrUnsupportedPlatform)
+	t.Cleanup(keyring.MockInit)
+	p0Store(t, "cid", "secret", &keychain.Meta{ClientID: "cid", ID: "pc-1", Kind: keychain.MetaKindPersonalClient})
+	service := config.KeychainService(p0TestBase)
+	path, err := keychain.FilePath(service)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := firstStoredIdentity(p0TestBase); err != nil || ok {
+		t.Fatalf("firstStoredIdentity = ok %v err %v, want no previous credential", ok, err)
+	}
+}
+
+// A same-client-id re-login must record the backend it actually used. Restoring
+// the pre-login snapshot leaves every later command reading the other store.
+func TestLoginWithCredentialsSameClientTracksTheNewBackend(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		startKeyring bool
+		runKeyring   bool
+		want         keychain.Backend
+	}{
+		{name: "keyring to file", startKeyring: true, runKeyring: false, want: keychain.BackendFile},
+		{name: "file to keyring", startKeyring: false, runKeyring: true, want: keychain.BackendKeyring},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p0Clear(t)
+			t.Setenv("C1I_URL", p0TestBase)
+			if tc.startKeyring {
+				keyring.MockInit()
+			} else {
+				keyring.MockInitWithError(keyring.ErrUnsupportedPlatform)
+			}
+			t.Cleanup(keyring.MockInit)
+			p0Store(t, "same-id", "old-sec", &keychain.Meta{ClientID: "same-id", ID: "pc-1", Kind: keychain.MetaKindPersonalClient})
+			srv := newP0Server(t, "same-id")
+			stubCredentialClient(t, srv.srv)
+			if tc.runKeyring {
+				keyring.MockInit()
+			} else {
+				keyring.MockInitWithError(keyring.ErrUnsupportedPlatform)
+			}
+			r := runCLI(t, nil, nil, "auth", "login", "--client-id", "same-id", "--client-secret", "new-sec")
+			if r.exit != 0 || r.err != nil {
+				t.Fatalf("login: exit %d err %v stderr %q", r.exit, r.err, r.stderr)
+			}
+			service := config.KeychainService(p0TestBase)
+			m, err := keychain.LoadMeta(service)
+			if err != nil || m.Backend != string(tc.want) {
+				t.Fatalf("meta = %+v (%v), want backend %s", m, err, tc.want)
+			}
+			if tc.want == keychain.BackendFile && !m.KeyringResidual {
+				t.Errorf("meta = %+v, want the keyring residual preserved", m)
+			}
+			id, _, backend, err := keychain.LoadStored(service)
+			if err != nil || id != "same-id" || backend != tc.want {
+				t.Fatalf("LoadStored = %q/%s (%v), want same-id/%s", id, backend, err, tc.want)
+			}
+		})
+	}
+}
+
+// Logout must not treat a secret-less unreadable-keyring identity as revoked:
+// it keeps the metadata and exits non-zero so a rerun can revoke it.
+func TestLogoutKeepsMetadataWhenTheKeyringIsUnreadable(t *testing.T) {
+	p0Clear(t)
+	t.Setenv("C1I_URL", p0TestBase)
+	keyring.MockInit()
+	t.Cleanup(keyring.MockInit)
+	p0Store(t, "cid", "secret", &keychain.Meta{ClientID: "cid", ID: "pc-1", Kind: keychain.MetaKindPersonalClient})
+	keyring.MockInitWithError(keyring.ErrUnsupportedPlatform)
+	r := runCLI(t, nil, nil, "auth", "logout")
+	if r.exit == 0 || r.err == nil {
+		t.Fatalf("logout exit %d err %v; want a failure", r.exit, r.err)
+	}
+	if !strings.Contains(r.stderr, "keyring") {
+		t.Errorf("stderr = %q, want the keyring cause", r.stderr)
+	}
+	if _, err := keychain.LoadMeta(config.KeychainService(p0TestBase)); err != nil {
+		t.Errorf("metadata was removed: %v", err)
+	}
+}
+
+// Rotate must not silently skip a previous credential it cannot read: doing so
+// would leave that live client active and still claim a clean rotation.
+func TestRotateFailsWhenThePreviousCredentialCannotBeRead(t *testing.T) {
+	tenant := &stubTenant{t: t, existing: map[string]string{"pc-old": "old-1@tenant/pcc"}}
+	seed := seedPrevious(t, "old-1@tenant/pcc", oldPersonal)
+	r, baseURL := runRotate(t, tenant, func(baseURL string) {
+		noKeyring(t)
+		seed(baseURL)
+		path, err := keychain.FilePath(config.KeychainService(baseURL))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(path, 0o000); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(path, 0o600) })
+	})
+	if r.exit == 0 || r.err == nil {
+		t.Fatalf("rotate exit %d err %v; want a read failure", r.exit, r.err)
+	}
+	if len(tenant.events) != 0 {
+		t.Errorf("events = %v, want no new client before the previous one is readable", tenant.events)
+	}
+	if !strings.Contains(r.stderr, "reading the previous credential") {
+		t.Errorf("stderr = %q, want the read-failure cause", r.stderr)
+	}
+	_ = baseURL
+}
+
+// After a file fallback, logout must not erase the metadata while the old
+// keyring copy is still unreachable: the residual marker makes it refuse.
+func TestLogoutRefusesAfterFileFallbackWithResidualKeyring(t *testing.T) {
+	p0Clear(t)
+	t.Setenv("C1I_URL", p0TestBase)
+	keyring.MockInit()
+	t.Cleanup(keyring.MockInit)
+	p0Store(t, "old-id", "old-sec", &keychain.Meta{ClientID: "old-id", ID: "pc-old", Kind: keychain.MetaKindPersonalClient})
+	srv := newP0Server(t, "old-id")
+	stubCredentialClient(t, srv.srv)
+	keyring.MockInitWithError(keyring.ErrUnsupportedPlatform)
+
+	r := runCLI(t, nil, nil, "auth", "login", "--client-id", "new-id", "--client-secret", "new-sec")
+	if r.exit != 0 || r.err != nil {
+		t.Fatalf("login: exit %d err %v stderr %q", r.exit, r.err, r.stderr)
+	}
+	r = runCLI(t, nil, nil, "auth", "logout")
+	if r.exit == 0 || r.err == nil {
+		t.Fatalf("logout exit %d err %v; want a refusal with a residual keyring copy", r.exit, r.err)
+	}
+	if !strings.Contains(r.stderr, "keyring") {
+		t.Errorf("stderr = %q, want the keyring cause", r.stderr)
+	}
+	if _, err := keychain.LoadMeta(config.KeychainService(p0TestBase)); err != nil {
+		t.Errorf("metadata removed: %v", err)
+	}
+	if _, err := os.Stat(mustFilePath(t)); err != nil {
+		t.Errorf("file credential removed: %v", err)
+	}
+}
+
+func mustFilePath(t *testing.T) string {
+	t.Helper()
+	path, err := keychain.FilePath(config.KeychainService(p0TestBase))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// Legacy metadata (no backend field) with a recorded client is still an
+// unreachable keyring credential; rotate must revoke it by id.
+func TestRotateRevokesLegacyMetadataWithoutABackend(t *testing.T) {
+	tenant := &stubTenant{t: t, existing: map[string]string{"pc-old": "old-1@tenant/pcc"}}
+	seed := seedPrevious(t, "old-1@tenant/pcc", oldPersonal)
+	r, _ := runRotate(t, tenant, func(baseURL string) {
+		seed(baseURL)
+		service := config.KeychainService(baseURL)
+		m, err := keychain.LoadMeta(service)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.Backend = ""
+		if err := keychain.StoreMeta(service, m); err != nil {
+			t.Fatal(err)
+		}
+		keyring.MockInitWithError(keyring.ErrUnsupportedPlatform)
+		t.Cleanup(keyring.MockInit)
+	})
+	if r.exit != 0 || r.err != nil {
+		t.Fatalf("rotate: exit %d err %v stderr %q", r.exit, r.err, r.stderr)
+	}
+	if !hasEvent(tenant.events, "delete pc-old ") {
+		t.Errorf("events = %v, want the legacy previous client revoked by id", tenant.events)
+	}
+}
+
+// An unreadable provided credential has no personal client to revoke; logout
+// must fail with the keyring cause, not an empty client-id message.
+func TestLogoutUnreadableProvidedCredentialMessage(t *testing.T) {
+	p0Clear(t)
+	t.Setenv("C1I_URL", p0TestBase)
+	keyring.MockInit()
+	t.Cleanup(keyring.MockInit)
+	p0Store(t, "provided-id", "secret", &keychain.Meta{ClientID: "provided-id", Kind: keychain.MetaKindProvided})
+	keyring.MockInitWithError(keyring.ErrUnsupportedPlatform)
+	r := runCLI(t, nil, nil, "auth", "logout")
+	if r.exit == 0 || r.err == nil {
+		t.Fatalf("logout exit %d err %v; want a refusal", r.exit, r.err)
+	}
+	if strings.Contains(r.stderr, "personal client  ") || strings.Contains(r.stderr, "revoke client  ") {
+		t.Errorf("stderr = %q, want no empty personal-client id", r.stderr)
+	}
+	if !strings.Contains(r.stderr, "keyring") {
+		t.Errorf("stderr = %q, want the keyring cause", r.stderr)
 	}
 }

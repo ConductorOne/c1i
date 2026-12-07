@@ -55,6 +55,14 @@ the stored credential.`,
 			}
 			notice(cmd, noticeInfo, "Warning: the OS keyring is unavailable; continuing with file-backed credentials", nil)
 		}
+		// Refuse before revoking if a residual keyring copy cannot be cleared:
+		// otherwise logout would delete the client but leave its dead
+		// credential stored behind the refusal.
+		for _, service := range config.KeychainServices(baseURL) {
+			if err := keychain.CanRemove(service); err != nil {
+				return fmt.Errorf("logout: %w", err)
+			}
+		}
 		revoke := revokeStoredCredentials(cmd, baseURL, identities)
 		out := cmd.OutOrStdout()
 		if revoke.err != nil {
