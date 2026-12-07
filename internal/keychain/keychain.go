@@ -96,17 +96,17 @@ func store(service, clientID, clientSecret string, allowFile bool) (Backend, err
 	// C1I_REFUSE_FILE_CREDENTIAL must not lose a working file credential to a
 	// refused login.
 	if err := storeKeyring(service, clientID, clientSecret); err == nil {
-		// Record where the credential lives before removing the other copy.
-		// If both the record and the cleanup fail, report the failure instead
-		// of claiming a login whose credential the next command cannot find.
-		recErr := recordBackend(service, clientID, BackendKeyring, false)
+		// Record the stale-file marker before removing the old copy, so a
+		// later keyring outage cannot fall back to it. Clear the marker only
+		// after the delete succeeds.
+		recErr := recordBackendState(service, clientID, BackendKeyring, false, true)
 		_, delErr := deleteFile(service)
-		if delErr != nil {
-			// Mark the surviving file as stale so a later keyring outage
-			// cannot silently fall back to the superseded credential.
-			if markErr := recordBackendState(service, clientID, BackendKeyring, false, true); markErr != nil && recErr != nil {
-				return BackendKeyring, fmt.Errorf("stored the credential in the OS keyring but could not record or remove the old file copy: %w", errors.Join(recErr, delErr, markErr))
+		if delErr == nil {
+			if recErr == nil {
+				_ = recordBackend(service, clientID, BackendKeyring, false)
 			}
+		} else if recErr != nil {
+			return BackendKeyring, fmt.Errorf("stored the credential in the OS keyring but could not record or remove the old file copy: %w", errors.Join(recErr, delErr))
 		}
 		return BackendKeyring, nil
 	} else if !isKeyringUnavailable(err) {
