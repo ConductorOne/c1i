@@ -53,10 +53,15 @@ revoke leaves it active and exits non-zero.
 		removeUnusableAliases(cmd, baseURL)
 		previous, havePrevious, err := firstStoredIdentity(baseURL)
 		if err != nil {
+			// The unreadable-keyring case returns a recorded identity, not an
+			// error. Any error here is a real read failure (a corrupt or
+			// unreadable store): rotating would leave its live client active
+			// with no way to revoke it, so fail before creating anything.
 			if errors.Is(err, keychain.ErrKeyringUnavailable) {
-				return keyringUnavailableLoginError(baseURL)
+				notice(cmd, noticeInfo, fmt.Sprintf("Warning: the stored credential's keyring is unavailable (%v); c1i will rotate and store the new credential in the file store", err), nil)
+			} else {
+				return fmt.Errorf("reading the previous credential: %w", err)
 			}
-			return fmt.Errorf("reading the previous credential: %w", err)
 		}
 
 		expires, err := credentialExpiry(cmd)
@@ -73,7 +78,7 @@ revoke leaves it active and exits non-zero.
 			}
 		}
 
-		keyringOnly := havePrevious && previous.backend == keychain.BackendKeyring
+		keyringOnly := havePrevious && previous.backend == keychain.BackendKeyring && !previous.unreadable
 		leftover, grant, err := loginWithBrowser(cmd, in, baseURL, scope, expires, keyringOnly)
 		if err != nil {
 			return joinLeftover(err, leftover)
