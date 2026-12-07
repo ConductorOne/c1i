@@ -16,14 +16,21 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   with a warning. Delete it under personal clients in C1.ai, or log in again
   and remove the old client.
 - Revocation stops new token mints. An access token minted before the revoke
-  remains valid until it expires (the API's token TTL, about 30 minutes), and
-  c1i's token cache (on disk, or the OS keyring when available) can keep using
-  it for that window on a host that copied the credential.
+  is rejected on its next request once C1's session credential cache
+  refreshes - typically within about a minute. It does not stay valid for the
+  token's full lifetime; a host that copied the credential can use it only for
+  that short window.
 - `auth logout` can now exit non-zero. It exits `1` when nothing is stored and
   the OS keyring is unavailable (0.12.0 exited `0`). A failed revoke keeps the
   credential and exits with that error's mapped code: commonly `3`/`4`/`6`,
   `5` when rate limited, or `1` for a transport failure. Teardown scripts that
   run `auth logout` under `set -e` must tolerate this.
+- `auth status` mints a fresh bearer for its identity check instead of using
+  the token cache, so a status check can write one `client_credentials` audit
+  event. An unavailable keyring is a recovery, not a refusal: login and rotate
+  verify the new credential (one audit event) before storing it in the file
+  store. A genuinely unreadable stored credential (a permission-denied store)
+  still stops rotate before it creates a replacement.
 - `tasks approve` on a step that requires step-up exits `1` instead of `2`;
   scripts that branch on exit `2` must update. The message prints the task URL;
   after completing the step-up, retry with `--policy-step-id` and
@@ -106,11 +113,12 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `--annotation key=value` follows the server's per-key PATCH semantics
   (overwrite, leave unchanged, or delete with `key=`); `delete` is soft — the
   decoy leaves `list`/`search` and a repeat delete exits 0, while `get` still
-  returns it with no `deletedAt` field (`disabled` stays false) and
-  `update`/`rotate` still succeed on it; the API's delete contract also
-  disables the paired credential, but that state is not exposed. A
-  workload-federation decoy
-  cannot be deleted (404). `search`
+  returns it with no `deletedAt` field (`disabled` keeps its pre-delete value)
+  and `update`/`rotate` still succeed on it; the API's delete also disables the
+  paired credential, but that state is not exposed. Every delete reads the
+  decoy first (even `--dry-run`), so it needs decoy read access. A
+  workload-federation decoy cannot be deleted: the API would answer 404, but
+  c1i refuses before sending (exit 2). `search`
   filters by `--query`, `--kind`, `--status`, and `--has-been-used`.
 - `c1i auth rotate` replaces the stored credential and revokes the previous
   personal client.
@@ -131,7 +139,7 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `--step-up-transaction-id` with `--policy-step-id` retries through
   approve-with-step-up. The task page may already have applied the approval
   on load, so check `c1i tasks get <id>` before retrying.
-- `c1i auth logout` revokes the personal client c1i created, not just the local
+- `c1i auth logout` revokes the personal client c1i created and recorded, not just the local
   copy. A failed revoke removes nothing and exits with the API error's code
   (for example `3` or `6`), so a rerun can still revoke it; an expired or
   deleted credential (its token request answers 400 `invalid_client` or 401,
@@ -148,10 +156,15 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   client (404: deleted, or a different user approved), since it may still be
   active; a client already revoked (`deletedAt`) is noted and exits `0`. It
   does not revoke the client `C1I_CLIENT_ID` names.
-- Login and rotate fail, deleting the new client and changing nothing, when the
-  previous credential is in the OS keyring and the keyring fails before the new
-  one is stored: a file copy would be shadowed by the keyring copy once it
-  recovers. A host with no keyring at all stores to the file as before.
+- Login and rotate recover from an unavailable OS keyring: the new credential
+  is stored in the 0600 file store and the recorded previous client is revoked
+  by id. Metadata records the file backend, so the new credential remains in
+  use when the keyring recovers; the old keyring entry stays until it is
+  reachable. `auth logout` refuses to claim success while a residual keyring
+  copy cannot be cleared. A host with no keyring at all stores to the file as
+  before. A permission-denied store still fails rotate rather than skipping its
+  revoke. A corrupt file is removed with a warning, and rotate then proceeds
+  without revoking the client it could not read.
 - Logout, login and rotate treat `C1I_CLIENT_ID` as the credential in use only
   when `C1I_CLIENT_SECRET` is set too.
 - `c1i mcp gateway` re-mints its bearer once when the gateway answers 401, so a
