@@ -184,3 +184,17 @@ func TestAutomationsExecutionsListSkipsMissingWrapper(t *testing.T) {
 		t.Fatalf("rows = %v, want only e1", rows)
 	}
 }
+
+// A pending execution's duration is meaningless; some server builds return a
+// negative one computed from a zero completed_at. Gate it on completion, like
+// completed_at itself.
+func TestExecutionRowDurationIsNullUntilCompleted(t *testing.T) {
+	row := executionRow(executionListItem{ID: "e1", State: "AUTOMATION_EXECUTION_STATE_PENDING", Duration: "-1796600405s"})
+	if got, ok := row["duration"]; !ok || got != nil {
+		t.Errorf("pending duration = %#v (present %v), want untyped nil", got, ok)
+	}
+	row = executionRow(executionListItem{ID: "e2", CompletedAt: "2026-01-02T03:04:05Z", Duration: "60s"})
+	if got := row["duration"]; got != "60s" {
+		t.Errorf("completed duration = %v, want 60s", got)
+	}
+}
