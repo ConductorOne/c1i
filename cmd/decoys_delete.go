@@ -29,7 +29,7 @@ exit 0 is the success signal. Honors --dry-run.`,
 			withPreRead(preRead{Run: func(ctx context.Context, c *client.Client, _ *mutation) ([]resolvedID, error) {
 				data, err := c.Get(ctx, decoyPath(id), nil)
 				if err != nil {
-					return nil, err
+					return nil, fmt.Errorf("API error: %w", err)
 				}
 				raw, err := resourceAt(data, "id", []string{"decoy"})
 				if err != nil {
