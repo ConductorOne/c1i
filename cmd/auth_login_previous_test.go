@@ -24,7 +24,11 @@ func seedPrevious(t *testing.T, clientID string, meta *keychain.Meta) func(strin
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { _ = keychain.DeleteMeta(service) })
+		t.Cleanup(func() {
+			_, _ = keychain.Delete(service)
+			_, _ = keychain.DeleteFile(service)
+			_ = keychain.DeleteMeta(service)
+		})
 		if meta != nil {
 			m := *meta
 			if m.Backend == "" {
