@@ -49,7 +49,7 @@ Only the bearer c1i attaches automatically for REST commands is cached and
 reused across invocations until it nears expiry, so a run of one-shot commands
 does not write a `client_credentials` audit event each time. It uses the OS
 keychain when available; on Unix-like hosts without a usable keyring, it uses
-a hardened `0600` file fallback. `auth token` and `mcp gateway` always mint a
+a hardened `0600` file fallback. `auth token`, `auth status` and `mcp gateway` always mint a
 fresh bearer and never persist it; `auth token --fields` is a usage error
 because its default output is a raw token, not a JSON object.
 `C1I_NO_TOKEN_CACHE=1`/`true` disables the REST-client cache (`0`/`false` keep
@@ -66,8 +66,9 @@ approving user cannot find (404) may still be active: login warns, rotate
 exits 1. Revocation only covers a credential c1i created **and recorded**: one
 stored by c1i 0.12.0 or earlier has no recorded metadata, so login, logout and
 rotate warn and leave it active (delete it in C1.ai). Revocation also stops
-new token mints only; an already-minted bearer stays valid until its TTL
-(about 30 minutes), which c1i's token cache (on disk, or the OS keyring when available) can keep using.
+new token mints only; an already-minted bearer is rejected once C1's credential
+cache refreshes (roughly a minute), not after the token's full lifetime. A host
+that copied it can use it only for that short window.
 `c1i auth logout` revokes the personal client c1i created and then removes the
 stored credential; if the revoke fails it removes nothing and exits with the
 API error's code (for example 3 or 6), so rerun it, or revoke the client in C1.ai and
@@ -1269,9 +1270,13 @@ resource with `--resource-id` likewise means you drop
   `deletedAt` set (`search --include-deleted` also finds it).
 - `decoys delete <decoy-id>` is soft but has no `deletedAt` projection:
   `list`/`search` omit it and a repeat delete exits `0`, while `get` still
-  returns it (disabled stays false) and `update`/`rotate` still succeed;
-  `rotate` returns fresh material. A workload-federation decoy cannot be
-  deleted (404); remove its service-principal trust instead.
+  returns it (disabled keeps its pre-delete value) and `update`/`rotate` still
+  succeed; `rotate` returns fresh material. The API's delete also disables the
+  paired credential; the decoy projection does not show it, so `get`'s
+  `disabled: false` is not evidence it is live. A workload-federation decoy
+  cannot be deleted (the API would answer 404; c1i refuses before sending,
+  exit 2); remove its service-principal trust instead. Every delete reads the
+  decoy first (even with `--dry-run`), so it needs decoy read access.
 - `users list` with no `--origin` returns directory-origin users only, so
   local-origin users (service principals among them) and system users are
   missing. Pass `--origin all` for every user, or `--origin local` for
