@@ -18,9 +18,13 @@ var ErrNoMeta = errors.New("no credential metadata")
 // credential's class and expiry, and `auth logout`/`auth rotate` name the
 // personal client to revoke without a live lookup.
 type Meta struct {
-	ClientID        string   `json:"clientId"`
-	ID              string   `json:"id,omitempty"`
-	Kind            string   `json:"kind,omitempty"`
+	ClientID string `json:"clientId"`
+	ID       string `json:"id,omitempty"`
+	Kind     string `json:"kind,omitempty"`
+	// Backend records where this credential was stored (keyring or file).
+	// The keyring-at-start guard must not treat file metadata as an
+	// unreachable keyring copy.
+	Backend         string   `json:"backend,omitempty"`
 	Scopes          []string `json:"scopes,omitempty"`
 	ExpiresTime     string   `json:"expiresTime,omitempty"`
 	RequestedExpiry string   `json:"requestedExpiry,omitempty"`

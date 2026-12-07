@@ -100,7 +100,7 @@ func envUses(clientID string) bool {
 func firstStoredIdentity(baseURL string) (storedIdentity, bool, error) {
 	ids, err := storedIdentities(baseURL)
 	if len(ids) == 0 {
-		if errors.Is(err, keychain.ErrKeyringUnavailable) && storedMetaExists(baseURL) {
+		if errors.Is(err, keychain.ErrKeyringUnavailable) && storedKeyringMetaExists(baseURL) {
 			return storedIdentity{}, false, err
 		}
 		if errors.Is(err, keychain.ErrNoCredentials) {
@@ -111,28 +111,41 @@ func firstStoredIdentity(baseURL string) (storedIdentity, bool, error) {
 	return ids[0], true, nil
 }
 
-// storedMetaExists reports whether any alias for baseURL has credential
-// metadata. Unreadable metadata counts as present: the safe action is to
-// refuse rather than overwrite a credential that may be in the keyring.
-func storedMetaExists(baseURL string) bool {
+// storedKeyringMetaExists reports whether any alias for baseURL records a
+// credential that was stored in the OS keyring. File-backed metadata is not a
+// reason to refuse: a file credential cannot shadow a keyring copy. Missing or
+// unreadable metadata also does not block, so a stale metadata file cannot
+// permanently lock a headless host out of login.
+func storedKeyringMetaExists(baseURL string) bool {
 	for _, service := range config.KeychainServices(baseURL) {
-		if _, err := keychain.LoadMeta(service); err == nil {
-			return true
-		} else if !errors.Is(err, keychain.ErrNoMeta) {
+		m, err := keychain.LoadMeta(service)
+		if err == nil && m.Backend == string(keychain.BackendKeyring) {
 			return true
 		}
 	}
 	return false
 }
 
+// keyringUnavailableLoginError explains the guard's only recovery: restore the
+// keyring, or remove the metadata if it is stale. It deliberately does not tell
+// the user to run "auth login", which this guard refuses.
+func keyringUnavailableLoginError(baseURL string) error {
+	path, err := keychain.MetaPath(config.KeychainService(baseURL))
+	if err != nil {
+		return fmt.Errorf("the OS keyring is unavailable and a stored credential is recorded; make the keyring available before logging in (a file copy would be shadowed when it recovers)")
+	}
+	return fmt.Errorf("the OS keyring is unavailable and a stored credential is recorded; make the keyring available before logging in (a file copy would be shadowed when it recovers), or delete %s if no keyring credential exists there", path)
+}
+
 // rememberCredential records non-secret metadata beside the stored credential.
 // It is best-effort: a credential that works is not thrown away because the
 // metadata file could not be written, but the user is told what is missing.
-func rememberCredential(cmd *cobra.Command, baseURL string, creds *login.Credentials, kind string, requestedExpiry ...string) {
+func rememberCredential(cmd *cobra.Command, baseURL string, creds *login.Credentials, kind string, backend keychain.Backend, requestedExpiry ...string) {
 	m := keychain.Meta{
 		ClientID:    creds.ClientID,
 		ID:          creds.ID,
 		Kind:        kind,
+		Backend:     string(backend),
 		Scopes:      creds.ScopedRoles,
 		ExpiresTime: creds.ExpiresTime,
 	}
