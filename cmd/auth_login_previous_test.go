@@ -20,12 +20,17 @@ import (
 func seedPrevious(t *testing.T, clientID string, meta *keychain.Meta) func(string) {
 	return func(baseURL string) {
 		service := config.KeychainService(baseURL)
-		if _, err := keychain.Store(service, clientID, "old-sec"); err != nil {
+		backend, err := keychain.Store(service, clientID, "old-sec")
+		if err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = keychain.DeleteMeta(service) })
 		if meta != nil {
-			if err := keychain.StoreMeta(service, *meta); err != nil {
+			m := *meta
+			if m.Backend == "" {
+				m.Backend = string(backend)
+			}
+			if err := keychain.StoreMeta(service, m); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -372,7 +377,7 @@ func TestRotateRefusesAKeyringCredentialItCannotRead(t *testing.T) {
 	if len(tenant.events) != 0 {
 		t.Errorf("events = %v, want no new client while the keyring is unreadable", tenant.events)
 	}
-	for _, want := range []string{"previous credential", "keyring"} {
+	for _, want := range []string{"stored credential", "keyring", "delete "} {
 		if !strings.Contains(r.stderr, want) {
 			t.Errorf("stderr = %q, want %q", r.stderr, want)
 		}
@@ -393,8 +398,8 @@ func TestLoginRefusesAKeyringCredentialItCannotRead(t *testing.T) {
 	if len(tenant.events) != 0 {
 		t.Errorf("events = %v, want no new client while the keyring is unreadable", tenant.events)
 	}
-	if !strings.Contains(r.err.Error(), "previous credential") || !strings.Contains(r.err.Error(), "keyring") {
-		t.Errorf("err = %v, want previous-credential/keyring guidance", r.err)
+	if !strings.Contains(r.err.Error(), "stored credential") || !strings.Contains(r.err.Error(), "keyring") || !strings.Contains(r.err.Error(), "delete ") {
+		t.Errorf("err = %v, want stored-credential/keyring guidance with the metadata path", r.err)
 	}
 }
 
@@ -414,10 +419,13 @@ func TestLoginWithCredentialsRefusesAKeyringCredentialItCannotRead(t *testing.T)
 	if r.exit == 0 || r.err == nil {
 		t.Fatalf("login succeeded; stdout %q", r.stdout)
 	}
-	for _, want := range []string{"previous credential", "keyring"} {
+	for _, want := range []string{"stored credential", "keyring", "delete "} {
 		if !strings.Contains(r.stderr, want) {
 			t.Errorf("stderr = %q, want %q", r.stderr, want)
 		}
+	}
+	if len(srv.seen) != 0 {
+		t.Errorf("requests = %v, want the guard to refuse before verification", srv.seen)
 	}
 	path, err := keychain.FilePath(config.KeychainService(p0TestBase))
 	if err != nil {
@@ -425,5 +433,25 @@ func TestLoginWithCredentialsRefusesAKeyringCredentialItCannotRead(t *testing.T)
 	}
 	if _, err := os.Stat(path); err == nil {
 		t.Errorf("a file credential was written at %s", path)
+	}
+}
+
+// File-backed metadata with no file credential must not lock a headless host
+// out of login: no keyring copy can exist to shadow the new credential.
+func TestFirstStoredIdentityIgnoresFileMetadataWhenTheFileIsGone(t *testing.T) {
+	p0Clear(t)
+	keyring.MockInitWithError(keyring.ErrUnsupportedPlatform)
+	t.Cleanup(keyring.MockInit)
+	p0Store(t, "cid", "secret", &keychain.Meta{ClientID: "cid", ID: "pc-1", Kind: keychain.MetaKindPersonalClient})
+	service := config.KeychainService(p0TestBase)
+	path, err := keychain.FilePath(service)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := firstStoredIdentity(p0TestBase); err != nil || ok {
+		t.Fatalf("firstStoredIdentity = ok %v err %v, want no previous credential", ok, err)
 	}
 }

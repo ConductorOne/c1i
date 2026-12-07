@@ -65,7 +65,7 @@ still work. This one check writes a client_credentials audit event.`,
 			// Recorded expiry belongs to a stored credential, not env vars:
 			// env credentials are never stored and have no managed lifetime.
 			if backend != keychain.BackendEnv {
-				if expired, ok := recordedExpiry(service); ok && !time.Now().Before(expired) {
+				if expired, ok := recordedExpiry(service, clientID); ok && !time.Now().Before(expired) {
 					return fmt.Errorf("credential expired at %s; API test failed: %w", printable(expired.Format(time.RFC3339)), err)
 				}
 			}
@@ -110,9 +110,9 @@ still work. This one check writes a client_credentials audit event.`,
 }
 
 // recordedExpiry returns the expiry recorded beside a stored credential.
-func recordedExpiry(service string) (time.Time, bool) {
+func recordedExpiry(service, clientID string) (time.Time, bool) {
 	m, err := keychain.LoadMeta(service)
-	if err != nil || m.ExpiresTime == "" {
+	if err != nil || m.ExpiresTime == "" || m.ClientID != clientID {
 		return time.Time{}, false
 	}
 	t, err := time.Parse(time.RFC3339Nano, m.ExpiresTime)

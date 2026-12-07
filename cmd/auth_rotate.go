@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"os"
 
@@ -52,6 +53,9 @@ revoke leaves it active and exits non-zero.
 		removeUnusableAliases(cmd, baseURL)
 		previous, havePrevious, err := firstStoredIdentity(baseURL)
 		if err != nil {
+			if errors.Is(err, keychain.ErrKeyringUnavailable) {
+				return keyringUnavailableLoginError(baseURL)
+			}
 			return fmt.Errorf("reading the previous credential: %w", err)
 		}
 

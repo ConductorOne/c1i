@@ -40,11 +40,16 @@ func p0Store(t *testing.T, clientID, secret string, meta *keychain.Meta) {
 		})
 	}
 	service := config.KeychainService(p0TestBase)
-	if _, err := keychain.Store(service, clientID, secret); err != nil {
+	backend, err := keychain.Store(service, clientID, secret)
+	if err != nil {
 		t.Fatal(err)
 	}
 	if meta != nil {
-		if err := keychain.StoreMeta(service, *meta); err != nil {
+		m := *meta
+		if m.Backend == "" {
+			m.Backend = string(backend)
+		}
+		if err := keychain.StoreMeta(service, m); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -252,13 +257,13 @@ func TestStatusIgnoresMetadataForAnotherCredential(t *testing.T) {
 	p0Clear(t)
 	srv := newMutServer(t, fixedReply(200, `{}`))
 	t.Setenv("C1I_URL", p0TestBase)
-	p0Store(t, "cid", "secret", &keychain.Meta{ClientID: "other", ID: "pc-1", Kind: keychain.MetaKindPersonalClient})
+	p0Store(t, "cid", "secret", &keychain.Meta{ClientID: "other", ID: "pc-1", Kind: keychain.MetaKindPersonalClient, ExpiresTime: "2020-01-01T00:00:00Z"})
 	r := runMutationCLI(t, srv.srv, 0, nil, "auth", "status")
 	if r.err != nil || r.exit != 0 {
 		t.Fatalf("status: exit %d err %v", r.exit, r.err)
 	}
-	if strings.Contains(r.stdout, "Credential: personal client") {
-		t.Errorf("status showed another credential's metadata:\n%s", r.stdout)
+	if strings.Contains(r.stdout, "Credential: personal client") || strings.Contains(r.stdout, "Credential: expired") {
+		t.Errorf("status applied another credential's metadata:\n%s", r.stdout)
 	}
 }
 
@@ -270,12 +275,12 @@ func TestRememberCredentialWritesMetadata(t *testing.T) {
 	cmd.SetOut(&bytes.Buffer{})
 	rememberCredential(cmd, p0TestBase, &login.Credentials{
 		ID: "pc-1", ClientID: "cid", ScopedRoles: []string{"r1"}, ExpiresTime: "2027-01-01T00:00:00Z",
-	}, keychain.MetaKindPersonalClient)
+	}, keychain.MetaKindPersonalClient, keychain.BackendFile)
 	m, err := keychain.LoadMeta(service)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m.ID != "pc-1" || m.ClientID != "cid" || m.Kind != keychain.MetaKindPersonalClient || m.ExpiresTime != "2027-01-01T00:00:00Z" || m.CreatedAt == "" {
+	if m.ID != "pc-1" || m.ClientID != "cid" || m.Kind != keychain.MetaKindPersonalClient || m.Backend != string(keychain.BackendFile) || m.ExpiresTime != "2027-01-01T00:00:00Z" || m.CreatedAt == "" {
 		t.Fatalf("metadata = %+v", m)
 	}
 }
