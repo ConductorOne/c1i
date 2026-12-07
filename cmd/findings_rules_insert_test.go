@@ -436,3 +436,140 @@ func TestFindingRuleCreateInsertAtRefusesPaginatedList(t *testing.T) {
 		t.Errorf("requests = %v, want only the list read", paths)
 	}
 }
+
+// A gap at N means nothing has to move: the new rule can take N directly,
+// even when a 999 catch-all exists later.
+func TestFindingRuleCreateInsertAtGapDoesNotShift(t *testing.T) {
+	t.Setenv("C1I_URL", mutTestURL)
+	body := `{"list":[
+		{"id":"rr-1","displayName":"One","priority":1},
+		{"id":"rr-501","displayName":"A","priority":501},
+		{"id":"rr-502","displayName":"B","priority":502},
+		{"id":"rr-999","displayName":"Catch all","priority":999}
+	]}`
+	s := newFindingRulesInsertServer(t, "/api/v1/findings/routing-rules", body)
+	stubNewClient(t, s.srv)
+	b := writeTempJSON(t, "body.json", `{"displayName":"New"}`)
+	r := runCLI(t, nil, nil, "findings", "routing-rules", "create", "--body-file", b, "--insert-at", "500")
+	if r.err != nil {
+		t.Fatalf("exit %d: %v", r.exit, r.err)
+	}
+	paths, bodies := s.requests()
+	if len(paths) != 2 || paths[0] != "GET /api/v1/findings/routing-rules" || paths[1] != "POST /api/v1/findings/routing-rules" {
+		t.Fatalf("requests = %v, want only the list and the create", paths)
+	}
+	created := bodies[1]["routingRule"].(map[string]any)
+	if created["priority"] != float64(500) {
+		t.Errorf("created priority = %v, want 500", created["priority"])
+	}
+}
+
+// A rule at 999 blocks only when the contiguous run reaches it.
+func TestFindingRuleCreateInsertAtStopsAtTheFirstGap(t *testing.T) {
+	t.Setenv("C1I_URL", mutTestURL)
+	body := `{"list":[
+		{"id":"rr-1","displayName":"One","priority":1},
+		{"id":"rr-2","displayName":"Two","priority":2},
+		{"id":"rr-999","displayName":"Catch all","priority":999}
+	]}`
+	s := newFindingRulesInsertServer(t, "/api/v1/findings/routing-rules", body)
+	stubNewClient(t, s.srv)
+	b := writeTempJSON(t, "body.json", `{"displayName":"New"}`)
+	r := runCLI(t, nil, nil, "findings", "routing-rules", "create", "--body-file", b, "--insert-at", "2")
+	if r.err != nil {
+		t.Fatalf("exit %d: %v", r.exit, r.err)
+	}
+	paths, bodies := s.requests()
+	if len(paths) != 3 || paths[1] != "POST /api/v1/findings/routing-rules/rr-2/update" || paths[2] != "POST /api/v1/findings/routing-rules" {
+		t.Fatalf("requests = %v, want list, rr-2 shift, create", paths)
+	}
+	if got := bodies[1]["routingRule"].(map[string]any)["priority"]; got != float64(3) {
+		t.Errorf("rr-2 priority = %v, want 3", got)
+	}
+}
+
+// Two rules at the same order both move, and the following run continues.
+func TestFindingRuleCreateInsertAtShiftsTiesTogether(t *testing.T) {
+	t.Setenv("C1I_URL", mutTestURL)
+	body := `{"list":[
+		{"id":"rr-a","displayName":"A","priority":2},
+		{"id":"rr-b","displayName":"B","priority":2},
+		{"id":"rr-c","displayName":"C","priority":3}
+	]}`
+	s := newFindingRulesInsertServer(t, "/api/v1/findings/routing-rules", body)
+	stubNewClient(t, s.srv)
+	b := writeTempJSON(t, "body.json", `{"displayName":"New"}`)
+	r := runCLI(t, nil, nil, "findings", "routing-rules", "create", "--body-file", b, "--insert-at", "2")
+	if r.err != nil {
+		t.Fatalf("exit %d: %v", r.exit, r.err)
+	}
+	paths, bodies := s.requests()
+	if len(paths) != 5 {
+		t.Fatalf("requests = %v, want list + 3 shifts + create", paths)
+	}
+	// Highest first: rr-c (3->4), then the two at 2 (->3).
+	if paths[1] != "POST /api/v1/findings/routing-rules/rr-c/update" {
+		t.Errorf("first shift = %q, want rr-c", paths[1])
+	}
+	for _, i := range []int{2, 3} {
+		if got := bodies[i]["routingRule"].(map[string]any)["priority"]; got != float64(3) {
+			t.Errorf("tie shift %d priority = %v, want 3", i, got)
+		}
+	}
+	if got := bodies[4]["routingRule"].(map[string]any)["priority"]; got != float64(2) {
+		t.Errorf("created priority = %v, want 2", got)
+	}
+}
+
+// The list may arrive unsorted; the walk must sort ascending before deciding
+// the contiguous run.
+func TestFindingRuleCreateInsertAtSortsUnsortedInput(t *testing.T) {
+	t.Setenv("C1I_URL", mutTestURL)
+	body := `{"list":[
+		{"id":"rr-3","displayName":"Three","priority":3},
+		{"id":"rr-1","displayName":"One","priority":1},
+		{"id":"rr-2","displayName":"Two","priority":2}
+	]}`
+	s := newFindingRulesInsertServer(t, "/api/v1/findings/routing-rules", body)
+	stubNewClient(t, s.srv)
+	b := writeTempJSON(t, "body.json", `{"displayName":"New"}`)
+	r := runCLI(t, nil, nil, "findings", "routing-rules", "create", "--body-file", b, "--insert-at", "2")
+	if r.err != nil {
+		t.Fatalf("exit %d: %v", r.exit, r.err)
+	}
+	paths, _ := s.requests()
+	want := []string{
+		"GET /api/v1/findings/routing-rules",
+		"POST /api/v1/findings/routing-rules/rr-3/update",
+		"POST /api/v1/findings/routing-rules/rr-2/update",
+		"POST /api/v1/findings/routing-rules",
+	}
+	if len(paths) != len(want) {
+		t.Fatalf("requests = %v, want %v", paths, want)
+	}
+	for i := range want {
+		if paths[i] != want[i] {
+			t.Errorf("request %d = %q, want %q", i, paths[i], want[i])
+		}
+	}
+}
+
+// A run that reaches 999 must be refused before the first shift write.
+func TestFindingRuleCreateInsertAtRunReaching999WritesNothing(t *testing.T) {
+	t.Setenv("C1I_URL", mutTestURL)
+	body := `{"list":[
+		{"id":"rr-998","displayName":"NineNineEight","priority":998},
+		{"id":"rr-999","displayName":"NineNineNine","priority":999}
+	]}`
+	s := newFindingRulesInsertServer(t, "/api/v1/findings/routing-rules", body)
+	stubNewClient(t, s.srv)
+	b := writeTempJSON(t, "body.json", `{"displayName":"New"}`)
+	r := runCLI(t, nil, nil, "findings", "routing-rules", "create", "--body-file", b, "--insert-at", "998")
+	if r.exit != exitUsage || r.err == nil || !strings.Contains(r.err.Error(), "999") {
+		t.Fatalf("exit = %d err = %v, want a usage refusal at 999", r.exit, r.err)
+	}
+	paths, _ := s.requests()
+	if len(paths) != 1 || paths[0] != "GET /api/v1/findings/routing-rules" {
+		t.Errorf("requests = %v, want only the list read", paths)
+	}
+}

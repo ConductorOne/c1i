@@ -199,10 +199,10 @@ Two families need a workflow entry point rather than id lookup alone:
 `bulk-create-tasks` are asynchronous and print a `bulkActionId` c1i cannot read
 back, and `create-task --policy-id` looks the policy up first (unknown exits 4).
 `findings routing-rules create` and `findings transformation-rules create` accept `--insert-at N`
-to shift every rule at or after N down one before creating; N is 1-999 (the
-server's order range, so a rule at 999 blocks a shift), the shift is
-multi-request and is not rolled back, and a failure names the rules already
-moved.
+to shift the contiguous run at N, N+1, ... down one before creating (a gap
+stops the shift); N is 1-999 (the server's order range, so a rule at 999
+blocks only when the run reaches it), the shift is multi-request and is not
+rolled back, and a failure names the rules already moved.
 `role-mining config update --body-file` REPLACES the whole config, and
 `role-mining access-profiles create --body-file` is a multi-operation write;
 read the current config/profile and verify afterwards. `decoys create|rotate`
@@ -593,7 +593,7 @@ There is no rollback, so a failure part-way through leaves the earlier objects
 behind; the error names them, the flags that reuse them, and the create-only
 flags the retry has to drop, and re-running without those flags creates
 duplicates. `findings routing-rules|transformation-rules create --insert-at N`
-also sends a list read, one shift write per rule at or after N, then the create;
+also sends a list read, one shift write per rule in the contiguous run at N.., then the create;
 its `--dry-run` previews every write but still performs the authenticated list
 read, and a failure names the rules already shifted. Only a `CUSTOM` resource type can repeat on one app: a second
 `--resource-type` of any other kind fails with a 500 (exit `6`, though

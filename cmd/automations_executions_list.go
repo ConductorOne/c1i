@@ -21,13 +21,20 @@ type executionListItem struct {
 // completed_at is nil, not "", for a non-terminal execution (pending,
 // creating, waiting).
 func executionRow(e executionListItem) map[string]any {
+	// The server can return a negative duration for a non-terminal row (it
+	// computes one from a zero completed_at). Duration is meaningless until
+	// the row completes, so gate it on the same condition as completed_at.
+	duration := e.Duration
+	if e.CompletedAt == "" {
+		duration = ""
+	}
 	return map[string]any{
 		"id":                     nilIfEmpty(e.ID),
 		"automation_template_id": nilIfEmpty(e.AutomationTemplateID),
 		"state":                  nilIfEmpty(e.State),
 		"created_at":             nilIfEmpty(e.CreatedAt),
 		"completed_at":           nilIfEmpty(e.CompletedAt),
-		"duration":               nilIfEmpty(e.Duration),
+		"duration":               nilIfEmpty(duration),
 		"is_draft":               e.IsDraft,
 	}
 }
@@ -36,6 +43,10 @@ var automationsExecutionsListCmd = &cobra.Command{
 	Use:   "list",
 	Short: "List automation executions (NDJSON output)",
 	Long: `Stream automation execution history.
+
+A non-terminal execution (pending, creating, waiting) has null completed_at
+and null duration; some server builds return a negative duration computed from
+a zero completed_at, which is reported as null here.
 
 Filters --state and --template-id (or its alias --automation-id) are applied
 client-side after fetching each page, so a narrow filter still scans every
