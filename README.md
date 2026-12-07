@@ -88,8 +88,13 @@ c1i docs endpoints --filter task
 >
 > **Upgrading from 0.12.0?** Browser credentials now expire after 30 days by
 > default; `auth login`, `auth logout`, and `auth rotate` also revoke the
-> managed personal client, and a step-up approval exits `1` instead of `2`. See "Upgrading from
-> 0.12.0" in [CHANGELOG.md](CHANGELOG.md).
+> managed personal client, and a step-up approval exits `1` instead of `2`.
+> A credential stored by 0.12.0 or earlier has no recorded metadata, so c1i
+> cannot revoke it (delete it in C1.ai). Revocation stops new token mints, but
+> an already-minted bearer stays valid until it expires, and `auth logout` can
+> now exit non-zero (`1` with nothing stored and no keyring, or on a transport
+> failure; `3`/`4`/`6` for auth, not-found and server errors; `5` when rate
+> limited). See "Upgrading from 0.12.0" in [CHANGELOG.md](CHANGELOG.md).
 
 ## Authentication
 
@@ -668,8 +673,15 @@ always exit `4`:
   `access-profiles get` still returns it with `deletedAt` populated.
 - `webhooks delete`: the webhook leaves `webhooks list`, but `webhooks get`
   still returns it at exit `0` with `deletedAt` set.
-- `decoys delete`: soft-deletes the decoy and disables the paired credential
-  row; the credential is not erased.
+- `decoys delete`: soft-deletes the decoy; `decoys list` and `search` omit
+  it, and a repeat delete exits `0`. `decoys get` still returns it at exit `0`
+  with no `deletedAt` field (`disabled` stays `false`), and `update` and
+  `rotate` still succeed on it; `rotate` returns fresh material. The paired
+  API's delete contract also disables the paired credential, but the decoy
+  projection does not expose that state, so do not treat delete as proof that
+  a vended secret was invalidated. A workload-federation decoy cannot be
+  deleted (`DELETE` answers
+  `404`); remove its service-principal trust instead.
 - `attribute-mappings delete`: reflected immediately. `attribute-mappings get`
   exits `4` and the list omits it; deleting again exits `0`.
 - `service-principals delete`: reflected immediately. `service-principals get`

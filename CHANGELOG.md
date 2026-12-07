@@ -10,11 +10,24 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Browser `auth login` credentials expire after 30 days by default. Re-run
   `auth login` periodically, or pass `--no-expiry` for an offline install.
-- `auth logout`, `auth login`, and `auth rotate` revoke the c1i-created
-  personal client server-side, so a credential copied to another host stops
-  working when one host logs out or re-logs-in.
+- `auth logout`, `auth login`, and `auth rotate` revoke the personal client
+  c1i created **and recorded** at login. A credential stored by c1i 0.12.0 or
+  earlier has no recorded metadata, so c1i cannot revoke it: it is left active
+  with a warning. Delete it under personal clients in C1.ai, or log in again
+  and remove the old client.
+- Revocation stops new token mints. An access token minted before the revoke
+  remains valid until it expires (the API's token TTL, about 30 minutes), and
+  c1i's token cache (on disk, or the OS keyring when available) can keep using
+  it for that window on a host that copied the credential.
+- `auth logout` can now exit non-zero. It exits `1` when nothing is stored and
+  the OS keyring is unavailable (0.12.0 exited `0`). A failed revoke keeps the
+  credential and exits with that error's mapped code: commonly `3`/`4`/`6`,
+  `5` when rate limited, or `1` for a transport failure. Teardown scripts that
+  run `auth logout` under `set -e` must tolerate this.
 - `tasks approve` on a step that requires step-up exits `1` instead of `2`;
-  scripts that branch on exit `2` must update.
+  scripts that branch on exit `2` must update. The message prints the task URL;
+  after completing the step-up, retry with `--policy-step-id` and
+  `--step-up-transaction-id`.
 
 ### Added
 - `docs schema <component-name>` prints a `components/schemas` object from the
@@ -92,7 +105,12 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   runs under `--dry-run` too and needs decoy read access. `update`'s
   `--annotation key=value` follows the server's per-key PATCH semantics
   (overwrite, leave unchanged, or delete with `key=`); `delete` is soft — the
-  decoy is marked and its paired credential row disabled, not erased. `search`
+  decoy leaves `list`/`search` and a repeat delete exits 0, while `get` still
+  returns it with no `deletedAt` field (`disabled` stays false) and
+  `update`/`rotate` still succeed on it; the API's delete contract also
+  disables the paired credential, but that state is not exposed. A
+  workload-federation decoy
+  cannot be deleted (404). `search`
   filters by `--query`, `--kind`, `--status`, and `--has-been-used`.
 - `c1i auth rotate` replaces the stored credential and revokes the previous
   personal client.
