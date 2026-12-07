@@ -49,7 +49,7 @@ Only the bearer c1i attaches automatically for REST commands is cached and
 reused across invocations until it nears expiry, so a run of one-shot commands
 does not write a `client_credentials` audit event each time. It uses the OS
 keychain when available; on Unix-like hosts without a usable keyring, it uses
-a hardened `0600` file fallback. `auth token` and `mcp gateway` always mint a
+a hardened `0600` file fallback. `auth token`, `auth status` and `mcp gateway` always mint a
 fresh bearer and never persist it; `auth token --fields` is a usage error
 because its default output is a raw token, not a JSON object.
 `C1I_NO_TOKEN_CACHE=1`/`true` disables the REST-client cache (`0`/`false` keep
@@ -63,7 +63,12 @@ the issued credential's expiry, or explicitly says that it does not expire.
 too unless `--keep-previous` is given (a failed revoke there only warns).
 Neither revokes the client `C1I_CLIENT_ID` names. A previous client the
 approving user cannot find (404) may still be active: login warns, rotate
-exits 1.
+exits 1. Revocation only covers a credential c1i created **and recorded**: one
+stored by c1i 0.12.0 or earlier has no recorded metadata, so login, logout and
+rotate warn and leave it active (delete it in C1.ai). Revocation also stops
+new token mints only; an already-minted bearer is rejected once C1's credential
+cache refreshes (roughly a minute), not after the token's full lifetime. A host
+that copied it can use it only for that short window.
 `c1i auth logout` revokes the personal client c1i created and then removes the
 stored credential; if the revoke fails it removes nothing and exits with the
 API error's code (for example 3 or 6), so rerun it, or revoke the client in C1.ai and
@@ -72,8 +77,10 @@ then log out. An expired or deleted credential (token request 400
 note. A personal client the credential cannot find (404) is kept and logout
 exits 4: check it in C1.ai. With no stored credential, logout prints a no-op line and exits 0 when the file store is readable; if the OS keyring is unavailable and the file store is empty, it exits 1 because it cannot rule out an unreachable keyring credential. Logout does not revoke the client `C1I_CLIENT_ID`
 names (with `C1I_CLIENT_SECRET` set); it removes the stored copy with a note. If the previous credential is
-in the OS keyring and the keyring fails before the new one is stored, login
-and rotate delete the new client and change nothing. `c1i auth status` reports
+in the OS keyring and the keyring becomes unavailable only at store time,
+login and rotate delete the new client and change nothing; an already-unavailable
+keyring instead stores the new credential in the 0600 file and revokes the
+recorded previous client by id. `c1i auth status` reports
 the credential class and expiry as text; it has no `--json` or `--verbose`.
 `C1I_REFUSE_FILE_CREDENTIAL=1` makes a
 missing OS keyring an error instead of falling back to a 0600 file.
@@ -1263,6 +1270,15 @@ resource with `--resource-id` likewise means you drop
 - `policies delete <policy-id>` is soft: the policy leaves `policies list` and
   the default `search`, but `policies get` still returns it at exit `0` with
   `deletedAt` set (`search --include-deleted` also finds it).
+- `decoys delete <decoy-id>` is soft but has no `deletedAt` projection:
+  `list`/`search` omit it and a repeat delete exits `0`, while `get` still
+  returns it (disabled keeps its pre-delete value) and `update`/`rotate` still
+  succeed; `rotate` returns fresh material. The API's delete also disables the
+  paired credential; the decoy projection does not show it, so `get`'s
+  `disabled: false` is not evidence it is live. A workload-federation decoy
+  cannot be deleted (the API would answer 404; c1i refuses before sending,
+  exit 2); remove its service-principal trust instead. Every delete reads the
+  decoy first (even with `--dry-run`), so it needs decoy read access.
 - `users list` with no `--origin` returns directory-origin users only, so
   local-origin users (service principals among them) and system users are
   missing. Pass `--origin all` for every user, or `--origin local` for
