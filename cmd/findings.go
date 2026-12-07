@@ -143,14 +143,15 @@ func newFindingRulesCmd(name, short, path, key, orderField, orderLabel string, r
 order: creating a rule whose %[1]s collides with an existing rule's %[1]s 400s
 ("order N is already used by another rule") instead of making room for it.
 
-Pass --insert-at N to put the new rule at %[1]s N instead: every existing
-rule at or after N shifts one %[1]s down first, highest first so no two
-rules ever collide mid-move, then the new rule is created at N.
+Pass --insert-at N to put the new rule at %[1]s N instead: the contiguous
+run of existing rules at N, N+1, ... shifts one %[1]s down first, highest
+first so no two rules ever collide mid-move, then the new rule is created at
+N. A free N shifts nothing; a gap stops the shift, so rules after it stay put.
 --insert-at overrides any %[2]s already in the JSON body. A failure
 part-way through names exactly which rules already shifted (nothing is
 rolled back); retry with --insert-at past them, or finish the reorder by
 hand with "update". The server caps the order at 999, so --insert-at is 1-999
-and a rule already at 999 cannot be shifted down. --insert-at reads the rule
+and a rule at 999 blocks the insert only when the shifting run reaches it. --insert-at reads the rule
 list first (authenticated, even with --dry-run); a list that returns another
 page exits 6.`, orderLabel, orderField),
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -170,7 +171,7 @@ page exits 6.`, orderLabel, orderField),
 			}
 			return sendMutation(cmd, mutation{Method: http.MethodPost, Path: path, Body: map[string]any{key: object}}, withErrorMap(func(_ string, err error) error { return orderCollisionHint(orderLabel)(err) }))
 		}}
-	create.Flags().Int("insert-at", 0, fmt.Sprintf("1-indexed %s (1-999) for the new rule; shifts every rule at or after it down one instead of 400ing (overrides %s in the JSON body)", orderLabel, orderField))
+	create.Flags().Int("insert-at", 0, fmt.Sprintf("1-indexed %s (1-999) for the new rule; shifts the contiguous run starting at it down one (a free N inserts without shifting), instead of 400ing (overrides %s in the JSON body)", orderLabel, orderField))
 	update := &cobra.Command{Use: "update <rule-id>", Short: "Update a rule from JSON (pretty JSON)", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		object, err := readRequiredJSONObject(cmd, "body-file")
 		if err != nil {
