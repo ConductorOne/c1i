@@ -147,13 +147,16 @@ func store(service, clientID, clientSecret string, allowFile bool) (Backend, err
 		// did, so there is no keyring copy left.
 		_ = recordBackend(service, clientID, BackendFile, false)
 	}
-	if recErr != nil && delErr != nil {
+	if recErr != nil && priorKeyring {
+		// Without a keyring copy to protect, the file itself is the only
+		// credential and the legacy keyring→file load path still finds it.
+		// Roll back only when a residual keyring copy needs the record.
 		if prevErr == nil {
 			_ = storeFile(service, prevID, prevSecret)
 		} else {
 			_, _ = deleteFile(service)
 		}
-		return BackendFile, fmt.Errorf("stored the credential in the file store but could not record it or clear the keyring copy: %w", errors.Join(recErr, delErr))
+		return BackendFile, fmt.Errorf("stored the credential in the file store but could not record the keyring residual: %w", errors.Join(recErr, delErr))
 	}
 	return BackendFile, nil
 }
@@ -166,10 +169,10 @@ func recordBackend(service, clientID string, backend Backend, residual bool) err
 
 func recordBackendState(service, clientID string, backend Backend, residual, fileResidual bool) error {
 	m, err := LoadMeta(service)
-	if errors.Is(err, ErrNoMeta) {
+	if err != nil {
+		// Corrupt or unreadable metadata must not block a new credential:
+		// overwrite it with a fresh record.
 		m = Meta{}
-	} else if err != nil {
-		return err
 	}
 	if m.ClientID != "" && m.ClientID != clientID {
 		// Ownership fields describe the old client; keeping them would make
@@ -375,6 +378,29 @@ func Delete(service string) (bool, error) {
 		err = metaErr
 	}
 	return removed || fileRemoved, err
+}
+
+// CanRemove reports whether Delete can clear the recorded keyring copy for
+// service right now. Logout checks it before revoking a personal client, so a
+// refusal cannot leave a revoked client stored.
+func CanRemove(service string) error {
+	m, err := LoadMeta(service)
+	if err != nil {
+		return nil
+	}
+	keyringNeeded := m.Backend == string(BackendKeyring) || m.KeyringResidual
+	if m.Backend == "" && m.ClientID != "" {
+		if _, _, ferr := loadFile(service); errors.Is(ferr, ErrNoCredentials) {
+			keyringNeeded = true
+		}
+	}
+	if !keyringNeeded {
+		return nil
+	}
+	if _, _, kerr := loadKeyring(service); kerr == nil || errors.Is(kerr, keyring.ErrNotFound) {
+		return nil
+	}
+	return fmt.Errorf("the OS keyring is unavailable and still holds a credential copy: %w", ErrKeyringUnavailable)
 }
 
 // EnvClientID returns C1I_CLIENT_ID, which selects the credential in use when

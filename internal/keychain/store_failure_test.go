@@ -404,3 +404,55 @@ func TestMissingFileDoesNotReviveResidualKeyring(t *testing.T) {
 		t.Errorf("StoredClientID = %q, want no superseded keyring id", got)
 	}
 }
+
+// Corrupt metadata must not abort a file-only fallback: there is no keyring
+// copy to protect, and the new record replaces the unusable one.
+func TestCorruptMetaDoesNotAbortFileFallback(t *testing.T) {
+	clearEnv(t)
+	withTempConfigDir(t)
+	keyring.MockInitWithError(keyring.ErrUnsupportedPlatform)
+	t.Cleanup(keyring.MockInit)
+	metaPath, err := MetaPath(testService)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(metaPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(metaPath, []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Store(testService, "cid", "secret"); err != nil {
+		t.Fatalf("Store: %v", err)
+	}
+	if id, _, _, err := LoadStored(testService); err != nil || id != "cid" {
+		t.Fatalf("LoadStored = %q (%v), want the new file credential", id, err)
+	}
+}
+
+// An unwritable metadata directory on a file-only host is not a reason to
+// abort the login: the legacy keyring→file load path still finds the file.
+func TestUnwritableMetaDoesNotAbortFileFallback(t *testing.T) {
+	clearEnv(t)
+	withTempConfigDir(t)
+	keyring.MockInitWithError(keyring.ErrUnsupportedPlatform)
+	t.Cleanup(keyring.MockInit)
+	metaPath, err := MetaPath(testService)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Dir(metaPath)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	if _, err := Store(testService, "cid", "secret"); err != nil {
+		t.Fatalf("Store: %v", err)
+	}
+	if id, _, _, err := LoadStored(testService); err != nil || id != "cid" {
+		t.Fatalf("LoadStored = %q (%v), want the new file credential", id, err)
+	}
+}
