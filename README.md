@@ -168,9 +168,12 @@ exits non-zero, naming it. A previous client already revoked is noted. One the
 approving user cannot find (`404`: deleted, or a different user approved) may
 still be active: login warns, and rotate exits `1`. Neither revokes the client
 `C1I_CLIENT_ID` names when `C1I_CLIENT_SECRET` is set too. If the previous
-credential is in the OS keyring and the keyring fails before the new one is
-stored, they delete the new client and change nothing: a file copy would be
-shadowed by the keyring copy. If `c1i auth logout` cannot revoke, it removes nothing
+credential is in the OS keyring and the keyring is unavailable, login and
+rotate store the new credential in the 0600 file store and revoke the recorded
+previous client by id; the metadata records the file backend, so the new
+credential remains the one used when the keyring recovers. The old keyring
+entry stays until the keyring is available; `auth logout` refuses while that
+copy cannot be cleared. If `c1i auth logout` cannot revoke, it removes nothing
 and exits with the API error's code (for example `3` or `6`): rerun it, or
 revoke the client in C1.ai and then log out. A personal client the stored
 credential cannot find (`404`) is kept, and logout exits `4`: check it in

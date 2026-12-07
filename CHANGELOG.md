@@ -154,10 +154,14 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   client (404: deleted, or a different user approved), since it may still be
   active; a client already revoked (`deletedAt`) is noted and exits `0`. It
   does not revoke the client `C1I_CLIENT_ID` names.
-- Login and rotate fail, deleting the new client and changing nothing, when the
-  previous credential is in the OS keyring and the keyring fails before the new
-  one is stored: a file copy would be shadowed by the keyring copy once it
-  recovers. A host with no keyring at all stores to the file as before.
+- Login and rotate recover from an unavailable OS keyring: the new credential
+  is stored in the 0600 file store and the recorded previous client is revoked
+  by id. Metadata records the file backend, so the new credential remains in
+  use when the keyring recovers; the old keyring entry stays until it is
+  reachable. `auth logout` refuses to claim success while a residual keyring
+  copy cannot be cleared. A host with no keyring at all stores to the file as
+  before. A genuinely unreadable previous credential (a corrupt or
+  permission-denied store) still fails rotate rather than skipping its revoke.
 - Logout, login and rotate treat `C1I_CLIENT_ID` as the credential in use only
   when `C1I_CLIENT_SECRET` is set too.
 - `c1i mcp gateway` re-mints its bearer once when the gateway answers 401, so a
