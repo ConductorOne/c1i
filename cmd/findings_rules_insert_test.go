@@ -131,6 +131,37 @@ func TestFindingRuleCreateInsertAtShiftsHighestFirstThenCreates(t *testing.T) {
 	}
 }
 
+// TestFindingRuleCreateInsertAtFreeSlotSkipsShifting pins that a free
+// --insert-at inserts directly, without listing every rule as a collision.
+func TestFindingRuleCreateInsertAtFreeSlotSkipsShifting(t *testing.T) {
+	t.Setenv("C1I_URL", mutTestURL)
+	s := newFindingRulesInsertServer(t, "/api/v1/findings/routing-rules", findingRulesListBody)
+	stubNewClient(t, s.srv)
+
+	body := writeTempJSON(t, "body.json", `{"displayName":"New","appId":"app-1"}`)
+	r := runCLI(t, nil, nil, "findings", "routing-rules", "create", "--body-file", body, "--insert-at", "999")
+	if r.err != nil {
+		t.Fatalf("exit %d: %v, stderr=%s", r.exit, r.err, r.stderr)
+	}
+	paths, bodies := s.requests()
+	wantPaths := []string{
+		"GET /api/v1/findings/routing-rules",
+		"POST /api/v1/findings/routing-rules",
+	}
+	if len(paths) != len(wantPaths) {
+		t.Fatalf("paths = %v, want %v", paths, wantPaths)
+	}
+	for i, want := range wantPaths {
+		if paths[i] != want {
+			t.Errorf("request %d path = %q, want %q", i, paths[i], want)
+		}
+	}
+	created := bodies[1]["routingRule"].(map[string]any)
+	if created["priority"] != float64(999) || created["displayName"] != "New" {
+		t.Errorf("create body = %v, want priority 999 and the supplied displayName", created)
+	}
+}
+
 // TestFindingRuleCreateInsertAtPartialFailureNamesShiftedRules pins that a
 // failure part-way through the shift names exactly which rules already
 // moved (rr-3) and stops before creating anything.

@@ -146,7 +146,7 @@ order: creating a rule whose %[1]s collides with an existing rule's %[1]s 400s
 Pass --insert-at N to put the new rule at %[1]s N instead: the contiguous
 run of existing rules at N, N+1, ... shifts one %[1]s down first, highest
 first so no two rules ever collide mid-move, then the new rule is created at
-N. A gap below 999 stops the shift, so rules after the gap stay put.
+N. A free N shifts nothing; a gap stops the shift, so rules after it stay put.
 --insert-at overrides any %[2]s already in the JSON body. A failure
 part-way through names exactly which rules already shifted (nothing is
 rolled back); retry with --insert-at past them, or finish the reorder by
@@ -171,7 +171,7 @@ page exits 6.`, orderLabel, orderField),
 			}
 			return sendMutation(cmd, mutation{Method: http.MethodPost, Path: path, Body: map[string]any{key: object}}, withErrorMap(func(_ string, err error) error { return orderCollisionHint(orderLabel)(err) }))
 		}}
-	create.Flags().Int("insert-at", 0, fmt.Sprintf("1-indexed %s (1-999) for the new rule; shifts the contiguous run at or after it down one instead of 400ing (overrides %s in the JSON body)", orderLabel, orderField))
+	create.Flags().Int("insert-at", 0, fmt.Sprintf("1-indexed %s (1-999) for the new rule; shifts the contiguous run starting at it down one (a free N inserts without shifting), instead of 400ing (overrides %s in the JSON body)", orderLabel, orderField))
 	update := &cobra.Command{Use: "update <rule-id>", Short: "Update a rule from JSON (pretty JSON)", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		object, err := readRequiredJSONObject(cmd, "body-file")
 		if err != nil {
