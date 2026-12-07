@@ -356,3 +356,51 @@ func TestStaleFileBackendStillSurfacesAnUnavailableKeyring(t *testing.T) {
 		t.Fatalf("LoadStored err = %v, want ErrKeyringUnavailable", err)
 	}
 }
+
+// A released-c1i record has no backend. With no file credential it can only
+// be in the keyring, so logout must refuse rather than delete its record.
+func TestDeleteRefusesLegacyKeyringMetadata(t *testing.T) {
+	clearEnv(t)
+	withTempConfigDir(t)
+	keyring.MockInit()
+	t.Cleanup(keyring.MockInit)
+	if _, err := Store(testService, "cid", "csecret"); err != nil {
+		t.Fatal(err)
+	}
+	if err := StoreMeta(testService, Meta{ClientID: "cid", Kind: MetaKindProvided}); err != nil {
+		t.Fatal(err)
+	}
+	keyring.MockInitWithError(keyring.ErrUnsupportedPlatform)
+	if _, err := Delete(testService); !errors.Is(err, ErrKeyringUnavailable) {
+		t.Fatalf("Delete err = %v, want a refusal", err)
+	}
+	if _, err := LoadMeta(testService); err != nil {
+		t.Errorf("metadata deleted: %v", err)
+	}
+}
+
+// A missing file with a recorded keyring residual must not revive the
+// superseded keyring credential.
+func TestMissingFileDoesNotReviveResidualKeyring(t *testing.T) {
+	clearEnv(t)
+	withTempConfigDir(t)
+	keyring.MockInit()
+	t.Cleanup(keyring.MockInit)
+	if _, err := Store(testService, "old-keyring", "old-secret"); err != nil {
+		t.Fatal(err)
+	}
+	keyring.MockInitWithError(keyring.ErrUnsupportedPlatform)
+	if _, err := Store(testService, "new-file", "new-secret"); err != nil {
+		t.Fatal(err)
+	}
+	keyring.MockInit()
+	if _, err := DeleteFile(testService); err != nil {
+		t.Fatal(err)
+	}
+	if id, _, _, err := LoadStored(testService); id != "" || !errors.Is(err, ErrNoCredentials) {
+		t.Fatalf("LoadStored = %q (%v), want the residual refused", id, err)
+	}
+	if got := StoredClientID(testService); got != "" {
+		t.Errorf("StoredClientID = %q, want no superseded keyring id", got)
+	}
+}

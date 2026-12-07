@@ -245,6 +245,9 @@ func LoadStored(service string) (string, string, Backend, error) {
 				return id, sec, BackendFile, nil
 			}
 			if errors.Is(err, ErrNoCredentials) {
+				if m, merr := LoadMeta(service); merr == nil && m.KeyringResidual {
+					return "", "", "", fmt.Errorf("the file credential for %s is missing, and the OS keyring still holds a superseded copy: %w", service, ErrNoCredentials)
+				}
 				id, sec, kerr := loadKeyring(service)
 				if kerr == nil {
 					return id, sec, BackendKeyring, nil
@@ -317,6 +320,9 @@ func StoredClientID(service string) string {
 				return id
 			}
 			if errors.Is(err, ErrNoCredentials) {
+				if m, merr := LoadMeta(service); merr == nil && m.KeyringResidual {
+					return ""
+				}
 				if kid, _, kerr := loadKeyring(service); kerr == nil {
 					return kid
 				}
@@ -345,11 +351,19 @@ func StoredClientID(service string) string {
 // whether anything was actually removed, so callers can distinguish a real
 // logout from a no-op.
 func Delete(service string) (bool, error) {
-	m, _ := LoadMeta(service)
+	m, merr := LoadMeta(service)
 	idErr := keyring.Delete(service, acctClientID)
 	secErr := keyring.Delete(service, acctClientSecret)
 	keyringGone := (idErr == nil || errors.Is(idErr, keyring.ErrNotFound)) && (secErr == nil || errors.Is(secErr, keyring.ErrNotFound))
-	if !keyringGone && (m.Backend == string(BackendKeyring) || m.KeyringResidual) {
+	legacyKeyring := false
+	if merr == nil && m.Backend == "" && m.ClientID != "" {
+		// Metadata from older c1i has no backend. With no file credential,
+		// the recorded credential can only be in the keyring.
+		if _, _, ferr := loadFile(service); errors.Is(ferr, ErrNoCredentials) {
+			legacyKeyring = true
+		}
+	}
+	if !keyringGone && (m.Backend == string(BackendKeyring) || m.KeyringResidual || legacyKeyring) {
 		return false, fmt.Errorf("the OS keyring is unavailable and still holds a credential copy: %w", ErrKeyringUnavailable)
 	}
 	removed := idErr == nil
