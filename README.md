@@ -184,8 +184,9 @@ it removes the stored copy and notes that the env credential still uses it.
 Revocation only
 covers credentials c1i created and recorded: a credential stored by an older
 c1i has no record, and `auth login`/`auth logout`/`auth rotate` warn instead of
-deleting it. A `--client-id` credential is recorded as provided but never
-revoked.
+deleting it. A `--client-id` credential for a client c1i did not create is
+recorded as provided and never revoked; re-supplying the same client c1i
+created keeps its recorded ownership, so logout and rotate still revoke it.
 
 - **Which roles.** A scoped credential keeps only the overlap between its roles
   and your own access. The menu and role names offer the roles you hold, Basic
@@ -256,9 +257,9 @@ hardened `0600` file under the config directory (`~/.config/c1i/tokens/` on
 Linux). A cached token the server rejects (clock skew, or a revoked credential)
 is dropped and re-minted once automatically. `auth status` does not use the
 cache: it always mints a fresh bearer for its identity check, so a status check
-can write one `client_credentials` audit event. A login or rotate that cannot
-read a keyring-backed credential refuses before verifying (no token request,
-no audit event). Each file-cache write also deletes
+can write one `client_credentials` audit event. An unavailable keyring is a
+recovery, not a refusal: login and rotate verify the new credential (one audit
+event) before storing it in the file store. Each file-cache write also deletes
 the other token files there that c1i would refuse to load (expired or expiring
 within a minute, corrupt or unreadable, or open to group or other users) and
 temp files over a minute old.
@@ -474,8 +475,7 @@ something up so the previewed body is exact:
 - `findings routing-rules`/`transformation-rules create --insert-at` read the
   existing rules to compute the shift;
 - `decoys update` without `--display-name` reads the decoy to resend its
-  current name, and `decoys delete` reads it to refuse a workload-federation
-  decoy before sending;
+  current name;
 - the pre-send existence checks (a `--user-id`, `--owner-id` or `--to-user-id`
   user on a write (`remove-owner` excepted), a policy id on `apps` and `entitlements` writes, the policy type
   `policies update` looks up) run on a preview too, so it refuses what a real
@@ -2251,15 +2251,13 @@ The rule-list endpoints do not currently expose public filtering or paging; use
 and has no `priority` — `--fields priority` therefore matches nothing there.
 `priority`/`evaluation_order` is an exact, unique order: `create` 400s on a
 collision ("order N is already used by another rule") unless `--insert-at N`
-is given, which shifts the contiguous run of existing rules at N, N+1, ...
-down one first (highest first, so none collide mid-move), then creates the
-new rule at N. A gap stops the shift, so rules after the gap stay put; it
-overrides any `priority`/`evaluationOrder` already in `--body-file`. It
+is given, which shifts every existing rule at or after N down one first
+(highest first, so none collide mid-move), then creates the new rule at N;
+it overrides any `priority`/`evaluationOrder` already in `--body-file`. It
 reads the rule list first (authenticated, even with `--dry-run`); a list that
 returns another page exits `6`. N is 1-999 (the server's order range); a rule
-at 999 blocks the insert only when the shifting run reaches it. A failure
-part-way through names exactly which rules already shifted (nothing is rolled
-back).
+already at 999 cannot be shifted down. A failure part-way through names exactly
+which rules already shifted (nothing is rolled back).
 Use JSON files for oneof actions, custom
 finding targets, and nested rules; the commands insert positional IDs into the
 request. `findings create-task` accepts an optional `--policy-id`, looked up first (no

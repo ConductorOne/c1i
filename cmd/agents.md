@@ -77,8 +77,10 @@ then log out. An expired or deleted credential (token request 400
 note. A personal client the credential cannot find (404) is kept and logout
 exits 4: check it in C1.ai. With no stored credential, logout prints a no-op line and exits 0 when the file store is readable; if the OS keyring is unavailable and the file store is empty, it exits 1 because it cannot rule out an unreachable keyring credential. Logout does not revoke the client `C1I_CLIENT_ID`
 names (with `C1I_CLIENT_SECRET` set); it removes the stored copy with a note. If the previous credential is
-in the OS keyring and the keyring fails before the new one is stored, login
-and rotate delete the new client and change nothing. `c1i auth status` reports
+in the OS keyring and the keyring becomes unavailable only at store time,
+login and rotate delete the new client and change nothing; an already-unavailable
+keyring instead stores the new credential in the 0600 file and revokes the
+recorded previous client by id. `c1i auth status` reports
 the credential class and expiry as text; it has no `--json` or `--verbose`.
 `C1I_REFUSE_FILE_CREDENTIAL=1` makes a
 missing OS keyring an error instead of falling back to a 0600 file.

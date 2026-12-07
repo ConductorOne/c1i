@@ -47,7 +47,7 @@ of your roles and --choose-roles=false skips the question. --choose-roles and
 
 A browser login revokes the personal client c1i created and recorded at the previous login
 once the new credential is stored; --keep-previous keeps it active. A failed
-revoke only warns. A credential supplied with --client-id is never revoked.
+revoke only warns. A credential supplied with --client-id for a client c1i did not create is never revoked.
 
 A name that matches no role you can scope to exits 2 before your credential is
 created; role IDs go to C1 as given. Login checks the new credential before

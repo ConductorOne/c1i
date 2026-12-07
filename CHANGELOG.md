@@ -27,8 +27,10 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   run `auth logout` under `set -e` must tolerate this.
 - `auth status` mints a fresh bearer for its identity check instead of using
   the token cache, so a status check can write one `client_credentials` audit
-  event. A login or rotate that cannot read a keyring-backed credential
-  refuses before verifying (no token request, no audit event).
+  event. An unavailable keyring is a recovery, not a refusal: login and rotate
+  verify the new credential (one audit event) before storing it in the file
+  store. A genuinely unreadable stored credential (a permission-denied store)
+  still stops rotate before it creates a replacement.
 - `tasks approve` on a step that requires step-up exits `1` instead of `2`;
   scripts that branch on exit `2` must update. The message prints the task URL;
   after completing the step-up, retry with `--policy-step-id` and
@@ -83,15 +85,14 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   doesn't define is a usage error listing the methods it does define. Default
   behavior (every method) is unchanged when `--method` is omitted.
 - `findings routing-rules|transformation-rules create --insert-at N` puts the
-  new rule at priority/evaluation_order N, shifting the contiguous run of
-  existing rules at N, N+1, ... down one first (highest order first, so none
-  collide mid-move) instead of 400ing on `create`'s own collision. A gap below
-  999 stops the shift, so rules after the gap stay put. `--insert-at` overrides any
+  new rule at priority/evaluation_order N, shifting every existing rule at or
+  after N down one first (highest order first, so none collide mid-move)
+  instead of 400ing on `create`'s own collision. `--insert-at` overrides any
   `priority`/`evaluationOrder` already in `--body-file`; a failure part-way
   through names exactly which rules already shifted (nothing is rolled
   back). It reads the rule list first (authenticated, even with `--dry-run`);
-  a list that returns another page exits `6`, and a rule at 999 blocks the
-  insert only when the shifting run reaches it. N is 1-999, the server's order range.
+  a list that returns another page exits `6`, and a rule already at 999 blocks
+  the shift. N is 1-999, the server's order range.
 - `findings list`, `findings audits list`, and `findings shadow-mcp-occurrences
   list` are aliases for their `search` commands (same flags and endpoint); the
   aliases are hidden from their parents' command lists (they appear under
@@ -112,11 +113,12 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `--annotation key=value` follows the server's per-key PATCH semantics
   (overwrite, leave unchanged, or delete with `key=`); `delete` is soft — the
   decoy leaves `list`/`search` and a repeat delete exits 0, while `get` still
-  returns it with no `deletedAt` field (`disabled` stays false) and
-  `update`/`rotate` still succeed on it; the API's delete contract also
-  disables the paired credential, but that state is not exposed. A
-  workload-federation decoy
-  cannot be deleted (404). `search`
+  returns it with no `deletedAt` field (`disabled` keeps its pre-delete value)
+  and `update`/`rotate` still succeed on it; the API's delete also disables the
+  paired credential, but that state is not exposed. Every delete reads the
+  decoy first (even `--dry-run`), so it needs decoy read access. A
+  workload-federation decoy cannot be deleted: the API would answer 404, but
+  c1i refuses before sending (exit 2). `search`
   filters by `--query`, `--kind`, `--status`, and `--has-been-used`.
 - `c1i auth rotate` replaces the stored credential and revokes the previous
   personal client.
@@ -160,8 +162,9 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   use when the keyring recovers; the old keyring entry stays until it is
   reachable. `auth logout` refuses to claim success while a residual keyring
   copy cannot be cleared. A host with no keyring at all stores to the file as
-  before. A genuinely unreadable previous credential (a corrupt or
-  permission-denied store) still fails rotate rather than skipping its revoke.
+  before. A genuinely unreadable previous credential (a permission-denied
+  store; a corrupt file is removed with a warning) still fails rotate rather
+  than skipping its revoke.
 - Logout, login and rotate treat `C1I_CLIENT_ID` as the credential in use only
   when `C1I_CLIENT_SECRET` is set too.
 - `c1i mcp gateway` re-mints its bearer once when the gateway answers 401, so a
@@ -169,9 +172,6 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- `automations executions list` reports `duration: null` for a non-terminal
-  execution, matching `completed_at`. Some server builds return a negative
-  duration for a PENDING row; c1i no longer prints it.
 - `automations create` refuses an enabled creation with no steps locally with
   exit `2` instead of sending it for the API's `500 "steps cannot be nil"`.
   Its help now documents the required `stepName`, the one-step-kind rule, and
