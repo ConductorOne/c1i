@@ -242,6 +242,9 @@ func browserLogin(cmd *cobra.Command, in *lineReader, baseURL string, scope logi
 	previousIdentity, havePreviousIdentity, err := firstStoredIdentity(baseURL)
 	if err != nil {
 		notice(cmd, noticeInfo, fmt.Sprintf("Warning: could not read the stored credential (%v); continuing", err), nil)
+		if previousIdentity.clientID == "" {
+			notice(cmd, noticeInfo, "Warning: could not rule out an older keyring credential; if one exists, it was not revoked", nil)
+		}
 	}
 	if previousIdentity.unreadable {
 		notice(cmd, noticeInfo, fmt.Sprintf("Warning: the previous credential (client id %s) is in the OS keyring, which is unavailable now; this login will store the new credential in the file store and revoke the previous client by its recorded id", printable(previousIdentity.clientID)), nil)

@@ -451,8 +451,8 @@ func TestFirstStoredIdentityIgnoresFileMetadataWhenTheFileIsGone(t *testing.T) {
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok, err := firstStoredIdentity(p0TestBase); err != nil || ok {
-		t.Fatalf("firstStoredIdentity = ok %v err %v, want no previous credential", ok, err)
+	if _, ok, err := firstStoredIdentity(p0TestBase); ok || !errors.Is(err, keychain.ErrKeyringUnavailable) {
+		t.Fatalf("firstStoredIdentity = ok %v err %v, want an unknown keyring credential", ok, err)
 	}
 }
 
@@ -640,5 +640,32 @@ func TestLogoutUnreadableProvidedCredentialMessage(t *testing.T) {
 	}
 	if !strings.Contains(r.stderr, "keyring") {
 		t.Errorf("stderr = %q, want the keyring cause", r.stderr)
+	}
+}
+
+// A metadata-less credential from 0.12 can be in an unreachable keyring. Rotate
+// must not claim there was nothing to revoke.
+func TestRotateWarnsWhenAKeyringCredentialMayBeHidden(t *testing.T) {
+	tenant := &stubTenant{t: t}
+	r, _ := runRotate(t, tenant, func(string) { noKeyring(t) })
+	if r.exit != 0 || r.err != nil {
+		t.Fatalf("rotate: exit %d err %v stderr %q", r.exit, r.err, r.stderr)
+	}
+	if !strings.Contains(r.stderr, "older keyring credential may still be active") {
+		t.Errorf("stderr = %q, want the unknown-previous warning", r.stderr)
+	}
+	if strings.Contains(r.stdout, "No previous credential was stored") {
+		t.Errorf("stdout = %q, want no false clean-rotation claim", r.stdout)
+	}
+}
+
+func TestLoginWarnsWhenAKeyringCredentialMayBeHidden(t *testing.T) {
+	tenant := &stubTenant{t: t}
+	r := runLogin(t, tenant, loginScope{}, "", false, func(string) { noKeyring(t) })
+	if r.err != nil {
+		t.Fatalf("login: %v", r.err)
+	}
+	if !strings.Contains(r.errOut, "could not rule out an older keyring credential") {
+		t.Errorf("stderr = %q, want the unknown-previous warning", r.errOut)
 	}
 }

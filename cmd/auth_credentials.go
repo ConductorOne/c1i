@@ -109,15 +109,21 @@ func envUses(clientID string) bool {
 
 // firstStoredIdentity returns the first alias holding a credential.
 //
-// A keyring that is unavailable while the file store is empty is usually a
-// no-previous-credential state (a headless first login). It is not when the
-// config directory still holds metadata for this tenant: metadata lives
-// outside the keyring, so its presence means a credential was stored and is
-// currently unreachable. Return a recorded identity so login/rotate can
-// replace it with a file credential and revoke it by id.
+// An unavailable keyring with an empty file store can mean no previous
+// credential (a headless first login), or a metadata-less credential written
+// by an older c1i. When metadata is present, return a recorded identity so
+// login/rotate can replace it and revoke it by id; otherwise callers warn that
+// an older client may remain rather than claiming nothing was stored.
 func firstStoredIdentity(baseURL string) (storedIdentity, bool, error) {
 	ids, err := storedIdentities(baseURL)
 	if len(ids) == 0 {
+		// An unavailable keyring with an empty file store may still hold an
+		// older credential (v0.12 wrote no metadata). Do not turn that into
+		// a confident "nothing stored"; callers warn that a previous client
+		// could not be identified or revoked.
+		if errors.Is(err, keychain.ErrKeyringUnavailable) {
+			return storedIdentity{}, false, err
+		}
 		if errors.Is(err, keychain.ErrNoCredentials) {
 			return storedIdentity{}, false, nil
 		}

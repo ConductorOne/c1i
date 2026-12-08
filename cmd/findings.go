@@ -147,6 +147,8 @@ Pass --insert-at N to put the new rule at %[1]s N instead: the contiguous
 run of existing rules at N, N+1, ... shifts one %[1]s down first, highest
 first so no two rules ever collide mid-move, then the new rule is created at
 N. A free N shifts nothing; a gap stops the shift, so rules after it stay put.
+Duplicate orders in the shifted run are refused before any move; free one order with
+"update" first.
 --insert-at overrides any %[2]s already in the JSON body. A failure
 part-way through names exactly which rules already shifted (nothing is
 rolled back); retry with --insert-at past them, or finish the reorder by

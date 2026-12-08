@@ -98,7 +98,7 @@ still work. This one check writes a client_credentials audit event.`,
 				}
 			}
 			if backend != keychain.BackendEnv {
-				if err := writeCredentialMeta(out, baseURL); err != nil {
+				if err := writeCredentialMeta(out, service, clientID); err != nil {
 					return wrapOutputErr(err)
 				}
 			} else if _, err := fmt.Fprintln(out, "Credential: environment variables (no managed expiry)"); err != nil {
@@ -124,18 +124,17 @@ func recordedExpiry(service, clientID string) (time.Time, bool) {
 
 // writeCredentialMeta reports the credential's class and expiry. Logins made
 // before metadata existed have none; the credential still works.
-func writeCredentialMeta(out io.Writer, baseURL string) error {
-	id, ok, err := firstStoredIdentity(baseURL)
-	if err != nil || !ok || !id.hasMeta {
+func writeCredentialMeta(out io.Writer, service, clientID string) error {
+	m, err := keychain.LoadMeta(service)
+	if err != nil || (m.ID == "" && m.Kind == "") {
 		return nil
 	}
-	if !id.metaMatches() {
+	if m.ClientID != clientID {
 		if _, err := fmt.Fprintln(out, "Credential: stored client (recorded metadata does not match; re-run 'c1i auth login')"); err != nil {
 			return err
 		}
 		return nil
 	}
-	m := id.meta
 	switch m.Kind {
 	case keychain.MetaKindPersonalClient:
 		name := m.ID

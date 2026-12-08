@@ -193,6 +193,9 @@ var ownedBodyKeyCommands = []struct {
 	// needs besides the key for the request to be valid.
 	positionals []string
 	extra       string
+	// dropEqual marks a positional-owned key the command accepts in the body
+	// but removes before sending (the execute endpoint has no body id).
+	dropEqual bool
 }{
 
 	{name: "c1i findings search", args: []string{"findings", "search"}, keys: pagingKeys},
@@ -215,7 +218,7 @@ var ownedBodyKeyCommands = []struct {
 	{name: "c1i access-reviews templates scope set-excluded", args: []string{"access-reviews", "templates", "scope", "set-excluded", "t1"}, keys: []string{"accessReviewTemplateId", "access_review_template_id"}, positionals: []string{"t1"}},
 	{name: "c1i access-reviews templates scope set-by-resource-type", args: []string{"access-reviews", "templates", "scope", "set-by-resource-type", "t1"}, keys: []string{"accessReviewTemplateId", "access_review_template_id"}, positionals: []string{"t1"}},
 	{name: "c1i automations update", args: []string{"automations", "update", "a1", "--update-mask", "enabled"}, keys: []string{"id"}, positionals: []string{"a1"}, extra: `"enabled":true`},
-	{name: "c1i automations execute", args: []string{"automations", "execute", "a1"}, keys: []string{"id"}, positionals: []string{"a1"}, extra: `"context":{}`},
+	{name: "c1i automations execute", args: []string{"automations", "execute", "a1"}, keys: []string{"id"}, positionals: []string{"a1"}, extra: `"context":{}`, dropEqual: true},
 	{name: "c1i access-reviews templates update", args: []string{"access-reviews", "templates", "update", "t1", "--update-mask", "description"}, keys: []string{"id"}, positionals: []string{"t1"}, extra: `"description":"d","displayName":"n","policyId":"p"`},
 	{name: "c1i access-reviews update", args: []string{"access-reviews", "update", "c1", "--update-mask", "displayName"}, keys: []string{"id"}, positionals: []string{"c1"}, extra: `"displayName":"d"`},
 	{name: "c1i policies update", args: []string{"policies", "update", "p1", "--update-mask", "description"}, keys: []string{"id"}, positionals: []string{"p1"}, extra: `"description":"d"`},
@@ -314,6 +317,12 @@ func TestOwnedBodyKeysAreRefusedBeforeAnyRequest(t *testing.T) {
 					t.Fatalf("exit = %d, %d request(s) sent; want one request and no usage error; stderr=%q", res.exit, len(sent), res.stderr)
 				}
 				camel := snakeToCamel(k.key)
+				if c.dropEqual {
+					if got := findKey(sent[0], camel); got != nil {
+						t.Errorf("request carried %s = %v, want it dropped", camel, got)
+					}
+					return
+				}
 				if got := findKey(sent[0], camel); got != k.value {
 					t.Errorf("request carried %s = %v, want %q", camel, got, k.value)
 				}

@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ConductorOne/c1i/internal/config"
 	"github.com/ConductorOne/c1i/internal/keychain"
 )
 
@@ -20,7 +21,7 @@ func TestStatusEscapesServerSourcedExpiry(t *testing.T) {
 	p0Clear(t)
 	p0Store(t, "cid", "secret", &keychain.Meta{ClientID: "cid", ID: "pc-1", Kind: keychain.MetaKindPersonalClient, ExpiresTime: "2027-01-01\x1b[2J"})
 	var out bytes.Buffer
-	if err := writeCredentialMeta(&out, p0TestBase); err != nil {
+	if err := writeCredentialMeta(&out, config.KeychainService(p0TestBase), "cid"); err != nil {
 		t.Fatal(err)
 	}
 	if strings.ContainsRune(out.String(), 0x1b) || !strings.Contains(out.String(), "2027-01-01") {

@@ -151,6 +151,8 @@ func TestAutomationsActionBodies(t *testing.T) {
 			`{"context":{"context":{"k":1}}}`},
 		{"execute from --body-file verbatim", `{"executionId":"7"}`, []string{"automations", "execute", "a-1", "--body-file", writeTempFile(t, `{"context":{"context":{"k":1}}}`)},
 			`{"context":{"context":{"k":1}}}`},
+		{"execute --body-file drops an equal id", `{"executionId":"7"}`, []string{"automations", "execute", "a-1", "--body-file", writeTempFile(t, `{"id":"a-1","context":{"context":{"k":1}}}`)},
+			`{"context":{"context":{"k":1}}}`},
 		{"clear without a decision", `{}`, []string{"automations", "circuit-breaker", "clear", "a-1"}, `{}`},
 		{"clear with the API enum spelling", `{}`, []string{"automations", "circuit-breaker", "clear", "a-1", "--decision", "PAUSED_EXECUTION_DECISION_CANCEL", "--reason", "r"},
 			`{"decision":"PAUSED_EXECUTION_DECISION_CANCEL","reason":"r"}`},
