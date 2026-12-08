@@ -3530,8 +3530,8 @@ Removing the binary leaves these behind:
 c1i can't list keyring entries or keep track of the tenants you've logged in to.
 To remove its keyring credentials, run `auth logout` once per tenant before you
 remove the binary. If `C1I_CLIENT_ID` and `C1I_CLIENT_SECRET` are both set, unset
-them first: logout still removes the stored credentials, but drops the cached
-token for the env-var credentials instead of theirs.
+them first: logout still removes the stored credentials and drops the cached
+tokens for both the stored and env-var credentials.
 
 ```sh
 c1i auth logout --url example.conductor.one
