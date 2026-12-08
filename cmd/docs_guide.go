@@ -940,8 +940,8 @@ checking once immediately.
 
 ## Common failures
 
-- action not permitted on tasks approve/tasks deny — the exit code
-  follows the API's status for the refusal, which is not recorded here; the
+- action not permitted on tasks approve/tasks deny — normally exit 2, except
+  the step-up refusal below, which exits 1; the
   authenticated identity isn't on the task's current policy step,
   confirmed ahead of time by actions in step 2 omitting
   TASK_ACTION_TYPE_APPROVE/_DENY.

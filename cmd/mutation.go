@@ -1046,6 +1046,9 @@ func sendRuleInsertSequence(cmd *cobra.Command, path, key, orderField string, in
 		for j < len(rules) && rules[j].order == order {
 			j++
 		}
+		if j-i > 1 {
+			return unreadablePage(fmt.Errorf("%d rules share %s %d (e.g. %s); --insert-at cannot shift them apart in one run; free one order with \"update\" first", j-i, orderField, order, rules[i].id))
+		}
 		if order >= 999 {
 			return &usageError{fmt.Errorf("rule %s is already at the server's maximum %s 999; --insert-at cannot shift it to 1000", rules[i].id, orderField)}
 		}

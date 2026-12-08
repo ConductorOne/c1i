@@ -83,7 +83,8 @@ keyring instead stores the new credential in the 0600 file and revokes the
 recorded previous client by id. `c1i auth status` reports
 the credential class and expiry as text; it has no `--json` or `--verbose`.
 `C1I_REFUSE_FILE_CREDENTIAL=1` makes a
-missing OS keyring an error instead of falling back to a 0600 file.
+missing OS keyring an error instead of falling back to a 0600 file; an
+unparseable value exits `2`.
 `c1i auth login` to authenticate; then `c1i auth whoami` before doing
 anything else — it reports both the identity you're acting as (principleId,
 plus userId when the principal has one; email and displayName only when a
@@ -207,7 +208,7 @@ Two families need a workflow entry point rather than id lookup alone:
 back, and `create-task --policy-id` looks the policy up first (unknown exits 4).
 `findings routing-rules create` and `findings transformation-rules create` accept `--insert-at N`
 to shift the contiguous run at N, N+1, ... down one before creating (a gap
-stops the shift); N is 1-999 (the server's order range, so a rule at 999
+stops the shift; duplicate orders in the shifted run are refused before any move); N is 1-999 (the server's order range, so a rule at 999
 blocks only when the run reaches it), the shift is multi-request and is not
 rolled back, and a failure names the rules already moved.
 `role-mining config update --body-file` REPLACES the whole config, and
@@ -568,7 +569,8 @@ workload-federation decoy), a hosted MCP
 server's catalog id (`mcp servers update-credentials` without `--catalog-id`), or the caller for
 `requests create` without `--user-id`. `mcp gateway call` rejects it: c1i
 cannot preview or suppress a tool's side effects, so inspect the tool first
-and treat its call as live. `auth login` rejects it too.
+and treat its call as live. `auth login`, `auth logout` and `auth rotate`
+reject it too.
 
 A preview checks the input shape and runs the pre-reads a command documents.
 An exit-0 preview does not prove an id exists: a command with no pre-read sends

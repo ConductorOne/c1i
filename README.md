@@ -168,12 +168,15 @@ exits non-zero, naming it. A previous client already revoked is noted. One the
 approving user cannot find (`404`: deleted, or a different user approved) may
 still be active: login warns, and rotate exits `1`. Neither revokes the client
 `C1I_CLIENT_ID` names when `C1I_CLIENT_SECRET` is set too. If the previous
-credential is in the OS keyring and the keyring is unavailable, login and
-rotate store the new credential in the 0600 file store and revoke the recorded
-previous client by id; the metadata records the file backend, so the new
-credential remains the one used when the keyring recovers. The old keyring
-entry stays until the keyring is available; `auth logout` refuses while that
-copy cannot be cleared. If `c1i auth logout` cannot revoke, it removes nothing
+credential is in the OS keyring and the keyring was already unavailable when
+the command started, login and rotate store the new credential in the 0600
+file store and revoke the recorded previous client by id; the metadata records
+the file backend, so the new credential remains the one used when the keyring
+recovers. If a readable keyring-backed credential's keyring fails only as the
+new credential is stored, they delete the new client and change nothing: a
+file copy would be shadowed when the keyring recovers. The old keyring entry
+stays until the keyring is available; `auth logout` refuses while that copy
+cannot be cleared. If `c1i auth logout` cannot revoke, it removes nothing
 and exits with the API error's code (for example `3` or `6`): rerun it, or
 revoke the client in C1.ai and then log out. A personal client the stored
 credential cannot find (`404`) is kept, and logout exits `4`: check it in
@@ -235,13 +238,17 @@ and `mcp gateway` mint a new token per invocation and never write it to disk.
    CI runners, and WSL without a desktop environment.
 
 `c1i auth login` writes to the OS keyring when it can and falls back to the
-file backend transparently. `c1i auth status` tells you which source served
-the active credentials, plus the credential class (a personal client c1i
-created, or credentials supplied with `--client-id`) and its expiry.
+file backend when no keyring is available. If a readable keyring-backed
+credential's keyring fails only at store time, login and rotate change nothing
+rather than write a copy the keyring would shadow. `c1i auth status` tells you
+which source served the active credentials, plus the credential class (a
+personal client c1i created, credentials supplied with `--client-id`, or
+environment variables, which have no managed expiry) and its expiry.
 
 A user credential in the file fallback is readable by anything running as you,
 so set `C1I_REFUSE_FILE_CREDENTIAL=1` to make a missing OS keyring a hard
-failure instead (exit 1) rather than storing it in a file. CI and containers
+failure instead (exit `1`) rather than storing it in a file; an unparseable
+value exits `2`. CI and containers
 should prefer the environment variables above. If the config directory resolves to a relative path,
 from a relative `HOME`, `%AppData%` or `XDG_CONFIG_HOME`, the file fallback
 fails with an error and the token cache below skips its file, rather than
@@ -257,9 +264,10 @@ hardened `0600` file under the config directory (`~/.config/c1i/tokens/` on
 Linux). A cached token the server rejects (clock skew, or a revoked credential)
 is dropped and re-minted once automatically. `auth status` does not use the
 cache: it always mints a fresh bearer for its identity check, so a status check
-can write one `client_credentials` audit event. An unavailable keyring is a
-recovery, not a refusal: login and rotate verify the new credential (one audit
-event) before storing it in the file store. Each file-cache write also deletes
+can write one `client_credentials` audit event. An already-unavailable keyring
+is a recovery, not a refusal: login and rotate verify the new credential (one
+audit event) before storing it in the file store. A keyring that fails only as
+the new credential is stored is refused, not shadowed. Each file-cache write also deletes
 the other token files there that c1i would refuse to load (expired or expiring
 within a minute, corrupt or unreadable, or open to group or other users) and
 temp files over a minute old.
@@ -624,8 +632,8 @@ U+200B) exits 2 on every create and update, before any request is sent.
 
 Every duration flag (`--duration-grant`, `requests create grant --duration`,
 `tasks update-grant-duration --duration`, `service-principals credentials create
---expires`, `--callback-timeout`, and the `settings ... update` lifetimes,
-intervals and timeouts)
+--expires`, `decoys create --access-token-expires`, `--callback-timeout`, and
+the `settings ... update` lifetimes, intervals and timeouts)
 takes a whole-number Go (`8h`, `1h30m`) or protobuf (`3600s`) duration and sends
 it in seconds. There is no sign, no decimal and no `d` unit: `-1h`, `1.5h` and
 `7d` exit `2`, as does an empty value. `0s` is accepted by c1i and sent as is;
@@ -802,7 +810,7 @@ branch on without parsing text:
 |------|---------|
 | `0` | success |
 | `1` | generic / unclassified error; also a step-up-required approval, which needs a human at the task URL |
-| `2` | usage error (bad flags or arguments, an empty, `.` or `..` id, a blank flag or positional, a missing, malformed, `null` or wrong-shape `--*-file` input, a non-object element in an array `--*-file` or `--body-file`, a referenced id that exists but is soft-deleted or of the wrong kind (a deleted or wrong-type policy), a control character in a path flag, header or `--config-field` key (see [Raw API](#raw-api)), a refused redirect (but `upgrade` and the `docs` commands exit `8`), `mcp gateway call`'s request was rejected with JSON-RPC `-32602` (invalid params, e.g. an unknown tool), or the API returned any `4xx` other than `401`/`403`/`404`/`408`/`429`/`499`; a `400` C1 marks `step_up_required` is exit `1` with the task URL) |
+| `2` | usage error (bad flags or arguments, an empty, `.` or `..` id, a blank flag or positional, a missing, malformed, `null` or wrong-shape `--*-file` input, a non-object element in an array `--*-file` or `--body-file`, a referenced id that exists but is soft-deleted or of the wrong kind (a deleted or wrong-type policy), a control character in a path flag, header or `--config-field` key (see [Raw API](#raw-api)), a refused redirect (but `upgrade` and the `docs` commands exit `8`), `mcp gateway call`'s request was rejected with JSON-RPC `-32602` (invalid params, e.g. an unknown tool), or the API returned any `4xx` other than `401`/`403`/`404`/`408`/`429`/`499`; a `4xx` C1 marks `step_up_required` is exit `1` with the task URL) |
 | `3` | not authenticated, or API returned `401`/`403` (including a `400`/`401`/`403` from the token endpoint; any other token-endpoint failure is classified like an API response: `404` exits 4, `429` 5, `5xx` or a `200` that is not a token 6) |
 | `4` | API returned `404` (not found), or a referenced id (`--user-id`, a policy id) that does not exist, whether the server or a c1i pre-check catches it |
 | `5` | API returned `429` (rate limited — back off and retry) |
@@ -898,7 +906,8 @@ that has no `id`:
 failure's code while the ids before it stay approved, a failed stdout write
 stops it (exit `1`), and `notAttempted` lists the ids it never sent.
 
-Exit codes are unchanged.
+This batch behavior does not add a new exit code; 0.13.0's code changes are
+listed under "Upgrading from 0.12.0" in [CHANGELOG.md](CHANGELOG.md).
 
 ## Command Reference
 
@@ -1829,9 +1838,9 @@ by CreateRevokeTasksV2") rather than running them.
 
 `automations execute` prints `{"executionId": "..."}`; `--context-file` is a
 JSON object sent as the execution's context. `--body-file` instead sends the
-full request verbatim (`{"context":{"context":{...}}}`); the automation id comes
-from the positional argument, so a body id must be absent or equal it (exit
-`2`), and a plain context object passed to `--body-file` exits `2` with a
+full request (`{"context":{"context":{...}}}`), dropping an id equal to the
+positional; the automation id comes from the positional argument, so a body id
+must be absent or equal it (otherwise exit `2`), and a plain context object passed to `--body-file` exits `2` with a
 pointer to `--context-file`. Giving both flags exits `2`. `--wait` polls
 `automations executions get` until the execution ends, printing the id first
 and progress on stderr. An execution that ends in `AUTOMATION_EXECUTION_STATE_ERROR`
@@ -2254,8 +2263,10 @@ and has no `priority` — `--fields priority` therefore matches nothing there.
 collision ("order N is already used by another rule") unless `--insert-at N`
 is given, which shifts the contiguous run of existing rules at N, N+1, ...
 down one first (highest first, so none collide mid-move), then creates the
-new rule at N. A gap stops the shift, so rules after the gap stay put; it
-overrides any `priority`/`evaluationOrder` already in `--body-file`. It
+new rule at N. A gap stops the shift, so rules after the gap stay put. A list
+with duplicate orders in the shifted run is refused before any move; free one
+order with `update`
+first. It overrides any `priority`/`evaluationOrder` already in `--body-file`. It
 reads the rule list first (authenticated, even with `--dry-run`); a list that
 returns another page exits `6`. N is 1-999 (the server's order range); a rule
 at 999 blocks the insert only when the shifting run reaches it. A failure
@@ -3519,16 +3530,17 @@ Removing the binary leaves these behind:
 c1i can't list keyring entries or keep track of the tenants you've logged in to.
 To remove its keyring credentials, run `auth logout` once per tenant before you
 remove the binary. If `C1I_CLIENT_ID` and `C1I_CLIENT_SECRET` are both set, unset
-them first: logout still removes the stored credentials, but drops the cached
-token for the env-var credentials instead of theirs.
+them first: logout still removes the stored credentials and drops the cached
+tokens for both the stored and env-var credentials.
 
 ```sh
 c1i auth logout --url example.conductor.one
 ```
 
-Logout also drops the cached token for the credentials stored now. A token
-cached under credentials you since replaced stays in the keyring. To remove
-keyring entries by hand, replace `<host>` below with a tenant's host, such as
+Logout also drops the cached token for the stored credentials it removes and
+for the env-var credentials; `auth login` and `auth rotate` drop the replaced
+credential's cached token. A token cached under a credential replaced by an
+older c1i, or outside c1i, may remain. To remove keyring entries by hand, replace `<host>` below with a tenant's host, such as
 `example.conductor.one`, or with `<name>` for an entry an older release stored:
 
 ```sh

@@ -519,8 +519,8 @@ func TestFindingRuleCreateInsertAtStopsAtTheFirstGap(t *testing.T) {
 	}
 }
 
-// Two rules at the same order both move, and the following run continues.
-func TestFindingRuleCreateInsertAtShiftsTiesTogether(t *testing.T) {
+// Duplicate orders cannot be shifted apart in one run; refuse before writing.
+func TestFindingRuleCreateInsertAtRefusesDuplicateOrders(t *testing.T) {
 	t.Setenv("C1I_URL", mutTestURL)
 	body := `{"list":[
 		{"id":"rr-a","displayName":"A","priority":2},
@@ -531,24 +531,14 @@ func TestFindingRuleCreateInsertAtShiftsTiesTogether(t *testing.T) {
 	stubNewClient(t, s.srv)
 	b := writeTempJSON(t, "body.json", `{"displayName":"New"}`)
 	r := runCLI(t, nil, nil, "findings", "routing-rules", "create", "--body-file", b, "--insert-at", "2")
-	if r.err != nil {
-		t.Fatalf("exit %d: %v", r.exit, r.err)
+	if r.exit != exitServer {
+		t.Fatalf("exit %d err %v, want %d for duplicate orders", r.exit, r.err, exitServer)
 	}
-	paths, bodies := s.requests()
-	if len(paths) != 5 {
-		t.Fatalf("requests = %v, want list + 3 shifts + create", paths)
+	if paths, _ := s.requests(); len(paths) != 1 {
+		t.Errorf("requests = %v, want only the list read", paths)
 	}
-	// Highest first: rr-c (3->4), then the two at 2 (->3).
-	if paths[1] != "POST /api/v1/findings/routing-rules/rr-c/update" {
-		t.Errorf("first shift = %q, want rr-c", paths[1])
-	}
-	for _, i := range []int{2, 3} {
-		if got := bodies[i]["routingRule"].(map[string]any)["priority"]; got != float64(3) {
-			t.Errorf("tie shift %d priority = %v, want 3", i, got)
-		}
-	}
-	if got := bodies[4]["routingRule"].(map[string]any)["priority"]; got != float64(2) {
-		t.Errorf("created priority = %v, want 2", got)
+	if !strings.Contains(r.stderr, "2 rules share priority 2") {
+		t.Errorf("stderr = %q, want the duplicate-order explanation", r.stderr)
 	}
 }
 

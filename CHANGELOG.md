@@ -6,6 +6,8 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-08
+
 ### Upgrading from 0.12.0
 
 - Browser `auth login` credentials expire after 30 days by default. Re-run
@@ -29,12 +31,22 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the token cache, so a status check can write one `client_credentials` audit
   event. An unavailable keyring is a recovery, not a refusal: login and rotate
   verify the new credential (one audit event) before storing it in the file
-  store. A genuinely unreadable stored credential (a permission-denied store)
-  still stops rotate before it creates a replacement.
+  store. A keyring that fails only as the new credential is stored is refused
+  rather than shadowed. A genuinely unreadable stored credential (a
+  permission-denied store) still stops rotate before it creates a replacement.
 - `tasks approve` on a step that requires step-up exits `1` instead of `2`;
   scripts that branch on exit `2` must update. The message prints the task URL;
   after completing the step-up, retry with `--policy-step-id` and
   `--step-up-transaction-id`.
+- `auth token` now rejects an explicit `--fields` with exit `2` instead of
+  ignoring it and printing the token; `C1I_FIELDS` alone is unaffected because
+  a raw token is never projected. See Fixed.
+- `api --path` with a control character exits `2` before any request (0.12.0
+  reported a generic exit-`1` error). See Fixed.
+- `automations create` refuses an enabled automation with no steps locally
+  (exit `2`); the API answered `500`, which exited `6`. See Fixed.
+- `automations executions list` prints `duration: null` for a non-terminal
+  execution instead of a negative duration from some server builds. See Fixed.
 
 ### Added
 - `docs schema <component-name>` prints a `components/schemas` object from the
@@ -44,9 +56,10 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the resolver reaches them; repeated refs may remain pointers. It closes the
   gap where a POST request body names a component schema by `$ref`; for example,
   `docs schema AutomationStep`.
-- `automations execute --body-file` sends the full ExecuteAutomation request
-  verbatim; a context goes under `{"context":{"context":{...}}}`. The automation
-  id comes from the positional, so a body id must be absent or equal it; a plain
+- `automations execute --body-file` sends the full ExecuteAutomation request,
+  dropping an id equal to the positional; a context goes under
+  `{"context":{"context":{...}}}`. The automation id comes from the positional,
+  so a body id must be absent or equal it; a plain
   context object passed to `--body-file` exits `2` with a pointer to
   `--context-file`. The two flags are mutually exclusive.
 - `automations executions list` now accepts `--automation-id` as an alias for
@@ -88,7 +101,8 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   new rule at priority/evaluation_order N, shifting the contiguous run of
   existing rules at N, N+1, ... down one first (highest order first, so none
   collide mid-move) instead of 400ing on `create`'s own collision. A gap below
-  999 stops the shift, so rules after the gap stay put. `--insert-at` overrides any
+  999 stops the shift, so rules after the gap stay put. Duplicate orders in the
+  shifted run are refused before any move. `--insert-at` overrides any
   `priority`/`evaluationOrder` already in `--body-file`; a failure part-way
   through names exactly which rules already shifted (nothing is rolled
   back). It reads the rule list first (authenticated, even with `--dry-run`);
@@ -134,6 +148,9 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Token-mint errors now include the OAuth error code in the message (for
+  example, `token request failed with status 400 (invalid_client)`); scripts
+  matching the old text must update.
 - `c1i tasks approve` on a policy step that requires step-up now exits `1` with
   the task URL instead of a bare `400` usage error (C1's refusal carries an
   ErrorInfo with domain `stepup`, reason `step_up_required`), and
@@ -157,9 +174,9 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   client (404: deleted, or a different user approved), since it may still be
   active; a client already revoked (`deletedAt`) is noted and exits `0`. It
   does not revoke the client `C1I_CLIENT_ID` names.
-- Login and rotate recover from an unavailable OS keyring: the new credential
-  is stored in the 0600 file store and the recorded previous client is revoked
-  by id. Metadata records the file backend, so the new credential remains in
+- Login and rotate recover from an OS keyring that is already unavailable when
+  the command starts: the new credential is stored in the 0600 file store and
+  the recorded previous client is revoked by id. Metadata records the file backend, so the new credential remains in
   use when the keyring recovers; the old keyring entry stays until it is
   reachable. `auth logout` refuses to claim success while a residual keyring
   copy cannot be cleared. A host with no keyring at all stores to the file as
@@ -173,6 +190,13 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- `auth login`/`auth rotate` warn when a metadata-less credential may be in an
+  unreachable keyring instead of claiming that nothing was stored; `auth status`
+  reports the class and expiry of the credential it actually used.
+- `automations execute --body-file` drops an equal body-level automation id
+  instead of sending a field the execute request does not define.
+- `findings ... create --insert-at` refuses duplicate rule orders before moving
+  anything, rather than failing part-way with two rules on one order.
 - `automations executions list` reports `duration: null` for a non-terminal
   execution, matching `completed_at`. Some server builds return a negative
   duration for a PENDING row; c1i no longer prints it.
@@ -3450,7 +3474,8 @@ First changelog entry; releases through v0.1.5 predate this file (see the
 
 - CI enforces `gofmt` via golangci-lint; module-wide formatting normalized.
 
-[Unreleased]: https://github.com/ConductorOne/c1i/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/ConductorOne/c1i/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/ConductorOne/c1i/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/ConductorOne/c1i/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/ConductorOne/c1i/compare/v0.10.1...v0.11.0
 [0.10.1]: https://github.com/ConductorOne/c1i/releases/tag/v0.10.1

@@ -52,6 +52,7 @@ revoke leaves it active and exits non-zero.
 
 		removeUnusableAliases(cmd, baseURL)
 		previous, havePrevious, err := firstStoredIdentity(baseURL)
+		previousUnknown := err != nil && errors.Is(err, keychain.ErrKeyringUnavailable)
 		if err != nil {
 			// The unreadable-keyring case returns a recorded identity, not an
 			// error. Any error here is a real read failure (a corrupt or
@@ -87,6 +88,10 @@ revoke leaves it active and exits non-zero.
 			client.ClearCachedTokenFor(baseURL, previous.clientID, previous.clientSecret)
 		}
 		if !havePrevious {
+			if previousUnknown {
+				notice(cmd, noticeInfo, "Warning: no identifiable previous credential was stored; an older keyring credential may still be active. Check personal clients in C1.ai", nil)
+				return leftover
+			}
 			if _, err := fmt.Fprintln(cmd.OutOrStdout(), "No previous credential was stored; nothing to revoke."); err != nil {
 				return wrapOutputErr(err)
 			}
