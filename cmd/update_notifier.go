@@ -8,19 +8,22 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/ConductorOne/c1i/internal/selfupdate"
 	"github.com/ConductorOne/c1i/internal/transport"
 	"github.com/spf13/cobra"
+	"golang.org/x/mod/semver"
 	"golang.org/x/term"
 )
 
 const (
-	updateCacheFileName = "update.json"
-	updateCheckInterval = 24 * time.Hour
-	updateCheckTimeout  = 3 * time.Second
+	updateCacheFileName   = "update.json"
+	updateCacheTempPrefix = ".update-"
+	updateCheckInterval   = 24 * time.Hour
+	updateCheckTimeout    = 3 * time.Second
 )
 
 type updateCache struct {
@@ -36,14 +39,16 @@ type updateNotifier struct {
 	current string
 	cached  updateCache
 	result  <-chan updateCache
+	done    chan struct{}
 	cancel  context.CancelFunc
 }
 
 var (
-	updateIsTerminal = term.IsTerminal
-	updateNow        = time.Now
-	updateDetect     = selfupdate.Detect
-	newUpdateClient  = func() *selfupdate.Client {
+	updateIsTerminal  = term.IsTerminal
+	updateNow         = time.Now
+	updateDetect      = selfupdate.Detect
+	updateWithTimeout = context.WithTimeout
+	newUpdateClient   = func() *selfupdate.Client {
 		return &selfupdate.Client{HTTP: transport.New(nil,
 			transport.WithTimeout(updateCheckTimeout), transport.WithMaxRetries(0),
 			transport.WithMaxResponseBytes(selfupdate.MaxMetadataBytes))}
@@ -60,7 +65,7 @@ func startUpdateNotifier(ctx context.Context, args []string) *updateNotifier {
 		}
 	}
 	command, _, err := rootCmd.Find(args)
-	if err != nil || command.Name() == "upgrade" {
+	if err != nil || command.CommandPath() == rootCmd.CommandPath()+" upgrade" {
 		return nil
 	}
 	home, err := os.UserHomeDir()
@@ -68,19 +73,21 @@ func startUpdateNotifier(ctx context.Context, args []string) *updateNotifier {
 		return nil
 	}
 	path := filepath.Join(home, cacheDirName, "cache", updateCacheFileName)
-	// Probe writability before making a request or promising a daily notice.
-	if !writeUpdateCache(path, readUpdateCache(path)) {
-		return nil
-	}
 	n := &updateNotifier{path: path, current: Version, cached: readUpdateCache(path)}
-	if updateNow().Sub(n.cached.CheckedAt) <= updateCheckInterval {
+	if age := updateNow().Sub(n.cached.CheckedAt); age >= 0 && age <= updateCheckInterval {
 		return n
 	}
-	ctx, n.cancel = context.WithTimeout(ctx, updateCheckTimeout)
+	ctx, n.cancel = updateWithTimeout(ctx, updateCheckTimeout)
 	results := make(chan updateCache, 1)
 	n.result = results
-	client, cached, now := newUpdateClient(), n.cached, updateNow
+	n.done = make(chan struct{})
+	factory, cached, now := newUpdateClient, n.cached, updateNow
 	go func() {
+		defer close(n.done)
+		if !prepareUpdateCache(path) || ctx.Err() != nil {
+			return
+		}
+		client := factory()
 		idx, err := client.Index(ctx)
 		if err != nil || ctx.Err() != nil {
 			return
@@ -116,7 +123,12 @@ func (n *updateNotifier) finish(cmd *cobra.Command, success bool) {
 	case n.cached = <-n.result:
 	default:
 	}
-	if !success || cmd.Name() == "upgrade" || n.cached.Yanked || !newerRelease(n.cached.Stable, n.current) || updateNow().Sub(n.cached.NotifiedAt) < updateCheckInterval {
+	noticeAge := updateNow().Sub(n.cached.NotifiedAt)
+	if !success || cmd.CommandPath() == rootCmd.CommandPath()+" upgrade" || n.cached.Yanked || !newerRelease(n.cached.Stable, n.current) || (noticeAge >= 0 && noticeAge < updateCheckInterval) {
+		return
+	}
+	tag := "v" + strings.TrimPrefix(strings.TrimSpace(n.cached.Stable), "v")
+	if !semver.IsValid(tag) {
 		return
 	}
 	execPath, err := upgradeExecutable()
@@ -133,12 +145,15 @@ func (n *updateNotifier) finish(cmd *cobra.Command, success bool) {
 	} else {
 		instruction = hint
 	}
+	if method == selfupdate.Docker {
+		instruction = hint
+	}
 	n.cached.NotifiedAt = updateNow()
 	if !writeUpdateCache(n.path, n.cached) {
 		return
 	}
 	notice(cmd, noticeInfo, fmt.Sprintf("Update available: c1i %s → %s\nhttps://github.com/ConductorOne/c1i/releases/tag/%s\n%s",
-		n.current, n.cached.Stable, n.cached.Stable, instruction), nil)
+		n.current, n.cached.Stable, tag, instruction), nil)
 }
 
 func readUpdateCache(path string) updateCache {
@@ -161,7 +176,7 @@ func writeUpdateCache(path string, cached updateCache) bool {
 	if err != nil || os.MkdirAll(filepath.Dir(path), 0o700) != nil {
 		return false
 	}
-	f, err := os.CreateTemp(filepath.Dir(path), ".update-*")
+	f, err := os.CreateTemp(filepath.Dir(path), updateCacheTempPrefix+"*")
 	if err != nil {
 		return false
 	}
@@ -172,4 +187,17 @@ func writeUpdateCache(path string, cached updateCache) bool {
 		return false
 	}
 	return os.Rename(name, path) == nil
+}
+
+func prepareUpdateCache(path string) bool {
+	if os.MkdirAll(filepath.Dir(path), 0o700) != nil {
+		return false
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), updateCacheTempPrefix+"*")
+	if err != nil {
+		return false
+	}
+	name := f.Name()
+	defer func() { _ = os.Remove(name) }()
+	return f.Close() == nil
 }

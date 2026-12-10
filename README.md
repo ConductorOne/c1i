@@ -3538,6 +3538,10 @@ value) to disable both the check and the notice. They are also disabled when
 for `upgrade` (including its `update` alias). Piped or redirected output is
 unchanged. There is no notifier flag or configuration-file setting.
 
+This includes successful `--help` and `--version` invocations. With
+`--error-format json`, the existing stderr format emits the notice as one
+`{"notice": ..., "kind": "info"}` JSON line; stdout is still unchanged.
+
 ## Uninstalling
 
 Remove the binary the way you installed it: `brew uninstall c1i` for
@@ -3548,7 +3552,7 @@ or with `go env -w`), or from `$GOPATH/bin` (`~/go/bin` by default) when
 
 Removing the binary leaves these behind:
 
-- `~/.c1i/`, the OpenAPI spec cache.
+- `~/.c1i/`, holding the OpenAPI spec and update-notice caches.
 - `~/.c1i.yaml`, the config file.
 - `<UserConfigDir>/c1i/`, holding the file-fallback credentials
   (`credentials/`) and the access-token file cache (`tokens/`). See

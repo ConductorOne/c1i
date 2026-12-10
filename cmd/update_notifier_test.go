@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -38,8 +37,10 @@ func setupUpdateNotifier(t *testing.T) (*bytes.Buffer, *bytes.Buffer, string) {
 		}
 	}
 	oldVersion, oldTerminal, oldNow, oldDetect, oldClient, oldExecutable := Version, updateIsTerminal, updateNow, updateDetect, newUpdateClient, upgradeExecutable
+	oldTimeout := updateWithTimeout
 	t.Cleanup(func() {
 		Version, updateIsTerminal, updateNow, updateDetect, newUpdateClient, upgradeExecutable = oldVersion, oldTerminal, oldNow, oldDetect, oldClient, oldExecutable
+		updateWithTimeout = oldTimeout
 	})
 	Version = "v1.0.0"
 	updateIsTerminal = func(int) bool { return true }
@@ -66,8 +67,7 @@ func completeUpdate(t *testing.T, n *updateNotifier) {
 	}
 	select {
 	case cached := <-n.result:
-		n.writing.Lock()
-		n.writing.Unlock()
+		<-n.done
 		n.cached, n.result = cached, nil
 	case <-time.After(5 * time.Second):
 		t.Fatal("background check did not finish")
@@ -89,6 +89,9 @@ func TestUpdateNotifierCachedInstallMethods(t *testing.T) {
 		t.Run(method.String(), func(t *testing.T) {
 			out, stderr, path := setupUpdateNotifier(t)
 			hint := "existing platform hint"
+			if method == selfupdate.Docker {
+				hint = "you are running the container image; re-pull it: " + method.Command()
+			}
 			updateDetect = func(string, string) (selfupdate.Method, string) { return method, hint }
 			cacheUpdate(t, path, updateCache{CheckedAt: updateNow(), Stable: "v1.1.0"})
 			n := startUpdateNotifier(context.Background(), []string{"version"})
@@ -97,7 +100,7 @@ func TestUpdateNotifierCachedInstallMethods(t *testing.T) {
 			if method == selfupdate.Standalone {
 				instruction = "c1i upgrade"
 			}
-			if instruction == "" {
+			if instruction == "" || method == selfupdate.Docker {
 				instruction = hint
 			}
 			for _, want := range []string{"v1.0.0", "v1.1.0", "https://github.com/ConductorOne/c1i/releases/tag/v1.1.0", instruction} {
@@ -145,7 +148,17 @@ func TestUpdateNotifierConditions(t *testing.T) {
 				}
 			}
 			n := startUpdateNotifier(context.Background(), args)
-			if n != nil {
+			if condition == "unwritable-cache" {
+				if n == nil {
+					t.Fatal("background preparation was not started")
+				}
+				select {
+				case <-n.done:
+				case <-time.After(10 * time.Second):
+					t.Fatal("cache preparation did not finish")
+				}
+				n.finish(rootCmd, true)
+			} else if n != nil {
 				n.finish(rootCmd, true)
 				t.Error("notifier active despite suppression")
 			}
@@ -157,7 +170,7 @@ func TestUpdateNotifierConditions(t *testing.T) {
 }
 
 func TestUpdateNotifierNoNotice(t *testing.T) {
-	for _, condition := range []string{"equal", "older", "yanked", "invalid", "failed", "recent", "future"} {
+	for _, condition := range []string{"equal", "older", "yanked", "invalid", "failed", "recent"} {
 		t.Run(condition, func(t *testing.T) {
 			_, stderr, path := setupUpdateNotifier(t)
 			cached := updateCache{CheckedAt: updateNow(), Stable: "v1.1.0"}
@@ -172,8 +185,6 @@ func TestUpdateNotifierNoNotice(t *testing.T) {
 				cached.Stable = "not a version\n"
 			case "recent":
 				cached.NotifiedAt = updateNow().Add(-time.Hour)
-			case "future":
-				cached.NotifiedAt = updateNow().Add(time.Hour)
 			}
 			cacheUpdate(t, path, cached)
 			n := startUpdateNotifier(context.Background(), []string{"version"})
@@ -307,83 +318,105 @@ func TestUpdateNotifierRunPreservesOutputAndExit(t *testing.T) {
 
 func TestUpdateNotifierDoesNotWaitAndCancels(t *testing.T) {
 	out, stderr, _ := setupUpdateNotifier(t)
-	started, canceled := make(chan struct{}), make(chan struct{})
-	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		close(started)
-		<-r.Context().Done()
-		close(canceled)
-	}))
-	defer srv.Close()
+	updateWithTimeout = func(parent context.Context, _ time.Duration) (context.Context, context.CancelFunc) {
+		return context.WithCancel(parent)
+	}
+	started := make(chan context.Context, 1)
+	release, returned := make(chan struct{}), make(chan struct{})
+	t.Cleanup(func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	})
 	newUpdateClient = func() *selfupdate.Client {
-		return &selfupdate.Client{BaseURL: srv.URL, HTTP: transport.New(srv.Client().Transport, transport.WithMaxRetries(0), transport.WithTimeout(updateCheckTimeout))}
+		return &selfupdate.Client{HTTP: transport.New(updateRoundTrip(func(r *http.Request) (*http.Response, error) {
+			started <- r.Context()
+			// Deliberately ignore cancellation: Run must not join this worker.
+			<-release
+			close(returned)
+			return nil, r.Context().Err()
+		}), transport.WithMaxRetries(0))}
 	}
 	oldRoot, oldArgs := rootCmd, os.Args
 	t.Cleanup(func() { rootCmd, os.Args = oldRoot, oldArgs })
-	for _, enabled := range []bool{false, true} {
-		out.Reset()
-		stderr.Reset()
-		rootCmd = &cobra.Command{Use: "c1i", RunE: func(cmd *cobra.Command, _ []string) error {
-			if enabled {
-				select {
-				case <-started:
-				case <-time.After(time.Second):
-					return errors.New("request did not start")
-				}
-			}
-			_, err := io.WriteString(cmd.OutOrStdout(), "ok\n")
-			return err
-		}}
-		rootCmd.SetOut(out)
-		rootCmd.SetErr(stderr)
-		rootCmd.SetArgs([]string{})
-		os.Args = []string{"c1i"}
-		updateIsTerminal = func(int) bool { return enabled }
-		start := time.Now()
-		if code := Run(); code != exitOK {
+	var requestContext context.Context
+	rootCmd = &cobra.Command{Use: "c1i", RunE: func(cmd *cobra.Command, _ []string) error {
+		requestContext = <-started
+		_, err := io.WriteString(cmd.OutOrStdout(), "ok\n")
+		return err
+	}}
+	rootCmd.SetOut(out)
+	rootCmd.SetErr(stderr)
+	rootCmd.SetArgs([]string{})
+	os.Args = []string{"c1i"}
+	t.Cleanup(func() { rootCmd.SetOut(nil); rootCmd.SetErr(nil) })
+	finished := make(chan int, 1)
+	go func() { finished <- Run() }()
+	select {
+	case code := <-finished:
+		if code != exitOK {
 			t.Errorf("exit = %d", code)
 		}
-		if time.Since(start) > time.Second {
-			t.Error("command waited for the index")
-		}
-		if out.String() != "ok\n" || stderr.Len() != 0 {
-			t.Errorf("output=%q stderr=%q", out, stderr)
-		}
-		rootCmd.SetOut(nil)
-		rootCmd.SetErr(nil)
+	case <-time.After(10 * time.Second):
+		t.Fatal("Run joined the blocked index worker")
 	}
-	select {
-	case <-canceled:
-	case <-time.After(time.Second):
-		t.Fatal("command end did not cancel request")
+	if requestContext.Err() != context.Canceled {
+		t.Errorf("request context: %v", requestContext.Err())
 	}
+	if out.String() != "ok\n" || stderr.Len() != 0 {
+		t.Errorf("output=%q stderr=%q", out, stderr)
+	}
+	close(release)
+	<-returned
 }
 
 func TestUpdateNotifierThreeSecondBound(t *testing.T) {
 	_, _, _ = setupUpdateNotifier(t)
-	deadline := make(chan time.Duration, 1)
-	done := make(chan struct{})
+	original := updateWithTimeout
+	var timeout time.Duration
+	var deadline time.Time
+	updateWithTimeout = func(parent context.Context, duration time.Duration) (context.Context, context.CancelFunc) {
+		timeout = duration
+		ctx, cancel := original(parent, duration)
+		deadline, _ = ctx.Deadline()
+		return ctx, cancel
+	}
+	seen := make(chan time.Time, 1)
+	expired := make(chan error, 1)
 	newUpdateClient = func() *selfupdate.Client {
 		return &selfupdate.Client{HTTP: transport.New(updateRoundTrip(func(r *http.Request) (*http.Response, error) {
-			d, ok := r.Context().Deadline()
-			if !ok {
-				deadline <- 0
-			} else {
-				deadline <- time.Until(d)
-			}
+			d, _ := r.Context().Deadline()
+			seen <- d
 			<-r.Context().Done()
-			close(done)
+			expired <- r.Context().Err()
 			return nil, r.Context().Err()
 		}), transport.WithMaxRetries(0))}
 	}
 	n := startUpdateNotifier(context.Background(), []string{"version"})
-	defer n.finish(rootCmd, false)
-	if remaining := <-deadline; remaining <= 2*time.Second || remaining > 3*time.Second {
-		t.Errorf("deadline = %v", remaining)
+	t.Cleanup(func() {
+		n.finish(rootCmd, false)
+		<-n.done
+	})
+	if timeout != 3*time.Second {
+		t.Errorf("configured timeout = %v", timeout)
 	}
 	select {
-	case <-done:
-	case <-time.After(4 * time.Second):
-		t.Fatal("request exceeded three-second bound")
+	case actual := <-seen:
+		if !actual.Equal(deadline) {
+			t.Errorf("request deadline %v differs from notifier deadline %v", actual, deadline)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("index request did not start")
+	}
+	select {
+	case err := <-expired:
+		if err != context.DeadlineExceeded {
+			t.Errorf("request ended with %v, want its deadline", err)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("request did not expire at its three-second deadline")
 	}
 }
 

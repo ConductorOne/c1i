@@ -3,12 +3,12 @@ package cmd
 import (
 	"os"
 	"path/filepath"
+	"strings"
 )
 
-// cacheFiles is every file c1i keeps in ~/.c1i/cache. Anything else there is
-// left over from an older release and is deleted when the cache is written, so
-// renaming a cache file needs no cleanup rule of its own. Add a new cache file
-// here or it will be deleted on every refresh.
+// cacheFiles is every completed file c1i keeps in ~/.c1i/cache. Other files
+// are pruned on a spec refresh, except in-flight notifier temporary files,
+// which their writer removes. Register a new cache file here.
 var cacheFiles = map[string]bool{cacheFileName: true, updateCacheFileName: true}
 
 // pruneCacheDir is best-effort: cleanup must never fail the command. It skips
@@ -27,7 +27,7 @@ func pruneCacheDir(dir string) {
 		return
 	}
 	for _, e := range entries {
-		if e.IsDir() || cacheFiles[e.Name()] {
+		if e.IsDir() || cacheFiles[e.Name()] || strings.HasPrefix(e.Name(), updateCacheTempPrefix) {
 			continue
 		}
 		_ = os.Remove(filepath.Join(dir, e.Name()))

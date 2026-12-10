@@ -10,9 +10,10 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Released binaries show an update notice after successful terminal commands
   when a newer stable release is available, with release notes and the right
-  upgrade command for the install method. The anonymous background check never
-  waits at command completion; set `C1I_NO_UPDATE_NOTIFIER` or
-  `NO_UPDATE_NOTIFIER` to disable it.
+  upgrade command for the install method, at most once per 24 hours (concurrent
+  processes may duplicate it). The anonymous background check never waits at
+  command completion. `CI`, `C1I_NO_UPDATE_NOTIFIER`, or
+  `NO_UPDATE_NOTIFIER` disables both the check and the notice when set.
 
 ### Changed
 
