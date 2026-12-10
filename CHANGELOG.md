@@ -6,6 +6,28 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- `c1i upgrade` verifies either the older cosign manifest bundle or a new
+  Sigstore v0.3 message-signature bundle, without downloading detached signature
+  and certificate files. The release-workflow identity checks remain unchanged.
+  A verified transparency-log integrated time or a trusted timestamp-authority
+  timestamp establishes signing time; inclusion proof alone does not.
+- Trust-root download responses now use the same HTTP exit codes as release
+  downloads: `404` exits `4`, `429` exits `5`, and `5xx` exits `6` (previously
+  all trust-root failures exited `8`). Other trust-root failures still exit `8`.
+  Download failures advise retrying; invalid signed metadata does not.
+- This is the first version that can update itself after release signing moves
+  to cosign v3. Update now: run `c1i upgrade` for standalone installs, or use
+  Homebrew, `go install`, or the container-image command for your install method.
+  After signing changes, an older copy exits `8` with
+  `release "<version>" carries incomplete signature material` when detached
+  files are no longer listed, or `rekor bundle signature does not match manifest
+  signature` when they are still listed. Download the current platform build
+  from https://dist.conductorone.com/ConductorOne/c1i and replace the binary,
+  or use the method in the README's Installation section. Updating now avoids
+  this manual reinstall.
+
 ## [0.13.0] - 2026-12-08
 
 ### Upgrading from 0.12.0

@@ -3479,8 +3479,9 @@ c1i upgrade --channel latest -y   # take the newest release without prompting
 `upgrade` follows a release channel from the C1.ai distribution center
 (`dist.conductorone.com`): `stable` by default, or `latest`/`preview` via
 `--channel`. It replaces a standalone binary only after verifying the release
-manifest's Sigstore signature (signed by the release workflow run for that c1i
-tag, recorded in Rekor) and the download's SHA-256 from that manifest.
+manifest's Sigstore bundle (the older cosign encoding or the new v0.3 encoding,
+signed by the release workflow run for that c1i tag) and the download's SHA-256
+from that manifest. Detached signature and certificate files are not needed.
 `--yes`/`-y` skips the prompt and is required when stdin is not a terminal.
 `--check` prints `current`, `latest`, `channel`, `update_available`,
 `install_method` (`standalone`, `homebrew`, `go-install`, `container`, `system`,
@@ -3490,19 +3491,34 @@ without replacing anything; Windows and system installs print a hint but no
 `upgrade_command`. A source build (`dev` or a Go pseudo-version) is never
 replaced: `upgrade` prints the channel's release and exits 0, and `--check`
 reports `update_available: false`. `--dry-run` fetches and verifies the release (index,
-manifest, signature, TUF root) and checks the install directory is writable,
+manifest, signature bundle, TUF root) and checks the install directory is writable,
 then prints a JSON preview (see [Dry run](#dry-run)); it takes no lock, doesn't
 prompt, and installs nothing. `--fields` is a usage error except with `--check`.
 
 `upgrade` treats the distribution center as a system beyond C1: a dist `404`,
 `429`, or `5xx` exits `4`, `5`, or `6`, but
-any other dist `4xx`, a refused redirect, a redirect loop, a non-JSON `200`, or a TUF, signature,
-or checksum failure exits `8`.
+any other dist `4xx`, a refused redirect, a redirect loop, a non-JSON `200`, or a
+signature or checksum failure exits `8`. Trust-root download failures keep the same
+HTTP exit codes; other trust-root failures exit `8`. Failed downloads ask you to
+retry; verification failures explain why this copy cannot verify the release and
+how to reinstall. Neither failure installs anything.
 
 The channel list (`index.json`) and its yank flags are not signed, so a
 compromised distribution origin could withhold upgrades or offer any signed
 release newer than yours, yanked or prerelease, but never an unsigned build or
 one older than the one you run.
+
+This is the first version that can update itself after release signing moves to
+cosign v3. Update now, while older copies can still upgrade: run `c1i upgrade` for
+a standalone install, or use the Homebrew, `go install`, or container-image
+command for your install method. Once signing changes, an older copy's
+`c1i upgrade` exits `8` with `release "<version>" carries incomplete signature
+material` when the detached files are no longer listed, or `rekor bundle
+signature does not match manifest signature` if they are still listed. Reinstall
+by downloading the current build for your platform from
+<https://dist.conductorone.com/ConductorOne/c1i> and replacing the binary, or use
+the method in [Installation](#installation). Updating now avoids that manual
+reinstall.
 
 ## Uninstalling
 
