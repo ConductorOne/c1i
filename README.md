@@ -3520,6 +3520,24 @@ by downloading the current build for your platform from
 the method in [Installation](#installation). Updating now avoids that manual
 reinstall.
 
+Released binaries also show an update notice after a successful command when
+both stdout and stderr are terminals and a newer, non-yanked `stable` release
+is available. The notice names the release notes and the upgrade command for
+your install method. Results and the last notice time are cached in
+`~/.c1i/cache/update.json`. Completed results are reused for 24 hours; notices
+appear at most once per 24 hours (concurrent processes can duplicate them).
+A missing or stale result starts one anonymous
+background GET of the distribution center's `index.json`, with only the normal
+User-Agent and no identifier or telemetry. It has no retries, times out after
+three seconds, and is cancelled without waiting when the command ends. It
+downloads no release artifacts and installs nothing; `upgrade` still verifies signatures.
+
+Set either `C1I_NO_UPDATE_NOTIFIER` or `NO_UPDATE_NOTIFIER` (even to an empty
+value) to disable both the check and the notice. They are also disabled when
+`CI` is set, for development builds, without a writable cache directory, and
+for `upgrade` (including its `update` alias). Piped or redirected output is
+unchanged. There is no notifier flag or configuration-file setting.
+
 ## Uninstalling
 
 Remove the binary the way you installed it: `brew uninstall c1i` for

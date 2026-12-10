@@ -9,7 +9,7 @@ import (
 // left over from an older release and is deleted when the cache is written, so
 // renaming a cache file needs no cleanup rule of its own. Add a new cache file
 // here or it will be deleted on every refresh.
-var cacheFiles = map[string]bool{cacheFileName: true}
+var cacheFiles = map[string]bool{cacheFileName: true, updateCacheFileName: true}
 
 // pruneCacheDir is best-effort: cleanup must never fail the command. It skips
 // subdirectories, a symlinked dir (Lstat sees a link, not a dir) whose target

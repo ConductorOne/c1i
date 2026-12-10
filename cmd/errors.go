@@ -177,7 +177,9 @@ func Run() int {
 		stop() // after the first signal, let a second Ctrl-C hit the default handler (hard-kill)
 	}()
 
+	notifier := startUpdateNotifier(ctx, os.Args[1:])
 	ran, err := rootCmd.ExecuteContextC(ctx)
+	notifier.finish(ran, err == nil)
 	if err == nil {
 		return exitOK
 	}

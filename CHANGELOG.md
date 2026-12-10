@@ -6,6 +6,14 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Released binaries show an update notice after successful terminal commands
+  when a newer stable release is available, with release notes and the right
+  upgrade command for the install method. The anonymous background check never
+  waits at command completion; set `C1I_NO_UPDATE_NOTIFIER` or
+  `NO_UPDATE_NOTIFIER` to disable it.
+
 ### Changed
 
 - `c1i upgrade` verifies either the older cosign manifest bundle or a new
