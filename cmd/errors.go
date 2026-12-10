@@ -165,9 +165,11 @@ func Run() int {
 	// below would have run -- so it never got the synthetic RunE that turns an
 	// unknown subcommand into a usage error, and "completion bogus-shell" printed
 	// help and exited 0. Creating it here puts it under the same guard as every
-	// other group. Deliberately not InitDefaultHelpCmd: cobra's help is runnable
-	// with a nil Args, so the NoArgs stamp below would break "c1i help <command>".
+	// other group. Initialize help before the guards so "c1i help" is resolved
+	// for the notifier; attachSubcommandGuards exempts help from the NoArgs
+	// stamp, preserving "c1i help <command>".
 	rootCmd.InitDefaultCompletionCmd()
+	rootCmd.InitDefaultHelpCmd()
 	attachSubcommandGuards(rootCmd)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

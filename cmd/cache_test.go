@@ -550,3 +550,83 @@ func TestOpenAPIFailureExitCodesWithoutCache(t *testing.T) {
 		})
 	}
 }
+
+func TestPruneCacheDirReclaimsStaleUpdateTemps(t *testing.T) {
+	_, _, path := setupUpdateNotifier(t)
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	stale := filepath.Join(dir, updateCacheTempPrefix+"stale")
+	fresh := filepath.Join(dir, updateCacheTempPrefix+"fresh")
+	for _, name := range []string{stale, fresh} {
+		if err := os.WriteFile(name, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := updateNow().Add(-2 * updateTempGrace)
+	if err := os.Chtimes(stale, old, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(fresh, updateNow(), updateNow()); err != nil {
+		t.Fatal(err)
+	}
+	pruneCacheDir(dir)
+	if _, err := os.Stat(stale); !os.IsNotExist(err) {
+		t.Errorf("stale temp survived prune: %v", err)
+	}
+	if _, err := os.Stat(fresh); err != nil {
+		t.Errorf("fresh temp was pruned: %v", err)
+	}
+}
+
+func TestPrepareUpdateCacheReclaimsStaleTemp(t *testing.T) {
+	_, _, path := setupUpdateNotifier(t)
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	stale := filepath.Join(dir, updateCacheTempPrefix+"stale")
+	fresh := filepath.Join(dir, updateCacheTempPrefix+"fresh")
+	for _, name := range []string{stale, fresh} {
+		if err := os.WriteFile(name, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := updateNow().Add(-2 * updateTempGrace)
+	if err := os.Chtimes(stale, old, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(fresh, updateNow(), updateNow()); err != nil {
+		t.Fatal(err)
+	}
+	if !prepareUpdateCache(path) {
+		t.Fatal("prepare cache directory")
+	}
+	if _, err := os.Stat(stale); !os.IsNotExist(err) {
+		t.Errorf("stale temp survived prepare: %v", err)
+	}
+	if _, err := os.Stat(fresh); err != nil {
+		t.Errorf("fresh temp was pruned: %v", err)
+	}
+}
+
+func TestPruneUpdateTempsSkipsRelativeDir(t *testing.T) {
+	t.Chdir(t.TempDir())
+	dir := filepath.Join(cacheDirName, "cache")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	temp := filepath.Join(dir, updateCacheTempPrefix+"keep")
+	if err := os.WriteFile(temp, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-2 * updateTempGrace)
+	if err := os.Chtimes(temp, old, old); err != nil {
+		t.Fatal(err)
+	}
+	pruneUpdateTemps(dir)
+	if _, err := os.Stat(temp); err != nil {
+		t.Errorf("relative prune removed %s: %v", temp, err)
+	}
+}

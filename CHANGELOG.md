@@ -12,8 +12,9 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   when a newer stable release is available, with release notes and the right
   upgrade command for the install method, at most once per 24 hours (concurrent
   processes may duplicate it). The anonymous background check never waits at
-  command completion. `CI`, `C1I_NO_UPDATE_NOTIFIER`, or
-  `NO_UPDATE_NOTIFIER` disables both the check and the notice when set.
+  command completion, and an aborted or failed check is retried after one hour.
+  `CI`, `C1I_NO_UPDATE_NOTIFIER`, or `NO_UPDATE_NOTIFIER` disables both the
+  check and the notice when set.
 
 ### Changed
 
