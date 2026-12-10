@@ -551,7 +551,7 @@ over `--dry-run` and prints its bare report, `--fields` honoured), adding `.upgr
 `update_available`, `install_method`; `upgrade_command` only for a Homebrew,
 `go install` or container install) plus `asset_url`, `sha256`, `destination` only when an update is due
 on a standalone install. Its `requests` holds just the download `GET`
-(manifest and signature were already fetched), `[]` when nothing downloads.
+(manifest and signature bundle were already fetched), `[]` when nothing downloads.
 `--fields` is exit 2. Credential fields (names ending in token, secret,
 password, signature, apikey and the like; header values; a URL's username (except `git`) and
 password and secret-named parameters) print as `[redacted]`, a non-JSON body as
@@ -1298,13 +1298,16 @@ exits 0 without replacing anything for a source build, which prints the
 channel's current release, or a non-standalone install, which prints that
 command (Windows and system installs get a hint but no `upgrade_command`). Without a terminal it needs `-y`/`--yes`. `stable` is the
 default channel; `latest` and `preview` are separate channels. `--dry-run`
-fetches and verifies the release (index, manifest, signature, TUF root) and
+fetches and verifies the release (index, manifest, signature bundle, TUF root) and
 checks the install directory is writable, then prints a JSON preview (see "Before you mutate"); it takes no lock, doesn't prompt, and installs nothing.
 
 Exit codes treat the distribution center as a system beyond C1: a dist `404`,
 `429`, or `5xx` exits 4, 5, or 6, but any other
-dist `4xx`, a refused redirect, a redirect loop, a non-JSON `200`, or a TUF, signature, or
-checksum failure exits 8.
+dist `4xx`, a refused redirect, a redirect loop, a non-JSON `200`, or a signature
+or checksum failure exits 8. Trust-root download failures keep the same HTTP
+exit codes; other trust-root failures exit 8. Manifest verification accepts the
+older cosign bundle encoding and Sigstore v0.3 message-signature bundles without
+the detached signature/certificate pair.
 
 ## Carry forward
 

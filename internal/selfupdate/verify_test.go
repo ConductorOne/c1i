@@ -35,8 +35,6 @@ import (
 var (
 	//go:embed testdata/manifest.json
 	realManifest []byte
-	//go:embed testdata/manifest.json.sig
-	realSigB64 []byte
 	//go:embed testdata/manifest.json.cert
 	realCertB64 []byte
 	//go:embed testdata/manifest.json.sigstore.json
@@ -85,7 +83,7 @@ func editBundle(t *testing.T, edit func(b map[string]any, payload map[string]any
 }
 
 func TestVerifyManifestRealReleaseOffline(t *testing.T) {
-	if err := offlineClient(t, nil).VerifyManifest(t.Context(), realManifest, realSigB64, realCertB64, realRekorBundle, realSemver); err != nil {
+	if err := offlineClient(t, nil).VerifyManifest(t.Context(), realManifest, realRekorBundle, ReleaseSourceRepositoryURI, realSemver, ReleaseSANPattern); err != nil {
 		t.Fatalf("VerifyManifest on the real release = %v, want nil", err)
 	}
 }
@@ -155,8 +153,24 @@ func TestVerifyManifestRejects(t *testing.T) {
 			if semver == "" {
 				semver = realSemver
 			}
-			err := c.VerifyManifest(t.Context(), pick(tc.manifest, realManifest), pick(tc.sig, realSigB64),
-				pick(tc.cert, realCertB64), pick(tc.bundle, realRekorBundle), semver)
+			rawBundle := pick(tc.bundle, realRekorBundle)
+			if tc.sig != nil || tc.cert != nil {
+				var b map[string]any
+				if err := json.Unmarshal(rawBundle, &b); err != nil {
+					t.Fatal(err)
+				}
+				if tc.sig != nil {
+					b["base64Signature"] = string(tc.sig)
+				}
+				if tc.cert != nil {
+					b["cert"] = string(tc.cert)
+				}
+				rawBundle, err = json.Marshal(b)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			err := c.VerifyManifest(t.Context(), pick(tc.manifest, realManifest), rawBundle, ReleaseSourceRepositoryURI, semver, ReleaseSANPattern)
 			if err == nil {
 				t.Fatal("VerifyManifest = nil, want an error")
 			}
@@ -173,7 +187,7 @@ func TestReleaseIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	check := func(cert *x509.Certificate, semver string) error {
-		id, err := releaseIdentity(semver)
+		id, err := releaseIdentity(ReleaseSourceRepositoryURI, semver, ReleaseSANPattern)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -235,7 +249,7 @@ func goodIdentity() certIdentity {
 	return certIdentity{
 		san:     "https://github.com/ConductorOne/github-workflows/.github/workflows/release.yaml@refs/tags/v4",
 		issuer:  releaseOIDCIssuer,
-		repo:    releaseSourceRepositoryURI,
+		repo:    ReleaseSourceRepositoryURI,
 		ref:     "refs/tags/v0.7.0",
 		trigger: "push",
 		runner:  "github-hosted",
@@ -343,7 +357,7 @@ func TestTrustRootFetchUsesClientDoer(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	d := &recordingDoer{resp: &transport.Response{StatusCode: http.StatusServiceUnavailable}}
 	c := &Client{HTTP: d}
-	if err := c.VerifyManifest(t.Context(), realManifest, realSigB64, realCertB64, realRekorBundle, realSemver); err == nil {
+	if err := c.VerifyManifest(t.Context(), realManifest, realRekorBundle, ReleaseSourceRepositoryURI, realSemver, ReleaseSANPattern); err == nil {
 		t.Fatal("VerifyManifest = nil with the trust root unavailable, want an error")
 	}
 	sawTUF := false
@@ -365,13 +379,11 @@ func TestVerifyManifestReal(t *testing.T) {
 	}
 	const base = "https://dist.conductorone.com/releases/ConductorOne/c1i/v0.7.0"
 	man := fetchOrSkip(t, base+"/manifest.json")
-	sig := fetchOrSkip(t, base+"/manifest.json.sig")
-	cert := fetchOrSkip(t, base+"/manifest.json.cert")
 	rekorBundle := fetchOrSkip(t, base+"/manifest.json.sigstore.json")
 
 	t.Setenv("HOME", t.TempDir())
 	c := &Client{HTTP: transport.New(nil, transport.WithMaxResponseBytes(MaxMetadataBytes))}
-	if err := c.VerifyManifest(t.Context(), man, sig, cert, rekorBundle, "v0.7.0"); err != nil {
+	if err := c.VerifyManifest(t.Context(), man, rekorBundle, ReleaseSourceRepositoryURI, "v0.7.0", ReleaseSANPattern); err != nil {
 		t.Fatalf("VerifyManifest on the real v0.7.0 release failed: %v", err)
 	}
 }

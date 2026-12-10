@@ -50,11 +50,7 @@ type SemverEntry struct {
 	Yanked   bool   `json:"yanked"`
 	Hidden   bool   `json:"hidden"`
 	Manifest string `json:"manifest"` // absolute URL of this version's manifest.json
-	// Signature and Certificate are absolute URLs of the manifest's detached
-	// Sigstore signature (.sig) and signing certificate (.cert), each
-	// base64-encoded on the wire. They authenticate manifest.json.
-	Signature   string `json:"signature"`
-	Certificate string `json:"certificate"`
+	// Detached signature/certificate index fields are deliberately ignored.
 }
 
 // Manifest is the subset of a dist <version>/manifest.json the updater reads.

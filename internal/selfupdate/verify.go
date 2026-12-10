@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"crypto"
+	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -13,6 +15,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ConductorOne/c1i/internal/transport"
+	"github.com/sigstore/sigstore-go/pkg/bundle"
 	"github.com/sigstore/sigstore-go/pkg/fulcio/certificate"
 	"github.com/sigstore/sigstore-go/pkg/root"
 	"github.com/sigstore/sigstore-go/pkg/tuf"
@@ -26,15 +30,17 @@ import (
 // running in c1i's repository. A wrong or absent pin makes the check worthless.
 const (
 	// Any major tag of the workflow, so its next major doesn't strand installed clients.
-	releaseSANPattern          = `^https://github\.com/ConductorOne/github-workflows/\.github/workflows/release\.yaml@refs/tags/v[0-9]+$`
+	ReleaseSANPattern          = `^https://github\.com/ConductorOne/github-workflows/\.github/workflows/release\.yaml@refs/tags/v[0-9]+$`
 	releaseOIDCIssuer          = "https://token.actions.githubusercontent.com"
-	releaseSourceRepositoryURI = "https://github.com/ConductorOne/c1i"
+	ReleaseSourceRepositoryURI = "https://github.com/ConductorOne/c1i"
 )
 
-// releaseIdentity is the certificate identity a manifest for semver must carry:
-// c1i's tag for that version, built on a tag push by a GitHub-hosted runner.
-func releaseIdentity(semver string) (verify.CertificateIdentity, error) {
-	san, err := verify.NewSANMatcher("", releaseSANPattern)
+// releaseIdentity keeps issuer, trigger and runner fixed even for the test harness.
+func releaseIdentity(repository, tag, workflowPattern string) (verify.CertificateIdentity, error) {
+	if repository == "" || tag == "" || workflowPattern == "" {
+		return verify.CertificateIdentity{}, errors.New("expected repository, tag and workflow pattern are required")
+	}
+	san, err := verify.NewSANMatcher("", workflowPattern)
 	if err != nil {
 		return verify.CertificateIdentity{}, err
 	}
@@ -42,72 +48,160 @@ func releaseIdentity(semver string) (verify.CertificateIdentity, error) {
 	if err != nil {
 		return verify.CertificateIdentity{}, err
 	}
+	sourceRef := tag
+	if !strings.HasPrefix(sourceRef, "refs/") {
+		sourceRef = "refs/tags/v" + strings.TrimPrefix(tag, "v")
+	}
 	return verify.NewCertificateIdentity(san, issuer, certificate.Extensions{
-		SourceRepositoryURI: releaseSourceRepositoryURI,
-		SourceRepositoryRef: "refs/tags/v" + strings.TrimPrefix(semver, "v"),
+		SourceRepositoryURI: repository,
+		SourceRepositoryRef: sourceRef,
 		BuildTrigger:        "push",
 		RunnerEnvironment:   "github-hosted",
 	})
 }
 
-// VerifyManifest checks that manifestBytes carry a valid Sigstore signature
-// from c1i's release workflow for release semver. dist serves the signature
-// and the PEM certificate base64-encoded.
-func (c *Client) VerifyManifest(ctx context.Context, manifestBytes, sigBase64, certBase64, rekorBundle []byte, semver string) error {
-	if err := c.verifyManifest(ctx, manifestBytes, sigBase64, certBase64, rekorBundle, semver); err != nil {
-		return fmt.Errorf("manifest signature verification failed: %w", err)
+// VerifyManifest verifies either bundle encoding over the exact downloaded bytes.
+// Production callers supply the release constants; only tests vary the identity.
+func (c *Client) VerifyManifest(ctx context.Context, manifestBytes, rawBundle []byte, repository, tag, workflowPattern string) error {
+	if err := c.verifyManifest(ctx, manifestBytes, rawBundle, repository, tag, workflowPattern); err != nil {
+		var download *TrustRootError
+		if errors.As(err, &download) {
+			return err
+		}
+		return fmt.Errorf("manifest signature verification failed: %w; this copy cannot verify the release; reinstall: download the current build from https://dist.conductorone.com/ConductorOne/c1i or use the install method in the README's Installation section", err)
 	}
 	return nil
 }
 
-func (c *Client) verifyManifest(ctx context.Context, manifestBytes, sigBase64, certBase64, rekorBundle []byte, semver string) error {
+// TrustRootError distinguishes an unavailable download from untrusted material.
+type TrustRootError struct{ Err error }
+
+func (e *TrustRootError) Error() string { return fmt.Sprintf("trust root unavailable: %v", e.Err) }
+func (e *TrustRootError) Unwrap() error { return e.Err }
+
+func (c *Client) verifyManifest(ctx context.Context, manifestBytes, rawBundle []byte, repository, tag, workflowPattern string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	sig, err := base64.StdEncoding.DecodeString(string(bytes.TrimSpace(sigBase64)))
+	entity, err := readManifestBundle(manifestBytes, rawBundle)
 	if err != nil {
-		return fmt.Errorf("decoding signature: %w", err)
+		return fmt.Errorf("bundle not readable in either encoding: %w", err)
 	}
-	leaf, err := decodeCertificate(certBase64)
+	content, err := entity.VerificationContent()
 	if err != nil {
-		return err
+		return fmt.Errorf("bundle not readable in either encoding: %w", err)
+	}
+	leaf := content.Certificate()
+	if leaf == nil || entity.GetMessageSignature() == nil {
+		return errors.New("bundle not readable in either encoding: expected a message signature and a single certificate")
 	}
 
-	// Local checks first, so a bad identity or signature fails without the network.
-	id, err := releaseIdentity(semver)
+	// Reject bad identity and signature before fetching any trust material.
+	id, err := releaseIdentity(repository, tag, workflowPattern)
 	if err != nil {
-		return err
+		return fmt.Errorf("certificate identity mismatch: %w", err)
 	}
 	summary, err := certificate.SummarizeCertificate(leaf)
 	if err != nil {
-		return err
+		return fmt.Errorf("certificate identity mismatch: %w", err)
 	}
 	if err := id.Verify(summary); err != nil {
-		return err
+		return fmt.Errorf("certificate identity mismatch: %w", err)
+	}
+	sig := entity.GetMessageSignature()
+	digest := sha256.Sum256(manifestBytes)
+	if sig.GetMessageDigest().GetAlgorithm().String() != "SHA2_256" || !bytes.Equal(sig.GetMessageDigest().GetDigest(), digest[:]) {
+		return errors.New("signature does not match the manifest: SHA-256 digest differs")
 	}
 	sv, err := signature.LoadVerifier(leaf.PublicKey, crypto.SHA256)
 	if err != nil {
-		return err
+		return fmt.Errorf("signature does not match the manifest: %w", err)
 	}
-	if err := sv.VerifySignature(bytes.NewReader(sig), bytes.NewReader(manifestBytes)); err != nil {
-		return err
+	if err := sv.VerifySignature(bytes.NewReader(sig.GetSignature()), bytes.NewReader(manifestBytes)); err != nil {
+		return fmt.Errorf("signature does not match the manifest: %w", err)
 	}
 
 	trustedRoot, err := c.trustedRoot(ctx)
 	if err != nil {
-		return fmt.Errorf("loading the Sigstore trust root: %w", err)
+		return &TrustRootError{Err: err}
 	}
-	// The Rekor entry proves when the signature was made; the certificate must
-	// chain to Fulcio and carry a CT log SCT as of that time.
-	integratedTime, err := verifyRekorBundle(manifestBytes, sig, leaf, rekorBundle, trustedRoot)
+	v, err := verify.NewVerifier(trustedRoot, verify.WithTransparencyLog(1),
+		verify.WithObserverTimestamps(1), verify.WithSignedCertificateTimestamps(1))
 	if err != nil {
-		return err
+		return fmt.Errorf("certificate chain or certificate-transparency check failed: %w", err)
 	}
-	chains, err := verify.VerifyLeafCertificate(integratedTime, leaf, trustedRoot)
-	if err != nil {
-		return err
+	_, err = v.Verify(entity, verify.NewPolicy(verify.WithArtifactDigest("sha256", digest[:]), verify.WithCertificateIdentity(id)))
+	if err == nil {
+		return nil
 	}
-	return verify.VerifySignedCertificateTimestamp(chains, 1, trustedRoot)
+	// The library drops the underlying X.509 error. Diagnose time only from
+	// independently verified timestamps, never from untrusted bundle fields.
+	if strings.HasPrefix(err.Error(), "failed to verify leaf certificate:") {
+		logTimes, logErr := v.VerifyTransparencyLogInclusion(entity)
+		if logErr == nil {
+			times, timeErr := v.VerifyObserverTimestamps(entity, logTimes)
+			if timeErr == nil {
+				for _, ts := range times {
+					if ts.Timestamp.Before(leaf.NotBefore) || ts.Timestamp.After(leaf.NotAfter) {
+						return fmt.Errorf("certificate not valid at the signing time: %w", err)
+					}
+				}
+			}
+		}
+	}
+	var invalid x509.CertificateInvalidError
+	switch {
+	case strings.Contains(err.Error(), "integrated time outside certificate validity"):
+		return fmt.Errorf("certificate not valid at the signing time: %w", err)
+	case strings.HasPrefix(err.Error(), "failed to verify log inclusion:"):
+		return fmt.Errorf("no log entry verified: %w", err)
+	case strings.HasPrefix(err.Error(), "failed to verify timestamps:"):
+		return fmt.Errorf("no proof of signing time verified: %w", err)
+	case errors.As(err, &invalid) && invalid.Reason == x509.Expired:
+		return fmt.Errorf("certificate not valid at the signing time: %w", err)
+	default:
+		return fmt.Errorf("certificate chain or certificate-transparency check failed: %w", err)
+	}
+}
+
+// Encoding is selected once from content, never by trying a second verifier.
+func readManifestBundle(manifest, raw []byte) (*bundle.Bundle, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return nil, err
+	}
+	if _, modern := fields["mediaType"]; !modern {
+		for _, key := range []string{"base64Signature", "cert", "rekorBundle"} {
+			if _, ok := fields[key]; !ok {
+				return nil, fmt.Errorf("missing %s", key)
+			}
+		}
+		return readLegacyBundle(manifest, raw)
+	}
+	var entity bundle.Bundle
+	if err := entity.UnmarshalJSON(raw); err != nil {
+		return nil, err
+	}
+	if entity.MediaType != "application/vnd.dev.sigstore.bundle.v0.3+json" {
+		return nil, errors.New("unsupported bundle media type")
+	}
+	if entity.GetMessageSignature() == nil || entity.GetVerificationMaterial().GetCertificate() == nil {
+		return nil, errors.New("expected a message signature and a single certificate")
+	}
+	for _, entry := range entity.GetVerificationMaterial().GetTlogEntries() {
+		kind := entry.GetKindVersion()
+		if kind.GetKind() != "hashedrekord" || (kind.GetVersion() != "0.0.1" && kind.GetVersion() != "0.0.2") {
+			return nil, errors.New("unsupported log-entry kind or version")
+		}
+		if entry.GetInclusionProof() == nil || entry.GetInclusionProof().GetCheckpoint().GetEnvelope() == "" {
+			return nil, errors.New("log entry requires an inclusion proof and signed checkpoint")
+		}
+		// An inclusion proof does not authenticate integratedTime.
+		if entry.GetInclusionPromise() == nil || kind.GetVersion() == "0.0.2" {
+			entry.IntegratedTime = 0
+		}
+	}
+	return &entity, nil
 }
 
 func decodeCertificate(certBase64 []byte) (*x509.Certificate, error) {
@@ -139,6 +233,13 @@ type tufFetcher struct {
 
 var _ tuffetcher.Fetcher = tufFetcher{}
 
+type tufHTTPError struct {
+	*metadata.ErrDownloadHTTP
+	response *transport.APIError
+}
+
+func (e *tufHTTPError) Unwrap() []error { return []error{e.ErrDownloadHTTP, e.response} }
+
 func (f tufFetcher) DownloadFile(url string, maxLength int64, _ time.Duration) ([]byte, error) {
 	req, err := http.NewRequestWithContext(f.ctx, http.MethodGet, url, nil)
 	if err != nil {
@@ -150,7 +251,10 @@ func (f tufFetcher) DownloadFile(url string, maxLength int64, _ time.Duration) (
 	}
 	// go-tuf stops probing for newer roots on this typed 404.
 	if resp.StatusCode != http.StatusOK {
-		return nil, &metadata.ErrDownloadHTTP{StatusCode: resp.StatusCode, URL: url}
+		return nil, &tufHTTPError{
+			ErrDownloadHTTP: &metadata.ErrDownloadHTTP{StatusCode: resp.StatusCode, URL: url},
+			response:        &transport.APIError{Method: http.MethodGet, Path: req.URL.String(), StatusCode: resp.StatusCode, Body: string(resp.Body)},
+		}
 	}
 	if int64(len(resp.Body)) > maxLength {
 		return nil, &metadata.ErrDownloadLengthMismatch{Msg: fmt.Sprintf("%s exceeds %d bytes", url, maxLength)}

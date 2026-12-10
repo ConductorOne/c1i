@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -76,6 +77,7 @@ type release struct {
 	href                   string // asset href; the fake dist's archive when empty
 	noSHA                  bool   // publish the asset with an empty sha256
 	unsigned               bool
+	bundleOnly             bool
 	// tamper rewrites the manifest after it is signed.
 	tamper func(m map[string]any)
 }
@@ -97,6 +99,9 @@ func (d *fakeDist) publish(t *testing.T, sig *fakeSigstore, r release) {
 			"filename": "c1i.tar.gz", "sha256": r.sha, "href": r.href,
 		}},
 	}
+	if r.unsigned {
+		delete(manifest, "signatureBundleHref")
+	}
 	raw, _ := json.Marshal(manifest)
 	sigB64, certB64, bundle := sig.sign(t, raw, r.manifestSemver)
 	if r.tamper != nil {
@@ -108,7 +113,7 @@ func (d *fakeDist) publish(t *testing.T, sig *fakeSigstore, r release) {
 	d.files["manifest.json.cert"] = certB64
 	d.files["manifest.json.sigstore.json"] = bundle
 	entry := map[string]any{"manifest": d.url("manifest.json"), "signature": d.url("manifest.json.sig"), "certificate": d.url("manifest.json.cert")}
-	if r.unsigned {
+	if r.bundleOnly {
 		delete(entry, "signature")
 		delete(entry, "certificate")
 	}
@@ -221,19 +226,37 @@ func TestUpgradeRefusesUnverifiedRelease(t *testing.T) {
 		{"archive does not match the manifest", release{target: "v0.7.0", manifestSemver: "v0.7.0", archive: evil,
 			sha: hex.EncodeToString(sha256.New().Sum(nil))}},
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			sig, d := newFakeSigstore(t), newFakeDist(t)
-			d.publish(t, sig, tc.rel)
-			exe := useDist(t, d, sig.root, "v0.6.0")
-			out, err := runUpgrade(t, "-y")
-			if got := exitCode(err); got != exitUpstream {
-				t.Errorf("exit = %d (%v), want %d\n%s", got, err, exitUpstream, out)
+	for _, modern := range []bool{false, true} {
+		for _, preview := range []bool{false, true} {
+			for _, tc := range cases {
+				t.Run(fmt.Sprintf("%s/modern=%t/preview=%t", tc.name, modern, preview), func(t *testing.T) {
+					sig, d := newFakeSigstore(t), newFakeDist(t)
+					sig.modern = modern
+					d.publish(t, sig, tc.rel)
+					exe := useDist(t, d, sig.root, "v0.6.0")
+					args := []string{"-y"}
+					if preview {
+						args = append(args, "--dry-run")
+					}
+					out, err := runUpgrade(t, args...)
+					if preview && tc.name == "archive does not match the manifest" {
+						if err != nil {
+							t.Fatal(err)
+						}
+						if readFile(t, exe) != "OLD BINARY" || d.requested("c1i.tar.gz") {
+							t.Fatal("dry run downloaded or installed an archive")
+						}
+						return
+					}
+					if got := exitCode(err); got != exitUpstream {
+						t.Errorf("exit = %d (%v), want %d\n%s", got, err, exitUpstream, out)
+					}
+					if got := readFile(t, exe); got != "OLD BINARY" {
+						t.Errorf("binary = %q, want it untouched", got)
+					}
+				})
 			}
-			if got := readFile(t, exe); got != "OLD BINARY" {
-				t.Errorf("binary = %q, want it untouched", got)
-			}
-		})
+		}
 	}
 }
 
