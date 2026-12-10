@@ -185,6 +185,12 @@ to fall back on, the fetch makes one attempt unless you set `--max-retries` or
 Don't store files in `~/.c1i/cache/`: a spec refresh deletes any file there
 that the running version doesn't use.
 
+Released binaries may print an update notice on stderr after success, only
+when stdout and stderr are terminals. Set `C1I_NO_UPDATE_NOTIFIER` or
+`NO_UPDATE_NOTIFIER` (any value, including empty) to disable its anonymous
+background index check and notice; `CI` also disables them. The check follows
+`stable` only, is cached for 24 hours, and never delays command completion.
+
 ## Choosing a command
 
 Prefer a first-class command (`users get`, `mcp servers register`, `grants
