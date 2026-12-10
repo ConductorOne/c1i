@@ -46,6 +46,9 @@ func readLegacyBundle(manifest, rawBundle []byte) (*bundle.Bundle, error) {
 	if err != nil {
 		return nil, fmt.Errorf("decoding Rekor bundle entry: %w", err)
 	}
+	if err := validateLogEntryBody(body, "hashedrekord", "0.0.1"); err != nil {
+		return nil, err
+	}
 	logID, err := hex.DecodeString(legacy.RekorBundle.Payload.LogID)
 	if err != nil {
 		return nil, fmt.Errorf("decoding Rekor log ID: %w", err)

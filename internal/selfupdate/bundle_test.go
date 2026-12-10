@@ -214,7 +214,7 @@ func TestBundleTamperingAndTrustBothEncodings(t *testing.T) {
 					manifest, bundle []byte
 					root             root.TrustedMaterial
 					cause            string
-				}{name: field, bundle: tampered})
+				}{name: field, bundle: tampered, cause: "no log entry verified"})
 			}
 			for _, tc := range cases {
 				t.Run(tc.name, func(t *testing.T) {
@@ -269,6 +269,17 @@ func TestModernBundleRequiredContentAndTime(t *testing.T) {
 			b["verificationMaterial"].(map[string]any)["timestampVerificationData"].(map[string]any)["rfc3161Timestamps"].([]any)[0].(map[string]any)["signedTimestamp"] = "AAAA"
 		}},
 	} {
+		expectedCause := "bundle not readable in either encoding"
+		switch tc.name {
+		case "proof alone is not time", "v2 proof alone is not time", "untrusted timestamp", "timestamp edited":
+			expectedCause = "no proof of signing time verified"
+		case "attestation envelope", "public key":
+			expectedCause = "expected a message signature and a single certificate"
+		case "future media type":
+			expectedCause = "unsupported bundle media type"
+		case "unlisted log kind":
+			expectedCause = "unsupported log-entry kind or version"
+		}
 		t.Run(tc.name, func(t *testing.T) {
 			a := testsigstore.New(t)
 			a.Options = tc.opts
@@ -283,8 +294,8 @@ func TestModernBundleRequiredContentAndTime(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-			} else if err == nil {
-				t.Fatal("accepted invalid bundle")
+			} else if err == nil || !strings.Contains(err.Error(), expectedCause) {
+				t.Fatalf("error = %v, want %q", err, expectedCause)
 			}
 		})
 	}

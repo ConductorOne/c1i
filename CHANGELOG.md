@@ -13,6 +13,10 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   and certificate files. The release-workflow identity checks remain unchanged.
   A verified transparency-log integrated time or a trusted timestamp-authority
   timestamp establishes signing time; inclusion proof alone does not.
+- Trust-root download responses now use the same HTTP exit codes as release
+  downloads: `404` exits `4`, `429` exits `5`, and `5xx` exits `6` (previously
+  all trust-root failures exited `8`). Other trust-root failures still exit `8`.
+  Download failures advise retrying; invalid signed metadata does not.
 - This is the first version that can update itself after release signing moves
   to cosign v3. Update now: run `c1i upgrade` for standalone installs, or use
   Homebrew, `go install`, or the container-image command for your install method.

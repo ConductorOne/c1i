@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/ConductorOne/c1i/internal/transport"
+	bundlepb "github.com/sigstore/protobuf-specs/gen/pb-go/bundle/v1"
 	"github.com/sigstore/sigstore-go/pkg/bundle"
 	"github.com/sigstore/sigstore-go/pkg/fulcio/certificate"
 	"github.com/sigstore/sigstore-go/pkg/root"
@@ -24,6 +25,7 @@ import (
 	"github.com/sigstore/sigstore/pkg/signature"
 	"github.com/theupdateframework/go-tuf/v2/metadata"
 	tuffetcher "github.com/theupdateframework/go-tuf/v2/metadata/fetcher"
+	"google.golang.org/protobuf/encoding/protojson"
 )
 
 // The manifest is signed keylessly (Fulcio) by the shared release workflow
@@ -65,7 +67,7 @@ func releaseIdentity(repository, tag, workflowPattern string) (verify.Certificat
 func (c *Client) VerifyManifest(ctx context.Context, manifestBytes, rawBundle []byte, repository, tag, workflowPattern string) error {
 	if err := c.verifyManifest(ctx, manifestBytes, rawBundle, repository, tag, workflowPattern); err != nil {
 		var download *TrustRootError
-		if errors.As(err, &download) {
+		if errors.As(err, &download) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return err
 		}
 		return fmt.Errorf("manifest signature verification failed: %w; this copy cannot verify the release; reinstall: download the current build from https://dist.conductorone.com/ConductorOne/c1i or use the install method in the README's Installation section", err)
@@ -123,45 +125,69 @@ func (c *Client) verifyManifest(ctx context.Context, manifestBytes, rawBundle []
 
 	trustedRoot, err := c.trustedRoot(ctx)
 	if err != nil {
-		return &TrustRootError{Err: err}
+		var download *TrustRootError
+		if errors.As(err, &download) {
+			return err
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return fmt.Errorf("trust root unavailable: metadata validation failed: %w", err)
 	}
 	v, err := verify.NewVerifier(trustedRoot, verify.WithTransparencyLog(1),
 		verify.WithObserverTimestamps(1), verify.WithSignedCertificateTimestamps(1))
 	if err != nil {
 		return fmt.Errorf("certificate chain or certificate-transparency check failed: %w", err)
 	}
-	_, err = v.Verify(entity, verify.NewPolicy(verify.WithArtifactDigest("sha256", digest[:]), verify.WithCertificateIdentity(id)))
-	if err == nil {
-		return nil
+	// Stage APIs give stable cause categories without matching library prose.
+	checked := &timeCheckingBundle{Bundle: entity}
+	logTimes, err := v.VerifyTransparencyLogInclusion(checked)
+	if err != nil {
+		if checked.invalidTime {
+			return fmt.Errorf("certificate not valid at the signing time: %w", err)
+		}
+		return fmt.Errorf("no log entry verified: %w", err)
 	}
-	// The library drops the underlying X.509 error. Diagnose time only from
-	// independently verified timestamps, never from untrusted bundle fields.
-	if strings.HasPrefix(err.Error(), "failed to verify leaf certificate:") {
-		logTimes, logErr := v.VerifyTransparencyLogInclusion(entity)
-		if logErr == nil {
-			times, timeErr := v.VerifyObserverTimestamps(entity, logTimes)
-			if timeErr == nil {
-				for _, ts := range times {
-					if ts.Timestamp.Before(leaf.NotBefore) || ts.Timestamp.After(leaf.NotAfter) {
-						return fmt.Errorf("certificate not valid at the signing time: %w", err)
-					}
-				}
-			}
+	times, err := v.VerifyObserverTimestamps(entity, logTimes)
+	if err != nil {
+		return fmt.Errorf("no proof of signing time verified: %w", err)
+	}
+	for _, ts := range times {
+		if ts.Timestamp.Before(leaf.NotBefore) || ts.Timestamp.After(leaf.NotAfter) {
+			return errors.New("certificate not valid at the signing time")
 		}
 	}
-	var invalid x509.CertificateInvalidError
-	switch {
-	case strings.Contains(err.Error(), "integrated time outside certificate validity"):
-		return fmt.Errorf("certificate not valid at the signing time: %w", err)
-	case strings.HasPrefix(err.Error(), "failed to verify log inclusion:"):
-		return fmt.Errorf("no log entry verified: %w", err)
-	case strings.HasPrefix(err.Error(), "failed to verify timestamps:"):
-		return fmt.Errorf("no proof of signing time verified: %w", err)
-	case errors.As(err, &invalid) && invalid.Reason == x509.Expired:
-		return fmt.Errorf("certificate not valid at the signing time: %w", err)
-	default:
+	if _, err := v.Verify(entity, verify.NewPolicy(verify.WithArtifactDigest("sha256", digest[:]), verify.WithCertificateIdentity(id))); err != nil {
 		return fmt.Errorf("certificate chain or certificate-transparency check failed: %w", err)
 	}
+	return nil
+}
+
+// Record the library's validity decision without changing its result.
+type timeCheckingBundle struct {
+	*bundle.Bundle
+	invalidTime bool
+}
+
+func (b *timeCheckingBundle) VerificationContent() (verify.VerificationContent, error) {
+	content, err := b.Bundle.VerificationContent()
+	if err != nil {
+		return nil, err
+	}
+	return timeCheckingContent{VerificationContent: content, invalidTime: &b.invalidTime}, nil
+}
+
+type timeCheckingContent struct {
+	verify.VerificationContent
+	invalidTime *bool
+}
+
+func (c timeCheckingContent) ValidAtTime(t time.Time, material root.TrustedMaterial) bool {
+	valid := c.VerificationContent.ValidAtTime(t, material)
+	if !valid {
+		*c.invalidTime = true
+	}
+	return valid
 }
 
 // Encoding is selected once from content, never by trying a second verifier.
@@ -170,7 +196,9 @@ func readManifestBundle(manifest, raw []byte) (*bundle.Bundle, error) {
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		return nil, err
 	}
-	if _, modern := fields["mediaType"]; !modern {
+	_, camelCase := fields["mediaType"]
+	_, snakeCase := fields["media_type"]
+	if !camelCase && !snakeCase {
 		for _, key := range []string{"base64Signature", "cert", "rekorBundle"} {
 			if _, ok := fields[key]; !ok {
 				return nil, fmt.Errorf("missing %s", key)
@@ -178,8 +206,8 @@ func readManifestBundle(manifest, raw []byte) (*bundle.Bundle, error) {
 		}
 		return readLegacyBundle(manifest, raw)
 	}
-	var entity bundle.Bundle
-	if err := entity.UnmarshalJSON(raw); err != nil {
+	var entity bundlepb.Bundle
+	if err := protojson.Unmarshal(raw, &entity); err != nil {
 		return nil, err
 	}
 	if entity.MediaType != "application/vnd.dev.sigstore.bundle.v0.3+json" {
@@ -193,15 +221,40 @@ func readManifestBundle(manifest, raw []byte) (*bundle.Bundle, error) {
 		if kind.GetKind() != "hashedrekord" || (kind.GetVersion() != "0.0.1" && kind.GetVersion() != "0.0.2") {
 			return nil, errors.New("unsupported log-entry kind or version")
 		}
+		if err := validateLogEntryBody(entry.GetCanonicalizedBody(), kind.GetKind(), kind.GetVersion()); err != nil {
+			return nil, err
+		}
 		if entry.GetInclusionProof() == nil || entry.GetInclusionProof().GetCheckpoint().GetEnvelope() == "" {
 			return nil, errors.New("log entry requires an inclusion proof and signed checkpoint")
 		}
 		// An inclusion proof does not authenticate integratedTime.
-		if entry.GetInclusionPromise() == nil || kind.GetVersion() == "0.0.2" {
+		if len(entry.GetInclusionPromise().GetSignedEntryTimestamp()) == 0 || kind.GetVersion() == "0.0.2" {
+			entry.InclusionPromise = nil
 			entry.IntegratedTime = 0
 		}
 	}
-	return &entity, nil
+	return bundle.NewBundle(&entity)
+}
+
+func validateLogEntryBody(raw []byte, kind, version string) error {
+	var body struct {
+		Kind         string `json:"kind"`
+		Version      string `json:"apiVersion"`
+		ProtoVersion string `json:"api_version"`
+	}
+	if err := json.Unmarshal(raw, &body); err != nil {
+		return fmt.Errorf("parsing log entry body: %w", err)
+	}
+	if body.ProtoVersion != "" {
+		if body.Version != "" {
+			return errors.New("ambiguous log entry body version")
+		}
+		body.Version = body.ProtoVersion
+	}
+	if body.Kind != kind || body.Version != version {
+		return errors.New("log entry body kind/version does not match its declaration")
+	}
+	return nil
 }
 
 func decodeCertificate(certBase64 []byte) (*x509.Certificate, error) {
@@ -247,14 +300,17 @@ func (f tufFetcher) DownloadFile(url string, maxLength int64, _ time.Duration) (
 	}
 	resp, err := f.doer.Do(req)
 	if err != nil {
-		return nil, err
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return nil, err
+		}
+		return nil, &TrustRootError{Err: err}
 	}
 	// go-tuf stops probing for newer roots on this typed 404.
 	if resp.StatusCode != http.StatusOK {
-		return nil, &tufHTTPError{
+		return nil, &TrustRootError{Err: &tufHTTPError{
 			ErrDownloadHTTP: &metadata.ErrDownloadHTTP{StatusCode: resp.StatusCode, URL: url},
 			response:        &transport.APIError{Method: http.MethodGet, Path: req.URL.String(), StatusCode: resp.StatusCode, Body: string(resp.Body)},
-		}
+		}}
 	}
 	if int64(len(resp.Body)) > maxLength {
 		return nil, &metadata.ErrDownloadLengthMismatch{Msg: fmt.Sprintf("%s exceeds %d bytes", url, maxLength)}
