@@ -3529,8 +3529,10 @@ appear at most once per 24 hours (concurrent processes can duplicate them).
 A missing or stale result starts one anonymous
 background GET of the distribution center's `index.json`, with only the normal
 User-Agent and no identifier or telemetry. It has no retries, times out after
-three seconds, and is cancelled without waiting when the command ends. It
-downloads no release artifacts and installs nothing; `upgrade` still verifies signatures.
+three seconds, and is cancelled without waiting when the command ends. An
+aborted or failed attempt is retried after one hour rather than on every
+command. It downloads no release artifacts and installs nothing; `upgrade`
+still verifies signatures.
 
 Set either `C1I_NO_UPDATE_NOTIFIER` or `NO_UPDATE_NOTIFIER` (even to an empty
 value) to disable both the check and the notice. They are also disabled when

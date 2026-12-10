@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -29,7 +30,9 @@ func setupUpdateNotifier(t *testing.T) (*bytes.Buffer, *bytes.Buffer, string) {
 	out, stderr := new(bytes.Buffer), new(bytes.Buffer)
 	rootCmd.SetOut(out)
 	rootCmd.SetErr(stderr)
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	for _, name := range []string{"CI", "C1I_NO_UPDATE_NOTIFIER", "NO_UPDATE_NOTIFIER"} {
 		t.Setenv(name, "")
 		if err := os.Unsetenv(name); err != nil {
@@ -50,7 +53,7 @@ func setupUpdateNotifier(t *testing.T) (*bytes.Buffer, *bytes.Buffer, string) {
 	newUpdateClient = func() *selfupdate.Client { t.Error("unexpected release request"); return nil }
 	clearViperOverrides(t, "error_format")
 	viper.Set("error_format", "text")
-	return out, stderr, filepath.Join(os.Getenv("HOME"), cacheDirName, "cache", updateCacheFileName)
+	return out, stderr, filepath.Join(home, cacheDirName, "cache", updateCacheFileName)
 }
 
 func cacheUpdate(t *testing.T, path string, cached updateCache) {
@@ -140,8 +143,10 @@ func TestUpdateNotifierConditions(t *testing.T) {
 				args = []string{"--error-format", "json", "upgrade", "--check"}
 			case "no-home":
 				t.Setenv("HOME", "")
+				t.Setenv("USERPROFILE", "")
 			case "relative-home":
 				t.Setenv("HOME", "relative")
+				t.Setenv("USERPROFILE", "relative")
 			case "unwritable-cache":
 				if err := os.WriteFile(filepath.Dir(filepath.Dir(path)), nil, 0o600); err != nil {
 					t.Fatal(err)
@@ -359,7 +364,7 @@ func TestUpdateNotifierDoesNotWaitAndCancels(t *testing.T) {
 		if code != exitOK {
 			t.Errorf("exit = %d", code)
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(2 * time.Second):
 		t.Fatal("Run joined the blocked index worker")
 	}
 	if requestContext.Err() != context.Canceled {
@@ -522,5 +527,132 @@ func TestUpdateNotifierTerminalProbe(t *testing.T) {
 	defer func() { _ = f.Close() }()
 	if updateIsTerminal(int(f.Fd())) {
 		t.Error("/dev/null is not a terminal")
+	}
+}
+
+func TestUpdateNotifierAbortedCheckIsThrottled(t *testing.T) {
+	_, stderr, path := setupUpdateNotifier(t)
+	cacheUpdate(t, path, updateCache{CheckedAt: updateNow().Add(-48 * time.Hour), Stable: "v0.9.0"})
+	started := make(chan struct{}, 1)
+	block := make(chan struct{})
+	newUpdateClient = func() *selfupdate.Client {
+		return &selfupdate.Client{HTTP: transport.New(updateRoundTrip(func(r *http.Request) (*http.Response, error) {
+			started <- struct{}{}
+			<-block
+			return nil, r.Context().Err()
+		}), transport.WithMaxRetries(0), transport.WithTimeout(updateCheckTimeout))}
+	}
+	n := startUpdateNotifier(context.Background(), []string{"version"})
+	if n == nil {
+		t.Fatal("notifier was not started")
+	}
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("index request did not start")
+	}
+	n.finish(rootCmd, true)
+	close(block)
+	select {
+	case <-n.done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("worker did not stop")
+	}
+	if readUpdateCache(path).AttemptedAt.IsZero() {
+		t.Fatal("aborted check did not record an attempt")
+	}
+	newUpdateClient = func() *selfupdate.Client {
+		t.Error("short command retried the index after an aborted check")
+		return nil
+	}
+	n2 := startUpdateNotifier(context.Background(), []string{"version"})
+	if n2 == nil || n2.result != nil {
+		t.Fatal("second short command started another index check")
+	}
+	n2.finish(rootCmd, true)
+	if stderr.Len() != 0 {
+		t.Errorf("unexpected notice: %q", stderr)
+	}
+}
+
+func TestUpdateNotifierFailedRefreshPreservesCache(t *testing.T) {
+	_, stderr, path := setupUpdateNotifier(t)
+	cacheUpdate(t, path, updateCache{CheckedAt: updateNow().Add(-48 * time.Hour), Stable: "v1.1.0", NotifiedAt: updateNow().Add(-48 * time.Hour)})
+	newUpdateClient = func() *selfupdate.Client {
+		return &selfupdate.Client{HTTP: transport.New(updateRoundTrip(func(*http.Request) (*http.Response, error) {
+			return nil, errors.New("offline")
+		}), transport.WithMaxRetries(0), transport.WithTimeout(updateCheckTimeout))}
+	}
+	n := startUpdateNotifier(context.Background(), []string{"version"})
+	select {
+	case <-n.done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("failed refresh did not finish")
+	}
+	if got := readUpdateCache(path); got.Stable != "v1.1.0" {
+		t.Fatalf("failed refresh discarded cached release: %+v", got)
+	}
+	n.finish(rootCmd, true)
+	if !strings.Contains(stderr.String(), "Update available") {
+		t.Fatalf("cached release was not announced after a failed refresh: %q", stderr)
+	}
+}
+
+func TestUpdateNotifierSuppressesNoticeWhenCacheWriteFails(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs enforced POSIX directory permissions")
+	}
+	out, stderr, path := setupUpdateNotifier(t)
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	n := &updateNotifier{path: path, current: Version, cached: updateCache{CheckedAt: updateNow().Add(-48 * time.Hour), Stable: "v1.1.0", NotifiedAt: updateNow().Add(-48 * time.Hour)}}
+	n.finish(rootCmd, true)
+	if out.Len() != 0 || stderr.Len() != 0 {
+		t.Errorf("notice shown despite cache write failure: out=%q stderr=%q", out, stderr)
+	}
+}
+
+func TestUpdateNotifierFinishDoesNotWaitForWriter(t *testing.T) {
+	_, stderr, _ := setupUpdateNotifier(t)
+	n := &updateNotifier{current: Version, cached: updateCache{Stable: "v1.1.0"}}
+	n.writing.Lock()
+	done := make(chan struct{})
+	go func() {
+		n.finish(rootCmd, true)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("finish waited for the worker lock")
+	}
+	n.writing.Unlock()
+	if stderr.Len() != 0 {
+		t.Errorf("unexpected notice: %q", stderr)
+	}
+}
+
+func TestUpdateNotifierAttemptPreservesNewerCache(t *testing.T) {
+	_, _, path := setupUpdateNotifier(t)
+	stale := updateCache{CheckedAt: updateNow().Add(-48 * time.Hour), Stable: "v0.9.0"}
+	fresh := updateCache{CheckedAt: updateNow().Add(-time.Hour), Stable: "v1.1.0", NotifiedAt: updateNow().Add(-time.Hour)}
+	if !writeUpdateCache(path, fresh) {
+		t.Fatal("write fresh cache")
+	}
+	got := markUpdateAttempt(path, updateNow(), stale)
+	if got.Stable != fresh.Stable || !got.CheckedAt.Equal(fresh.CheckedAt) || !got.NotifiedAt.Equal(fresh.NotifiedAt) {
+		t.Fatalf("attempt write reverted newer cache: got %+v", got)
+	}
+	if got.AttemptedAt.IsZero() {
+		t.Fatal("attempt was not recorded")
+	}
+	if read := readUpdateCache(path); read != got {
+		t.Fatalf("persisted cache = %+v, want %+v", read, got)
 	}
 }

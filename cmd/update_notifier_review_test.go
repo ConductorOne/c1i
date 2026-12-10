@@ -135,6 +135,9 @@ func TestUpdateNotifierPrunePreservesInFlightWrite(t *testing.T) {
 	if err := f.Close(); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Chtimes(name, updateNow(), updateNow()); err != nil {
+		t.Fatal(err)
+	}
 	writeOpenAPICache(filepath.Join(filepath.Dir(path), cacheFileName), []byte("paths: {}"))
 	if err := os.Rename(name, path); err != nil {
 		t.Fatalf("API cache pruned in-flight notifier write: %v", err)
@@ -164,10 +167,19 @@ func TestUpdateNotifierOnlyExcludesRootUpgrade(t *testing.T) {
 }
 
 func TestUpdateNotifierHelpVersionAndJSON(t *testing.T) {
-	for _, args := range [][]string{{"--help"}, {"--version"}, {"--help", "--error-format", "json"}} {
+	for _, args := range [][]string{{"--help"}, {"help"}, {"--version"}, {"--error-format", "json", "--help"}} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			_, stderr, path := setupUpdateNotifier(t)
 			resetCmdFlags(t, rootCmd)
+			for _, c := range rootCmd.Commands() {
+				if c.Name() == "help" {
+					rootCmd.RemoveCommand(c)
+				}
+			}
+			// A prior Run() stamps Args and installs a synthetic RunE, which makes
+			// Find(["help"]) lenient. Reset both so this case sees a fresh root.
+			rootCmd.Args = nil
+			rootCmd.RunE = nil
 			oldArgs := os.Args
 			t.Cleanup(func() { os.Args = oldArgs; rootCmd.SetArgs(nil) })
 			rootCmd.SetArgs(args)
@@ -219,7 +231,7 @@ func TestUpdateNotifierCancelsStalledIndexHost(t *testing.T) {
 	n.finish(rootCmd, true)
 	select {
 	case <-request.Done():
-	case <-time.After(10 * time.Second):
+	case <-time.After(500 * time.Millisecond):
 		t.Fatal("command completion did not cancel stalled host request")
 	}
 	if out.Len() != 0 || stderr.Len() != 0 {

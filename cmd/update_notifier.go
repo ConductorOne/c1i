@@ -23,14 +23,17 @@ const (
 	updateCacheFileName   = "update.json"
 	updateCacheTempPrefix = ".update-"
 	updateCheckInterval   = 24 * time.Hour
+	updateAttemptInterval = time.Hour
 	updateCheckTimeout    = 3 * time.Second
+	updateTempGrace       = time.Minute
 )
 
 type updateCache struct {
-	CheckedAt  time.Time `json:"checked_at"`
-	Stable     string    `json:"stable"`
-	Yanked     bool      `json:"yanked"`
-	NotifiedAt time.Time `json:"notified_at"`
+	CheckedAt   time.Time `json:"checked_at"`
+	AttemptedAt time.Time `json:"attempted_at"`
+	Stable      string    `json:"stable"`
+	Yanked      bool      `json:"yanked"`
+	NotifiedAt  time.Time `json:"notified_at"`
 }
 
 type updateNotifier struct {
@@ -74,14 +77,22 @@ func startUpdateNotifier(ctx context.Context, args []string) *updateNotifier {
 	}
 	path := filepath.Join(home, cacheDirName, "cache", updateCacheFileName)
 	n := &updateNotifier{path: path, current: Version, cached: readUpdateCache(path)}
-	if age := updateNow().Sub(n.cached.CheckedAt); age >= 0 && age <= updateCheckInterval {
+	now := updateNow()
+	if age := now.Sub(n.cached.CheckedAt); age >= 0 && age <= updateCheckInterval {
 		return n
 	}
+	// A very short command exits before the background check can finish. Record
+	// the attempt so those commands do not retry the network on every run; a
+	// failed or aborted check retries after updateAttemptInterval instead.
+	if age := now.Sub(n.cached.AttemptedAt); age >= 0 && age < updateAttemptInterval {
+		return n
+	}
+	n.cached = markUpdateAttempt(path, now, n.cached)
 	ctx, n.cancel = updateWithTimeout(ctx, updateCheckTimeout)
 	results := make(chan updateCache, 1)
 	n.result = results
 	n.done = make(chan struct{})
-	factory, cached, now := newUpdateClient, n.cached, updateNow
+	factory, cached := newUpdateClient, n.cached
 	go func() {
 		defer close(n.done)
 		if !prepareUpdateCache(path) || ctx.Err() != nil {
@@ -97,7 +108,7 @@ func startUpdateNotifier(ctx context.Context, args []string) *updateNotifier {
 		if ctx.Err() != nil {
 			return
 		}
-		cached.CheckedAt = now()
+		cached.CheckedAt = now
 		cached.Stable = idx.Channels["stable"]
 		cached.Yanked = idx.Semvers[cached.Stable].Yanked
 		if writeUpdateCache(path, cached) {
@@ -156,6 +167,18 @@ func (n *updateNotifier) finish(cmd *cobra.Command, success bool) {
 		n.current, n.cached.Stable, tag, instruction), nil)
 }
 
+// markUpdateAttempt persists the retry throttle without reverting a result a
+// concurrent process wrote after this process read the cache.
+func markUpdateAttempt(path string, now time.Time, cached updateCache) updateCache {
+	current := readUpdateCache(path)
+	if current.CheckedAt.After(cached.CheckedAt) || current.NotifiedAt.After(cached.NotifiedAt) {
+		cached = current
+	}
+	cached.AttemptedAt = now
+	_ = writeUpdateCache(path, cached)
+	return cached
+}
+
 func readUpdateCache(path string) updateCache {
 	// Bound corrupt cache files just as we bound the index response.
 	f, err := os.Open(path) // #nosec G304 -- fixed filename under the user's cache directory
@@ -193,6 +216,7 @@ func prepareUpdateCache(path string) bool {
 	if os.MkdirAll(filepath.Dir(path), 0o700) != nil {
 		return false
 	}
+	pruneUpdateTemps(filepath.Dir(path))
 	f, err := os.CreateTemp(filepath.Dir(path), updateCacheTempPrefix+"*")
 	if err != nil {
 		return false
