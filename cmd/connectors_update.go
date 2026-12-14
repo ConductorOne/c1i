@@ -17,22 +17,21 @@ server refuses those as unknown fields (400). This is how a connector made by
 "connectors create" gets its config:
 
   c1i connectors get <connector-id> --app-id <app-id> \
-    | jq 'del(.expanded, .appPath, .capabilitiesPath, .usersPath)' > conn.json
-  # "connectors get" returns each secret field as {"stringValue": ""}; delete
-  # those entries from .config.configuration, or the empty value is sent:
-  #   jq 'del(.config.configuration["<secret-field>"])' conn.json
-  # Then edit the remaining .config fields.
+    | jq 'del(.expanded, .appPath, .capabilitiesPath, .usersPath)
+          | del(.config.configuration[]? | select(.stringValue == ""))' > conn.json
+  # edit .config in conn.json
   c1i connectors update <connector-id> --app-id <app-id> --body-file conn.json --update-mask config
 
-The output does not mark which fields are secret: an empty stringValue may be
-a secret or a string field left empty, so check the connector's own settings
-before deleting one.
+"connectors get" returns each secret field as {"stringValue": ""}, and a
+string secret field sent as "" can clear the stored secret. The output does
+not mark which fields are secret, so the recipe drops every entry whose
+stringValue is "": omitted string fields were kept in the runs checked. Add
+back any field you set.
 
-WARNING: Update requires config in the body whatever the mask names, and in
-the runs checked C1 reset every checkbox (true/false) field omitted from
-.config.configuration to "false"; omitted string and secret fields were kept.
-Keep every non-secret field from "connectors get" in the body. A string secret
-field sent as "" can clear the stored secret.
+WARNING: since every update carries config (below), in the runs checked C1
+reset every checkbox (true/false) field omitted from .config.configuration to
+"false"; omitted string and secret fields were kept. Keep every checkbox field
+from "connectors get" in the body.
 
 In the runs checked, the server required the object to carry "config" (else
 400, "connector: config is required") and "catalogId" (else 500, "cannot

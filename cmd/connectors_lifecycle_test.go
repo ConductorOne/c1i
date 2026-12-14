@@ -3,6 +3,7 @@ package cmd
 import (
 	"encoding/json"
 	"net/http"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -165,17 +166,16 @@ func TestConnectorsUpdateBody(t *testing.T) {
 }
 
 // TestConnectorsUpdateHelpCheckboxWarning pins the checkbox-reset and
-// blank-secret warnings. The server ignores the mask for config, so the
-// warning must not be conditioned on it, and the unobserved secret wipe stays
-// hedged.
+// blank-secret warnings; the reset is not conditioned on the mask.
 func TestConnectorsUpdateHelpCheckboxWarning(t *testing.T) {
 	long := strings.Join(strings.Fields(connectorsUpdateCmd.Long), " ")
 	wantPhrases := []string{
 		"checkbox (true/false) field",
 		`"false"`,
-		"whatever the mask names",
+		"since every update carries config",
 		`returns each secret field as {"stringValue": ""}`,
-		`del(.config.configuration["<secret-field>"])`,
+		// Inside the get pipeline: a standalone jq filter would not edit conn.json.
+		`| del(.config.configuration[]? | select(.stringValue == ""))' > conn.json`,
 		"does not mark which fields are secret",
 		`secret field sent as "" can clear`,
 	}
@@ -184,9 +184,22 @@ func TestConnectorsUpdateHelpCheckboxWarning(t *testing.T) {
 			t.Errorf("connectors update --help must contain %q\ngot:\n%s", phrase, connectorsUpdateCmd.Long)
 		}
 	}
-	for _, phrase := range []string{`when --update-mask includes "config"`, "boolean and checkbox", "wipes the stored secret"} {
-		if strings.Contains(long, phrase) {
-			t.Errorf("connectors update --help must not contain %q", phrase)
+	if strings.Contains(long, `when --update-mask includes "config"`) {
+		t.Errorf("connectors update --help must not condition the reset on the mask")
+	}
+}
+
+// TestConnectorsUpdateRecipeDropsBlanksInDocs keeps README.md and agents.md on
+// the same in-pipeline filter as the help.
+func TestConnectorsUpdateRecipeDropsBlanksInDocs(t *testing.T) {
+	const filter = `del(.config.configuration[]? | select(.stringValue == ""))' > conn.json`
+	for _, doc := range []string{"../README.md", "agents.md"} {
+		b, err := os.ReadFile(doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(strings.Join(strings.Fields(string(b)), " "), filter) {
+			t.Errorf("%s must give the connectors update recipe filter %q", doc, filter)
 		}
 	}
 }

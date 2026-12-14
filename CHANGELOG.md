@@ -37,13 +37,13 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   from https://dist.conductorone.com/ConductorOne/c1i and replace the binary,
   or use the method in the README's Installation section. Updating now avoids
   this manual reinstall.
-- `connectors update` help, the README and the agent guide now warn that
-  Update requires `config` whatever the mask names, and that in the runs
-  checked C1 reset every checkbox (true/false) field omitted from
+- `connectors update` help, the README and the agent guide now warn that in
+  the runs checked C1 reset every checkbox (true/false) field omitted from
   `.config.configuration` to `"false"` while keeping omitted string and secret
   fields. They also note that `connectors get` returns each secret field as
-  `{"stringValue": ""}`, so the round-trip recipe deletes those entries before
-  updating; a string secret field sent as `""` can clear the stored secret.
+  `{"stringValue": ""}` and that a string secret field sent as `""` can clear
+  the stored secret, so the round-trip recipe drops every empty-string entry
+  before updating.
 
 ## [0.13.0] - 2026-12-08
 
