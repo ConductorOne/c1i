@@ -166,45 +166,81 @@ func TestConnectorsUpdateBody(t *testing.T) {
 
 func TestConnectorsUpdateConfigSecretGuard(t *testing.T) {
 	const okReply = `{"connectorView":{"connector":{"id":"cn1"}},"expanded":[]}`
+	const emptySecret = `{"catalogId":"cat1","config":{"@type":"t","configuration":{"client-secret":{"stringValue":""}}}}`
 	for _, tc := range []struct {
 		name     string
 		body     string
 		mask     string
 		extra    []string
 		wantExit int
-		wantErr  string
+		wantErr  []string
+		// wantSent, when set, is the configuration the POST must carry.
+		wantSent map[string]any
 	}{
 		{
 			name:     "empty secret fires guard",
-			body:     `{"catalogId":"cat1","config":{"@type":"t","configuration":{"client-secret":{"stringValue":""}}}}`,
+			body:     emptySecret,
 			mask:     "config",
 			wantExit: exitUsage,
-			wantErr:  "client-secret",
+			wantErr:  []string{"client-secret"},
 		},
 		{
-			name:     "allow-empty-secrets bypasses guard",
-			body:     `{"catalogId":"cat1","config":{"@type":"t","configuration":{"client-secret":{"stringValue":""}}}}`,
+			name:     "empty secret refused under dry-run",
+			body:     emptySecret,
+			mask:     "config",
+			extra:    []string{"--dry-run"},
+			wantExit: exitUsage,
+			wantErr:  []string{"client-secret"},
+		},
+		{
+			name:     "allow-empty-secrets sends the entry verbatim",
+			body:     emptySecret,
 			mask:     "config",
 			extra:    []string{"--allow-empty-secrets"},
 			wantExit: 0,
+			wantSent: map[string]any{"client-secret": map[string]any{"stringValue": ""}},
+		},
+		{
+			name:     "empty secret refused whatever the mask",
+			body:     emptySecret,
+			mask:     "displayName",
+			wantExit: exitUsage,
+			wantErr:  []string{"client-secret"},
+		},
+		{
+			name:     "snake_case string_value is refused",
+			body:     `{"catalogId":"cat1","config":{"@type":"t","configuration":{"client-secret":{"string_value":""}}}}`,
+			mask:     "config",
+			wantExit: exitUsage,
+			wantErr:  []string{"client-secret"},
+		},
+		{
+			name:     "both spellings of stringValue is refused",
+			body:     `{"catalogId":"cat1","config":{"@type":"t","configuration":{"client-secret":{"stringValue":"x","string_value":"y"}}}}`,
+			mask:     "config",
+			wantExit: exitUsage,
+			wantErr:  []string{"stringValue", "string_value"},
+		},
+		{
+			name:     "empty stringValue with a null sibling is refused",
+			body:     `{"catalogId":"cat1","config":{"@type":"t","configuration":{"client-secret":{"stringValue":"","boolValue":null}}}}`,
+			mask:     "config",
+			wantExit: exitUsage,
+			wantErr:  []string{"client-secret"},
 		},
 		{
 			name:     "non-empty string value passes",
 			body:     `{"catalogId":"cat1","config":{"@type":"t","configuration":{"client-id":{"stringValue":"abc"}}}}`,
 			mask:     "config",
 			wantExit: 0,
+			wantSent: map[string]any{"client-id": map[string]any{"stringValue": "abc"}},
 		},
 		{
-			name:     "bool value passes",
-			body:     `{"catalogId":"cat1","config":{"@type":"t","configuration":{"enabled":{"boolValue":false}}}}`,
+			name:     "checkbox value passes",
+			body:     `{"catalogId":"cat1","config":{"@type":"t","configuration":{"enabled":{"stringValue":"false"}}}}`,
 			mask:     "config",
 			wantExit: 0,
-		},
-		{
-			name:     "empty string value but mask does not cover config",
-			body:     `{"catalogId":"cat1","config":{"@type":"t","configuration":{"client-secret":{"stringValue":""}}}}`,
-			mask:     "displayName",
-			wantExit: 0,
+			wantSent: map[string]any{"enabled": map[string]any{"stringValue": "false"}},
 		},
 		{
 			name:     "no configuration key",
@@ -217,20 +253,14 @@ func TestConnectorsUpdateConfigSecretGuard(t *testing.T) {
 			body:     `{"catalogId":"cat1","config":{"@type":"t","configuration":{"a-secret":{"stringValue":""},"b-secret":{"stringValue":""}}}}`,
 			mask:     "config",
 			wantExit: exitUsage,
-			wantErr:  "a-secret",
+			wantErr:  []string{"2 config.configuration", "a-secret", "b-secret"},
 		},
 		{
 			name:     "mixed: one empty one not",
 			body:     `{"catalogId":"cat1","config":{"@type":"t","configuration":{"a-secret":{"stringValue":""},"b-id":{"stringValue":"xyz"}}}}`,
 			mask:     "config",
 			wantExit: exitUsage,
-			wantErr:  "a-secret",
-		},
-		{
-			name:     "object with extra keys besides stringValue is not flagged",
-			body:     `{"catalogId":"cat1","config":{"@type":"t","configuration":{"field":{"stringValue":"","otherKey":"x"}}}}`,
-			mask:     "config",
-			wantExit: 0,
+			wantErr:  []string{"1 config.configuration", "a-secret"},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -243,10 +273,37 @@ func TestConnectorsUpdateConfigSecretGuard(t *testing.T) {
 			if r.exit != tc.wantExit {
 				t.Fatalf("exit %d (err %v), want %d", r.exit, r.err, tc.wantExit)
 			}
-			if tc.wantErr != "" {
-				if r.err == nil || !strings.Contains(r.err.Error(), tc.wantErr) {
-					t.Errorf("err %v, want it to mention %q", r.err, tc.wantErr)
+			reqs := s.requests()
+			if tc.wantExit != 0 && len(reqs) != 0 {
+				t.Errorf("refused update sent %d request(s): %+v", len(reqs), reqs)
+			}
+			for _, want := range tc.wantErr {
+				if r.err == nil || !strings.Contains(r.err.Error(), want) {
+					t.Errorf("err %v, want it to mention %q", r.err, want)
 				}
+			}
+			if tc.wantSent == nil {
+				return
+			}
+			if len(reqs) != 1 || reqs[0].method != http.MethodPost {
+				t.Fatalf("requests %+v, want one POST", reqs)
+			}
+			var sent struct {
+				Connector struct {
+					Config struct {
+						Configuration map[string]any `json:"configuration"`
+					} `json:"config"`
+				} `json:"connector"`
+				UpdateMask string `json:"updateMask"`
+			}
+			if err := json.Unmarshal([]byte(reqs[0].body), &sent); err != nil {
+				t.Fatalf("POST body %q: %v", reqs[0].body, err)
+			}
+			if sent.UpdateMask != tc.mask {
+				t.Errorf("updateMask %q, want %q", sent.UpdateMask, tc.mask)
+			}
+			if !reflect.DeepEqual(sent.Connector.Config.Configuration, tc.wantSent) {
+				t.Errorf("configuration sent %v, want %v", sent.Connector.Config.Configuration, tc.wantSent)
 			}
 		})
 	}

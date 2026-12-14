@@ -684,12 +684,13 @@ resource with `--resource-id` likewise means you drop
   Build the file from `connectors get` output: strip the view keys (`expanded`,
   `appPath`, `capabilitiesPath`, `usersPath`; else 400) and strip the redacted
   secret values before editing:
-  `jq 'del(.expanded,.appPath,.capabilitiesPath,.usersPath) | .config.configuration |= with_entries(select(.value | (has("stringValue")|not) or .stringValue != ""))'`
-  `connectors get` returns every stored secret as `{"stringValue":""}` (redacted).
-  The server treats a `{"stringValue":""}` in `config.configuration` as a
-  delete-this-secret instruction on update (merge); an omitted field is preserved.
-  To explicitly clear a secret field, keep the `{"stringValue":""}` entry and pass
-  `--allow-empty-secrets`. An omitted checkbox (`boolValue`) field is reset to `false`.
+  `jq 'del(.expanded,.appPath,.capabilitiesPath,.usersPath) | if .config.configuration then .config.configuration |= with_entries(select(.value | (has("stringValue")|not) or .stringValue != "")) else . end'`
+  `connectors get` returns each stored secret as `{"stringValue":""}` (redacted).
+  An empty string sent for a secret field deletes that secret. c1i cannot tell
+  secret fields from others, so it refuses (exit 2, before any request) any
+  `config.configuration` value whose `stringValue`/`string_value` is `""`,
+  whatever the mask, unless `--allow-empty-secrets` is passed. An omitted
+  non-checkbox field is kept; an omitted checkbox field is reset to `false`.
   Update ignored a displayName/description mask in the runs checked.
   `connectors delete` refuses a connector backing an MCP server (exit 2; use
   `mcp servers delete`, which also removes its toolsets).

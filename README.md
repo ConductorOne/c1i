@@ -1675,20 +1675,21 @@ the view keys and the redacted secret values removed before editing:
 ```sh
 c1i connectors get <connector-id> --app-id <app-id> \
   | jq 'del(.expanded, .appPath, .capabilitiesPath, .usersPath)
-        | .config.configuration |= with_entries(
-            select(.value | (has("stringValue") | not) or .stringValue != ""))' \
+        | if .config.configuration then .config.configuration |= with_entries(
+            select(.value | (has("stringValue") | not) or .stringValue != ""))
+          else . end' \
   > conn.json
 # edit .config.configuration in conn.json
 c1i connectors update <connector-id> --app-id <app-id> --body-file conn.json --update-mask config
 ```
 
-`connectors get` returns every stored secret as `{"stringValue":""}` (the value is
-redacted, not omitted). The server treats a `{"stringValue":""}` entry in
-`config.configuration` as a delete-this-secret instruction on update (merge); an omitted
-field is preserved. The `jq` step above strips the redacted values so the round-trip is
-safe by default. To explicitly clear a secret, keep the `{"stringValue":""}` entry and
-pass `--allow-empty-secrets`. An omitted checkbox (`boolValue`) field is reset to `false`
-on merge. In the runs checked, Update required the object to carry `config` and `catalogId`,
+`connectors get` returns each stored secret as `{"stringValue":""}` (redacted). An
+empty string sent for a secret field deletes that secret. c1i cannot tell secret
+fields from others, so `connectors update` refuses (exit `2`, before any request,
+`--dry-run` included) any `config.configuration` value whose `stringValue` (or
+`string_value`) is `""`, whatever the mask, unless `--allow-empty-secrets` is
+passed. The `jq` step above drops those values. An omitted non-checkbox field is
+kept; an omitted checkbox field is reset to `false`. In the runs checked, Update required the object to carry `config` and `catalogId`,
 and a mask of `displayName` or `description` returned 200 without changing either.
 `connectors delete` reads the connector first (an unknown id exits 4, `--dry-run` included)
 and refuses one that backs an MCP server (exit 2): deleting that through this route left its

@@ -16,16 +16,8 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `CI`, `C1I_NO_UPDATE_NOTIFIER`, or `NO_UPDATE_NOTIFIER` disables both the
   check and the notice when set.
 
-### Fixed
-
-- `connectors update` now refuses a `config` update when `config.configuration`
-  contains `{"stringValue":""}` entries, which the server treats as
-  delete-this-secret instructions. `connectors get` returns every stored secret
-  as `{"stringValue":""}` (redacted), so the documented round-trip recipe would
-  have silently wiped secrets. The check exits `2` with an explanation; pass
-  `--allow-empty-secrets` to send those entries as-is and explicitly clear the
-  secrets. The `--help` recipe now strips redacted values with `jq` before
-  editing so the pattern is safe by default.
+- `connectors update --allow-empty-secrets` sends empty-string
+  `config.configuration` values as-is (an empty secret deletes that secret).
 
 ### Changed
 
@@ -48,6 +40,17 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   from https://dist.conductorone.com/ConductorOne/c1i and replace the binary,
   or use the method in the README's Installation section. Updating now avoids
   this manual reinstall.
+
+### Fixed
+
+- `connectors update` refuses (exit `2`, before any request) a body whose
+  `config.configuration` has a value with `stringValue` (or `string_value`)
+  `""`, whatever the mask. `connectors get` returns each stored secret as
+  `{"stringValue":""}` and an empty string sent for a secret field deletes that
+  secret, so the documented round-trip could clear secrets; c1i cannot tell
+  secret fields from others, so it refuses any empty value unless
+  `--allow-empty-secrets` is passed. The `--help` recipe now drops those values
+  with `jq`.
 
 ## [0.13.0] - 2026-12-08
 
