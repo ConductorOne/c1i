@@ -164,6 +164,21 @@ func TestConnectorsUpdateBody(t *testing.T) {
 	}
 }
 
+// TestConnectorsUpdateHelpCheckboxWarning verifies the update command's help
+// text warns that omitted boolean/checkbox config fields are reset to "false".
+func TestConnectorsUpdateHelpCheckboxWarning(t *testing.T) {
+	wantPhrases := []string{
+		"boolean and checkbox field",
+		`"false"`,
+		"empty-string secret field wipes",
+	}
+	for _, phrase := range wantPhrases {
+		if !strings.Contains(connectorsUpdateCmd.Long, phrase) {
+			t.Errorf("connectors update --help must contain %q\ngot:\n%s", phrase, connectorsUpdateCmd.Long)
+		}
+	}
+}
+
 func TestConnectorsCreateBody(t *testing.T) {
 	userOK := func(r *http.Request, _ int) mutReply {
 		if r.Method == http.MethodGet {

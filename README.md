@@ -1672,7 +1672,11 @@ the catalog lacks can be a 500 (exit 6), and an MCP catalog id is a 400 — use
 --update-mask config`, where the file is a `connectors get` output with
 `.config` edited and the view keys removed (`jq 'del(.expanded, .appPath,
 .capabilitiesPath, .usersPath)'`; the server refuses them as unknown fields).
-In the runs checked, Update required the object to carry
+**When `--update-mask` includes `config`, the server resets every omitted
+boolean and checkbox field in `.config.configuration` to `"false"`; omitted
+string and secret fields are kept.** Delete secret field entries from the body
+rather than setting them to `""`; an empty-string secret field wipes the stored
+secret. In the runs checked, Update required the object to carry
 `config` and `catalogId`, and a mask of `displayName` or `description` returned
 200 without changing either. `connectors delete` reads the connector first (an
 unknown id exits 4, `--dry-run` included) and refuses one that backs an MCP

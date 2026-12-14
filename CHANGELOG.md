@@ -16,6 +16,15 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `CI`, `C1I_NO_UPDATE_NOTIFIER`, or `NO_UPDATE_NOTIFIER` disables both the
   check and the notice when set.
 
+### Fixed
+
+- `connectors update --update-mask config`: the help, README, and agent guide
+  now warn that the server resets every omitted boolean and checkbox field in
+  `.config.configuration` to `"false"` while keeping omitted string and secret
+  fields. The safe recipe is to include every non-secret field from
+  `connectors get` in the body and delete secret field entries rather than
+  setting them to `""` (an empty-string secret field wipes the stored secret).
+
 ### Changed
 
 - `c1i upgrade` verifies either the older cosign manifest bundle or a new
