@@ -21,20 +21,22 @@ server refuses those as unknown fields (400). This is how a connector made by
 
   c1i connectors get <connector-id> --app-id <app-id> \
     | jq 'del(.expanded, .appPath, .capabilitiesPath, .usersPath)
-          | if .config.configuration then .config.configuration |= with_entries(
-              select(.value | (has("stringValue") | not) or .stringValue != ""))
+          | if .config.configuration then .config.configuration |= with_entries(select(.value
+              | . != null and if .stringValue != null then .stringValue != ""
+                else .keyValues != null or .stringMap != null or .intValue != null end))
             else . end' \
     > conn.json
   # edit .config.configuration in conn.json
   c1i connectors update <connector-id> --app-id <app-id> --body-file conn.json --update-mask config
 
-"connectors get" returns each stored secret as {"stringValue":""} (redacted).
-An empty string sent for a secret field deletes that secret. c1i cannot tell
-secret fields from others, so it refuses (exit 2) any config.configuration
-value whose stringValue (or string_value) is "", whatever the mask, unless
---allow-empty-secrets is passed. The jq step above drops those values. An
-omitted non-checkbox field is kept; an omitted checkbox field is reset to
-false.
+"connectors get" returns a stored secret string value as stringValue ""
+(redacted). An empty value sent for a secret string field deletes that secret.
+c1i cannot tell secret fields from others, so it refuses (exit 2) any empty
+config.configuration value, whatever the mask, unless --allow-empty-secrets is
+passed: a null entry, a stringValue (or string_value) of "" or null, or an
+entry that sets none of stringValue, keyValues, stringMap and intValue. The jq
+step above drops those values. An omitted non-checkbox field is kept; an
+omitted checkbox field is reset to false.
 
 In the runs checked, the server required the object to carry "config" (else
 400, "connector: config is required") and "catalogId" (else 500, "cannot
@@ -76,8 +78,8 @@ Prints the updated connector, unwrapped like "connectors get" (id: .id).`,
 	},
 }
 
-// checkConnectorConfigEmptySecrets refuses empty-string configuration values
-// (an empty secret deletes it) unless --allow-empty-secrets.
+// checkConnectorConfigEmptySecrets refuses empty configuration values (an
+// empty secret deletes it) unless --allow-empty-secrets.
 func checkConnectorConfigEmptySecrets(cmd *cobra.Command, connector map[string]any) error {
 	if allow, _ := cmd.Flags().GetBool("allow-empty-secrets"); allow {
 		return nil
@@ -97,15 +99,11 @@ func checkConnectorConfigEmptySecrets(cmd *cobra.Command, connector map[string]a
 	sort.Strings(keys)
 	var empty []string
 	for _, k := range keys {
-		m, ok := configuration[k].(map[string]any)
-		if !ok {
-			continue
-		}
-		sv, ok, err := bodyFieldAs[string](m, "stringValue")
+		blank, err := connectorConfigValueEmpty(configuration[k])
 		if err != nil {
 			return err
 		}
-		if ok && sv == "" {
+		if blank {
 			empty = append(empty, k)
 		}
 	}
@@ -113,10 +111,40 @@ func checkConnectorConfigEmptySecrets(cmd *cobra.Command, connector map[string]a
 		return nil
 	}
 	return &usageError{fmt.Errorf(
-		"%d config.configuration value(s) are empty strings (%s): an empty string sent for a secret field deletes that secret, "+
-			"and connectors get returns stored secrets as {\"stringValue\":\"\"}. "+
+		"%d config.configuration value(s) are empty (%s): an empty value sent for a secret string field deletes that secret, "+
+			"and connectors get returns a stored secret string value as stringValue \"\" (redacted). "+
 			"Remove those keys to keep the stored values, or pass --allow-empty-secrets to send them as-is",
 		len(empty), strings.Join(empty, ", "))}
+}
+
+// connectorConfigValueEmpty reports whether an EnvValue carries no value: the
+// server reads an unset oneof as stringValue "", which deletes a secret.
+func connectorConfigValueEmpty(raw any) (bool, error) {
+	if raw == nil {
+		return true, nil
+	}
+	m, ok := raw.(map[string]any)
+	if !ok {
+		return false, nil
+	}
+	sv, _, err := bodyField(m, "stringValue")
+	if err != nil {
+		return false, err
+	}
+	if sv != nil {
+		s, ok := sv.(string)
+		return ok && s == "", nil
+	}
+	for _, arm := range []string{"keyValues", "stringMap", "intValue"} {
+		v, _, err := bodyField(m, arm)
+		if err != nil {
+			return false, err
+		}
+		if v != nil {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 // connectorUpdateSpec has no field flags: Update applied only what a full
@@ -133,7 +161,7 @@ func init() {
 	f.String("update-mask", "", "Comma-separated camelCase field paths to apply (required with --body-file)")
 	setBlankHint(connectorsUpdateCmd, "update-mask", updateMaskBlankHint)
 	f.String("justification", "", connectorJustificationUsage)
-	f.Bool("allow-empty-secrets", false, "Send empty-string config.configuration values as-is (an empty secret deletes that secret)")
+	f.Bool("allow-empty-secrets", false, "Send empty config.configuration values as-is (an empty secret deletes that secret)")
 	ownBodyKeys(connectorsUpdateCmd, "body-file", argBodyKeys(0, "<connector-id>", "id"))
 	markRequired(connectorsUpdateCmd, "app-id")
 	registerUpdateSpec(connectorsUpdateCmd, connectorUpdateSpec)

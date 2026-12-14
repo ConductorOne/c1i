@@ -1675,25 +1675,30 @@ the view keys and the redacted secret values removed before editing:
 ```sh
 c1i connectors get <connector-id> --app-id <app-id> \
   | jq 'del(.expanded, .appPath, .capabilitiesPath, .usersPath)
-        | if .config.configuration then .config.configuration |= with_entries(
-            select(.value | (has("stringValue") | not) or .stringValue != ""))
+        | if .config.configuration then .config.configuration |= with_entries(select(.value
+            | . != null and if .stringValue != null then .stringValue != ""
+              else .keyValues != null or .stringMap != null or .intValue != null end))
           else . end' \
   > conn.json
 # edit .config.configuration in conn.json
 c1i connectors update <connector-id> --app-id <app-id> --body-file conn.json --update-mask config
 ```
 
-`connectors get` returns each stored secret as `{"stringValue":""}` (redacted). An
-empty string sent for a secret field deletes that secret. c1i cannot tell secret
-fields from others, so `connectors update` refuses (exit `2`, before any request,
-`--dry-run` included) any `config.configuration` value whose `stringValue` (or
-`string_value`) is `""`, whatever the mask, unless `--allow-empty-secrets` is
-passed. The `jq` step above drops those values. An omitted non-checkbox field is
-kept; an omitted checkbox field is reset to `false`. In the runs checked, Update required the object to carry `config` and `catalogId`,
-and a mask of `displayName` or `description` returned 200 without changing either.
-`connectors delete` reads the connector first (an unknown id exits 4, `--dry-run` included)
-and refuses one that backs an MCP server (exit 2): deleting that through this route left its
-toolsets and their entitlements live, so use `mcp servers delete`.
+`connectors get` returns a stored secret string value as `stringValue` `""`
+(redacted). An empty value sent for a secret string field deletes that secret.
+c1i cannot tell secret fields from others, so `connectors update` refuses (exit
+`2`, before any request, `--dry-run` included) any empty `config.configuration`
+value, whatever the mask, unless `--allow-empty-secrets` is passed: a `null`
+entry, a `stringValue` (or `string_value`) of `""` or `null`, or an entry that
+sets none of `stringValue`, `keyValues`, `stringMap` and `intValue`. The `jq`
+step above drops those values. An omitted non-checkbox field is kept; an
+omitted checkbox field is reset to `false`.
+In the runs checked, Update required the object to carry
+`config` and `catalogId`, and a mask of `displayName` or `description` returned
+200 without changing either. `connectors delete` reads the connector first (an
+unknown id exits 4, `--dry-run` included) and refuses one that backs an MCP
+server (exit 2): deleting that through this route left its toolsets and their
+entitlements live, so use `mcp servers delete`.
 
 `sync` queues a sync and exits 0 when it is accepted, not when it finishes;
 follow it with `sync-status`, or pass `--wait` to poll the connector (the same

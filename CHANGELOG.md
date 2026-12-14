@@ -16,7 +16,7 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `CI`, `C1I_NO_UPDATE_NOTIFIER`, or `NO_UPDATE_NOTIFIER` disables both the
   check and the notice when set.
 
-- `connectors update --allow-empty-secrets` sends empty-string
+- `connectors update --allow-empty-secrets` sends empty
   `config.configuration` values as-is (an empty secret deletes that secret).
 
 ### Changed
@@ -44,9 +44,11 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - `connectors update` refuses (exit `2`, before any request) a body whose
-  `config.configuration` has a value with `stringValue` (or `string_value`)
-  `""`, whatever the mask. `connectors get` returns each stored secret as
-  `{"stringValue":""}` and an empty string sent for a secret field deletes that
+  `config.configuration` has an empty value, whatever the mask: a `null`
+  entry, a `stringValue` (or `string_value`) of `""` or `null`, or an entry
+  that sets none of `stringValue`, `keyValues`, `stringMap` and `intValue`.
+  `connectors get` returns a stored secret string value as `stringValue` `""`
+  (redacted) and an empty value sent for a secret string field deletes that
   secret, so the documented round-trip could clear secrets; c1i cannot tell
   secret fields from others, so it refuses any empty value unless
   `--allow-empty-secrets` is passed. The `--help` recipe now drops those values

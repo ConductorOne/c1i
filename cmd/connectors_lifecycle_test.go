@@ -166,7 +166,8 @@ func TestConnectorsUpdateBody(t *testing.T) {
 
 func TestConnectorsUpdateConfigSecretGuard(t *testing.T) {
 	const okReply = `{"connectorView":{"connector":{"id":"cn1"}},"expanded":[]}`
-	const emptySecret = `{"catalogId":"cat1","config":{"@type":"t","configuration":{"client-secret":{"stringValue":""}}}}`
+	// The shape connectors get returns for a redacted secret string value.
+	const emptySecret = `{"catalogId":"cat1","config":{"@type":"t","configuration":{"client-secret":{"stringValue":"","fileName":""}}}}`
 	for _, tc := range []struct {
 		name     string
 		body     string
@@ -198,7 +199,7 @@ func TestConnectorsUpdateConfigSecretGuard(t *testing.T) {
 			mask:     "config",
 			extra:    []string{"--allow-empty-secrets"},
 			wantExit: 0,
-			wantSent: map[string]any{"client-secret": map[string]any{"stringValue": ""}},
+			wantSent: map[string]any{"client-secret": map[string]any{"stringValue": "", "fileName": ""}},
 		},
 		{
 			name:     "empty secret refused whatever the mask",
@@ -223,10 +224,73 @@ func TestConnectorsUpdateConfigSecretGuard(t *testing.T) {
 		},
 		{
 			name:     "empty stringValue with a null sibling is refused",
-			body:     `{"catalogId":"cat1","config":{"@type":"t","configuration":{"client-secret":{"stringValue":"","boolValue":null}}}}`,
+			body:     `{"catalogId":"cat1","config":{"@type":"t","configuration":{"client-secret":{"stringValue":"","intValue":null}}}}`,
 			mask:     "config",
 			wantExit: exitUsage,
 			wantErr:  []string{"client-secret"},
+		},
+		{
+			name:     "empty stringValue beside a stored file name is refused",
+			body:     `{"catalogId":"cat1","config":{"@type":"t","configuration":{"client-secret":{"stringValue":"","fileName":"creds.json"}}}}`,
+			mask:     "config",
+			wantExit: exitUsage,
+			wantErr:  []string{"client-secret"},
+		},
+		{
+			name:     "null stringValue is refused",
+			body:     `{"catalogId":"cat1","config":{"@type":"t","configuration":{"client-secret":{"stringValue":null}}}}`,
+			mask:     "config",
+			wantExit: exitUsage,
+			wantErr:  []string{"client-secret"},
+		},
+		{
+			name:     "entry with no value arm is refused",
+			body:     `{"catalogId":"cat1","config":{"@type":"t","configuration":{"client-secret":{}}}}`,
+			mask:     "config",
+			wantExit: exitUsage,
+			wantErr:  []string{"client-secret"},
+		},
+		{
+			name:     "entry with only a file name is refused",
+			body:     `{"catalogId":"cat1","config":{"@type":"t","configuration":{"client-secret":{"fileName":"x"}}}}`,
+			mask:     "config",
+			wantExit: exitUsage,
+			wantErr:  []string{"client-secret"},
+		},
+		{
+			name:     "null entry is refused",
+			body:     `{"catalogId":"cat1","config":{"@type":"t","configuration":{"client-secret":null}}}`,
+			mask:     "config",
+			wantExit: exitUsage,
+			wantErr:  []string{"client-secret"},
+		},
+		{
+			name:     "null arms with no value are refused",
+			body:     `{"catalogId":"cat1","config":{"@type":"t","configuration":{"client-secret":{"key_values":null,"stringMap":null,"intValue":null}}}}`,
+			mask:     "config",
+			wantExit: exitUsage,
+			wantErr:  []string{"client-secret"},
+		},
+		{
+			name:     "keyValues value passes",
+			body:     `{"catalogId":"cat1","config":{"@type":"t","configuration":{"headers":{"keyValues":{"values":[{"key":"k","value":"v"}]}}}}}`,
+			mask:     "config",
+			wantExit: 0,
+			wantSent: map[string]any{"headers": map[string]any{"keyValues": map[string]any{"values": []any{map[string]any{"key": "k", "value": "v"}}}}},
+		},
+		{
+			name:     "snake_case string_map value passes",
+			body:     `{"catalogId":"cat1","config":{"@type":"t","configuration":{"labels":{"string_map":{"a":"b"}}}}}`,
+			mask:     "config",
+			wantExit: 0,
+			wantSent: map[string]any{"labels": map[string]any{"string_map": map[string]any{"a": "b"}}},
+		},
+		{
+			name:     "intValue zero passes",
+			body:     `{"catalogId":"cat1","config":{"@type":"t","configuration":{"port":{"intValue":"0"}}}}`,
+			mask:     "config",
+			wantExit: 0,
+			wantSent: map[string]any{"port": map[string]any{"intValue": "0"}},
 		},
 		{
 			name:     "non-empty string value passes",
