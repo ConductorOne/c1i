@@ -680,11 +680,19 @@ resource with `--resource-id` likewise means you drop
 - `connectors create` reads the app first (unknown `4`, deleted `2`) and
   refuses a `--body-file` that sets `appId` (the path owns it). It makes a
   connector with an empty config; set it with
-  `connectors update <id> --app-id A --body-file <file> --update-mask config`,
-  the file being `connectors get` output with `.config` edited and `expanded`,
-  `appPath`, `capabilitiesPath`, `usersPath` deleted (else 400). Update ignored
-  a displayName/description mask in the runs checked. `connectors delete` refuses a connector backing an MCP
-  server (exit 2; use `mcp servers delete`, which also removes its toolsets).
+  `connectors update <id> --app-id A --body-file <file> --update-mask config`.
+  Build the file from `connectors get` output: strip the view keys (`expanded`,
+  `appPath`, `capabilitiesPath`, `usersPath`; else 400) and strip the redacted
+  secret values before editing:
+  `jq 'del(.expanded,.appPath,.capabilitiesPath,.usersPath) | .config.configuration |= with_entries(select(.value | (has("stringValue")|not) or .stringValue != ""))'`
+  `connectors get` returns every stored secret as `{"stringValue":""}` (redacted).
+  The server treats a `{"stringValue":""}` in `config.configuration` as a
+  delete-this-secret instruction on update (merge); an omitted field is preserved.
+  To explicitly clear a secret field, keep the `{"stringValue":""}` entry and pass
+  `--allow-empty-secrets`. An omitted checkbox (`boolValue`) field is reset to `false`.
+  Update ignored a displayName/description mask in the runs checked.
+  `connectors delete` refuses a connector backing an MCP server (exit 2; use
+  `mcp servers delete`, which also removes its toolsets).
   `connectors sync` only queues a sync; poll `connectors sync-status`, or pass
   `connectors sync --wait [--wait-timeout 15m]` to block until a sync started
   after the command ran reaches a terminal `.status`, then print the

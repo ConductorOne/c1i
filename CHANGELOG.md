@@ -16,6 +16,17 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `CI`, `C1I_NO_UPDATE_NOTIFIER`, or `NO_UPDATE_NOTIFIER` disables both the
   check and the notice when set.
 
+### Fixed
+
+- `connectors update` now refuses a `config` update when `config.configuration`
+  contains `{"stringValue":""}` entries, which the server treats as
+  delete-this-secret instructions. `connectors get` returns every stored secret
+  as `{"stringValue":""}` (redacted), so the documented round-trip recipe would
+  have silently wiped secrets. The check exits `2` with an explanation; pass
+  `--allow-empty-secrets` to send those entries as-is and explicitly clear the
+  secrets. The `--help` recipe now strips redacted values with `jq` before
+  editing so the pattern is safe by default.
+
 ### Changed
 
 - `c1i upgrade` verifies either the older cosign manifest bundle or a new

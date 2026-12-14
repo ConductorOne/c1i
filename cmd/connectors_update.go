@@ -1,7 +1,10 @@
 package cmd
 
 import (
+	"fmt"
 	"net/http"
+	"sort"
+	"strings"
 
 	"github.com/spf13/cobra"
 )
@@ -17,9 +20,21 @@ server refuses those as unknown fields (400). This is how a connector made by
 "connectors create" gets its config:
 
   c1i connectors get <connector-id> --app-id <app-id> \
-    | jq 'del(.expanded, .appPath, .capabilitiesPath, .usersPath)' > conn.json
-  # edit .config in conn.json
+    | jq 'del(.expanded, .appPath, .capabilitiesPath, .usersPath)
+          | .config.configuration |= with_entries(
+              select(.value | (has("stringValue") | not) or .stringValue != ""))' \
+    > conn.json
+  # edit .config.configuration in conn.json
   c1i connectors update <connector-id> --app-id <app-id> --body-file conn.json --update-mask config
+
+Secret-field semantics for config updates: connectors get returns every
+stored secret as {"stringValue":""} (the value is redacted, not omitted).
+The server treats a {"stringValue":""} in config.configuration as a
+delete-this-secret instruction on update (merge). An omitted field is
+preserved. The jq recipe above strips the redacted values before you edit
+so the round-trip is safe. To explicitly clear a secret, keep the
+{"stringValue":""} entry and pass --allow-empty-secrets. An omitted
+checkbox (boolValue) field is reset to false on merge.
 
 In the runs checked, the server required the object to carry "config" (else
 400, "connector: config is required") and "catalogId" (else 500, "cannot
@@ -48,6 +63,13 @@ Prints the updated connector, unwrapped like "connectors get" (id: .id).`,
 			return err
 		}
 		connector["id"] = args[0]
+
+		if maskCoversConnectorConfig(mask) {
+			if err := checkConnectorConfigEmptySecrets(cmd, connector); err != nil {
+				return err
+			}
+		}
+
 		body := wrapUpdate("connector", connector, mask)
 		addConnectorJustification(cmd, body)
 
@@ -56,11 +78,68 @@ Prints the updated connector, unwrapped like "connectors get" (id: .id).`,
 	},
 }
 
+// maskCoversConnectorConfig reports whether mask includes "config" or a
+// sub-path of it. The check is case/underscore insensitive (camelCase and
+// snake_case both fold to the same form) since the server rejects
+// snake_case mask paths, but callers may pass either.
+func maskCoversConnectorConfig(mask string) bool {
+	const folded = "config" // foldMaskName("config") == "config"
+	for _, p := range strings.Split(mask, ",") {
+		fp := foldMaskName(strings.TrimSpace(p))
+		if fp == folded || strings.HasPrefix(fp, folded+".") {
+			return true
+		}
+	}
+	return false
+}
+
+// checkConnectorConfigEmptySecrets refuses a config body that carries
+// {stringValue:""} entries in config.configuration unless --allow-empty-secrets
+// is set. The server treats those as delete-this-secret; connectors get
+// returns every sealed secret in that form, so the documented round-trip
+// recipe would silently wipe secrets without this guard.
+func checkConnectorConfigEmptySecrets(cmd *cobra.Command, connector map[string]any) error {
+	allow, _ := cmd.Flags().GetBool("allow-empty-secrets")
+	if allow {
+		return nil
+	}
+	config, ok := connector["config"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	configuration, ok := config["configuration"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	var danger []string
+	for k, v := range configuration {
+		m, ok := v.(map[string]any)
+		if !ok {
+			continue
+		}
+		sv, hasSV := m["stringValue"]
+		if hasSV && sv == "" && len(m) == 1 {
+			danger = append(danger, k)
+		}
+	}
+	if len(danger) == 0 {
+		return nil
+	}
+	sort.Strings(danger)
+	return &usageError{fmt.Errorf(
+		"%d config.configuration field(s) have {\"stringValue\":\"\"} (%s): "+
+			"the server treats an empty-string value in a secret field as a delete-this-secret instruction, "+
+			"and connectors get returns every sealed secret as {\"stringValue\":\"\"} (redacted). "+
+			"Remove those keys from config.configuration to keep the stored secrets, "+
+			"or pass --allow-empty-secrets to send them as-is and clear those secrets",
+		len(danger), strings.Join(danger, ", "))}
+}
+
 // connectorUpdateSpec has no field flags: Update applied only what a full
 // object carries, so the body file is the one way in.
 var connectorUpdateSpec = &updateSpec{
 	alt:   "--body-file with --update-mask",
-	scope: []string{"app-id", "body-file", "update-mask", "justification"},
+	scope: []string{"app-id", "body-file", "update-mask", "justification", "allow-empty-secrets"},
 }
 
 func init() {
@@ -70,6 +149,7 @@ func init() {
 	f.String("update-mask", "", "Comma-separated camelCase field paths to apply (required with --body-file)")
 	setBlankHint(connectorsUpdateCmd, "update-mask", updateMaskBlankHint)
 	f.String("justification", "", connectorJustificationUsage)
+	f.Bool("allow-empty-secrets", false, "Send {\"stringValue\":\"\"} entries in config.configuration as-is, clearing those secrets on the server")
 	ownBodyKeys(connectorsUpdateCmd, "body-file", argBodyKeys(0, "<connector-id>", "id"))
 	markRequired(connectorsUpdateCmd, "app-id")
 	registerUpdateSpec(connectorsUpdateCmd, connectorUpdateSpec)

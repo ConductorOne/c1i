@@ -74,6 +74,7 @@ var bodyKeyReadExemptions = map[string]bodyKeyReadExemption{
 	"settings_ai_governance.go:lifecycleUpdate":                         {[]string{"defaultClientLifecycle"}, "a map c1i builds from flags"},
 	"xaa_access_profiles.go:xaaAccessProfileRow":                        {[]string{"scopeCount"}, "a server response, which is always camelCase"},
 	"xaa_resource_servers.go:xaaResourceServerRow":                      {[]string{"modifyClaimsHook"}, "a server response, which is always camelCase"},
+	"connectors_update.go:checkConnectorConfigEmptySecrets":             {[]string{"stringValue"}, "config.configuration values are server-defined proto Value structs ({stringValue:\"\"} for sealed secrets), not user-authored JSON keys"},
 }
 
 // multiWordKey reports whether lit has a second spelling the server accepts.

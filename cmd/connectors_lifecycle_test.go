@@ -164,6 +164,94 @@ func TestConnectorsUpdateBody(t *testing.T) {
 	}
 }
 
+func TestConnectorsUpdateConfigSecretGuard(t *testing.T) {
+	const okReply = `{"connectorView":{"connector":{"id":"cn1"}},"expanded":[]}`
+	for _, tc := range []struct {
+		name     string
+		body     string
+		mask     string
+		extra    []string
+		wantExit int
+		wantErr  string
+	}{
+		{
+			name:     "empty secret fires guard",
+			body:     `{"catalogId":"cat1","config":{"@type":"t","configuration":{"client-secret":{"stringValue":""}}}}`,
+			mask:     "config",
+			wantExit: exitUsage,
+			wantErr:  "client-secret",
+		},
+		{
+			name:     "allow-empty-secrets bypasses guard",
+			body:     `{"catalogId":"cat1","config":{"@type":"t","configuration":{"client-secret":{"stringValue":""}}}}`,
+			mask:     "config",
+			extra:    []string{"--allow-empty-secrets"},
+			wantExit: 0,
+		},
+		{
+			name:     "non-empty string value passes",
+			body:     `{"catalogId":"cat1","config":{"@type":"t","configuration":{"client-id":{"stringValue":"abc"}}}}`,
+			mask:     "config",
+			wantExit: 0,
+		},
+		{
+			name:     "bool value passes",
+			body:     `{"catalogId":"cat1","config":{"@type":"t","configuration":{"enabled":{"boolValue":false}}}}`,
+			mask:     "config",
+			wantExit: 0,
+		},
+		{
+			name:     "empty string value but mask does not cover config",
+			body:     `{"catalogId":"cat1","config":{"@type":"t","configuration":{"client-secret":{"stringValue":""}}}}`,
+			mask:     "displayName",
+			wantExit: 0,
+		},
+		{
+			name:     "no configuration key",
+			body:     `{"catalogId":"cat1","config":{"@type":"t"}}`,
+			mask:     "config",
+			wantExit: 0,
+		},
+		{
+			name:     "multiple empty secrets all named in error",
+			body:     `{"catalogId":"cat1","config":{"@type":"t","configuration":{"a-secret":{"stringValue":""},"b-secret":{"stringValue":""}}}}`,
+			mask:     "config",
+			wantExit: exitUsage,
+			wantErr:  "a-secret",
+		},
+		{
+			name:     "mixed: one empty one not",
+			body:     `{"catalogId":"cat1","config":{"@type":"t","configuration":{"a-secret":{"stringValue":""},"b-id":{"stringValue":"xyz"}}}}`,
+			mask:     "config",
+			wantExit: exitUsage,
+			wantErr:  "a-secret",
+		},
+		{
+			name:     "object with extra keys besides stringValue is not flagged",
+			body:     `{"catalogId":"cat1","config":{"@type":"t","configuration":{"field":{"stringValue":"","otherKey":"x"}}}}`,
+			mask:     "config",
+			wantExit: 0,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("C1I_URL", mutTestURL)
+			s := newMutServer(t, fixedReply(200, okReply))
+			file := writeTempFile(t, tc.body)
+			args := append([]string{"connectors", "update", "cn1", "--app-id", "a1",
+				"--body-file", file, "--update-mask", tc.mask}, tc.extra...)
+			r := runMutationCLI(t, s.srv, 0, nil, args...)
+			if r.exit != tc.wantExit {
+				t.Fatalf("exit %d (err %v), want %d", r.exit, r.err, tc.wantExit)
+			}
+			if tc.wantErr != "" {
+				if r.err == nil || !strings.Contains(r.err.Error(), tc.wantErr) {
+					t.Errorf("err %v, want it to mention %q", r.err, tc.wantErr)
+				}
+			}
+		})
+	}
+}
+
 func TestConnectorsCreateBody(t *testing.T) {
 	userOK := func(r *http.Request, _ int) mutReply {
 		if r.Method == http.MethodGet {
