@@ -682,11 +682,15 @@ resource with `--resource-id` likewise means you drop
   connector with an empty config; set it with
   `connectors update <id> --app-id A --body-file <file> --update-mask config`,
   the file being `connectors get` output with `.config` edited and `expanded`,
-  `appPath`, `capabilitiesPath`, `usersPath` deleted (else 400). **When
-  `--update-mask` includes `config`, the server resets every omitted boolean and
-  checkbox field in `.config.configuration` to `"false"`; omitted string and
-  secret fields are kept.** Delete secret field entries from the body instead of
-  setting them to `""`; an empty-string secret wipes the stored value. Update
+  `appPath`, `capabilitiesPath`, `usersPath` deleted (else 400).
+  `connectors get` returns each secret field as `{"stringValue": ""}`; delete
+  those entries from `.config.configuration`
+  (`jq 'del(.config.configuration["<secret-field>"])'`) or the empty value is
+  sent. The output does not mark which fields are secret (an empty string field
+  looks the same). **Update requires `config` whatever the mask names, and in
+  the runs checked C1 reset every checkbox (true/false) field omitted from
+  `.config.configuration` to `"false"`; omitted string and secret fields were
+  kept.** A string secret field sent as `""` can clear the stored secret. Update
   ignored a displayName/description mask in the runs checked. `connectors delete` refuses a connector backing an MCP
   server (exit 2; use `mcp servers delete`, which also removes its toolsets).
   `connectors sync` only queues a sync; poll `connectors sync-status`, or pass

@@ -16,15 +16,6 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `CI`, `C1I_NO_UPDATE_NOTIFIER`, or `NO_UPDATE_NOTIFIER` disables both the
   check and the notice when set.
 
-### Fixed
-
-- `connectors update --update-mask config`: the help, README, and agent guide
-  now warn that the server resets every omitted boolean and checkbox field in
-  `.config.configuration` to `"false"` while keeping omitted string and secret
-  fields. The safe recipe is to include every non-secret field from
-  `connectors get` in the body and delete secret field entries rather than
-  setting them to `""` (an empty-string secret field wipes the stored secret).
-
 ### Changed
 
 - `c1i upgrade` verifies either the older cosign manifest bundle or a new
@@ -46,6 +37,13 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   from https://dist.conductorone.com/ConductorOne/c1i and replace the binary,
   or use the method in the README's Installation section. Updating now avoids
   this manual reinstall.
+- `connectors update` help, the README and the agent guide now warn that
+  Update requires `config` whatever the mask names, and that in the runs
+  checked C1 reset every checkbox (true/false) field omitted from
+  `.config.configuration` to `"false"` while keeping omitted string and secret
+  fields. They also note that `connectors get` returns each secret field as
+  `{"stringValue": ""}`, so the round-trip recipe deletes those entries before
+  updating; a string secret field sent as `""` can clear the stored secret.
 
 ## [0.13.0] - 2026-12-08
 

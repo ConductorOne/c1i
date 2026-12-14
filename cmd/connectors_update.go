@@ -18,17 +18,21 @@ server refuses those as unknown fields (400). This is how a connector made by
 
   c1i connectors get <connector-id> --app-id <app-id> \
     | jq 'del(.expanded, .appPath, .capabilitiesPath, .usersPath)' > conn.json
-  # In conn.json: delete any secret field entries from .config.configuration
-  # (do not set them to ""; an empty string wipes the stored secret).
+  # "connectors get" returns each secret field as {"stringValue": ""}; delete
+  # those entries from .config.configuration, or the empty value is sent:
+  #   jq 'del(.config.configuration["<secret-field>"])' conn.json
   # Then edit the remaining .config fields.
   c1i connectors update <connector-id> --app-id <app-id> --body-file conn.json --update-mask config
 
-WARNING: when --update-mask includes "config", the server resets every omitted
-boolean and checkbox field in .config.configuration to "false"; omitted string
-and secret fields are kept. To avoid silently clearing boolean settings, include
-every non-secret field from "connectors get" in the body and delete the secret
-field entries rather than setting them to "". An empty-string secret field wipes
-the stored secret.
+The output does not mark which fields are secret: an empty stringValue may be
+a secret or a string field left empty, so check the connector's own settings
+before deleting one.
+
+WARNING: Update requires config in the body whatever the mask names, and in
+the runs checked C1 reset every checkbox (true/false) field omitted from
+.config.configuration to "false"; omitted string and secret fields were kept.
+Keep every non-secret field from "connectors get" in the body. A string secret
+field sent as "" can clear the stored secret.
 
 In the runs checked, the server required the object to carry "config" (else
 400, "connector: config is required") and "catalogId" (else 500, "cannot

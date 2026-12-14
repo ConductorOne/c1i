@@ -164,17 +164,29 @@ func TestConnectorsUpdateBody(t *testing.T) {
 	}
 }
 
-// TestConnectorsUpdateHelpCheckboxWarning verifies the update command's help
-// text warns that omitted boolean/checkbox config fields are reset to "false".
+// TestConnectorsUpdateHelpCheckboxWarning pins the checkbox-reset and
+// blank-secret warnings. The server ignores the mask for config, so the
+// warning must not be conditioned on it, and the unobserved secret wipe stays
+// hedged.
 func TestConnectorsUpdateHelpCheckboxWarning(t *testing.T) {
+	long := strings.Join(strings.Fields(connectorsUpdateCmd.Long), " ")
 	wantPhrases := []string{
-		"boolean and checkbox field",
+		"checkbox (true/false) field",
 		`"false"`,
-		"empty-string secret field wipes",
+		"whatever the mask names",
+		`returns each secret field as {"stringValue": ""}`,
+		`del(.config.configuration["<secret-field>"])`,
+		"does not mark which fields are secret",
+		`secret field sent as "" can clear`,
 	}
 	for _, phrase := range wantPhrases {
-		if !strings.Contains(connectorsUpdateCmd.Long, phrase) {
+		if !strings.Contains(long, phrase) {
 			t.Errorf("connectors update --help must contain %q\ngot:\n%s", phrase, connectorsUpdateCmd.Long)
+		}
+	}
+	for _, phrase := range []string{`when --update-mask includes "config"`, "boolean and checkbox", "wipes the stored secret"} {
+		if strings.Contains(long, phrase) {
+			t.Errorf("connectors update --help must not contain %q", phrase)
 		}
 	}
 }
