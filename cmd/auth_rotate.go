@@ -43,7 +43,8 @@ revoke leaves it active and exits non-zero.
 			return &usageError{fmt.Errorf("url is required: set --url flag, C1I_URL env var, or url in ~/.c1i.yaml")}
 		}
 		warnPartialEnvCredentials(cmd)
-		noteEnvCredentials(cmd)
+		// Nothing has changed yet; the device-flow prompt fails a closed pipe.
+		_ = noteEnvCredentials(cmd)
 		if refused, err := keychain.FileCredentialRefused(); err != nil {
 			return err
 		} else if refused {
@@ -99,7 +100,7 @@ revoke leaves it active and exits non-zero.
 				return leftover
 			}
 			if _, err := fmt.Fprintln(cmd.OutOrStdout(), "No previous credential was stored; nothing to revoke."); err != nil {
-				return wrapOutputErr(err)
+				return joinLeftover(appliedAfter(newCredentialStored, wrapOutputErr(err)), leftover)
 			}
 			return leftover
 		}
@@ -109,7 +110,7 @@ revoke leaves it active and exits non-zero.
 		}
 
 		if uses, err := envUsesPrevious(cmd, previous); uses {
-			return joinLeftover(err, leftover)
+			return joinLeftover(appliedAfter(newCredentialStored, err), leftover)
 		}
 
 		outcome, revokeLeftover, revokeErr := revokePreviousClient(cmd, baseURL, grant.deviceToken, previous)
@@ -121,7 +122,7 @@ revoke leaves it active and exits non-zero.
 		}
 		switch outcome {
 		case previousAlreadyRevoked:
-			return joinLeftover(notePreviousAlreadyRevoked(cmd, previous), leftover)
+			return joinLeftover(appliedAfter(newCredentialStored, notePreviousAlreadyRevoked(cmd, previous)), leftover)
 		case previousNotVisible:
 			// The old client may still be live, so the rotation is not done.
 			return joinLeftover(fmt.Errorf("the new credential is stored, but %s", previousNotVisibleText(previous)), leftover)

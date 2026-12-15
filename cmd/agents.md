@@ -467,8 +467,10 @@ some ids; its summary's `notAttempted` lists the ids never sent. On Unix, a
 reader that closes stdout early (`head`, `jq`) is exit 0 with nothing on
 stderr for a read-only command; a command that changes state (any mutation,
 `auth login`, `auth rotate`, `auth logout`, `upgrade`) exits 1 instead. A
-mutation after its write, or `auth login`/`auth rotate` after storing the new
-credential, reports `applied: true` with `--error-format json`.
+write that fails after the change (a mutation's request, `auth login`/`auth
+rotate` storing the new credential, `auth logout` removing or revoking it,
+`upgrade` replacing the binary) reports `applied: true` with
+`--error-format json`.
 
 Branch on the exit code, not stderr text. An empty id argument is a usage error
 (`c1i users get ""` exits 2 without sending anything) — worth knowing if you

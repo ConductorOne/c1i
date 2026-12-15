@@ -287,6 +287,19 @@ type mutationError struct {
 func (e *mutationError) Error() string { return e.err.Error() }
 func (e *mutationError) Unwrap() error { return e.err }
 
+// appliedAfter marks err, a failure after a command outside the mutation
+// helpers changed state, as applied; what names the change. An error that
+// already carries an applied state keeps it.
+func appliedAfter(what string, err error) error {
+	if err == nil {
+		return nil
+	}
+	if me := (*mutationError)(nil); errors.As(err, &me) {
+		return err
+	}
+	return &mutationError{err: fmt.Errorf("%s but %w", what, err), applied: appliedTrue}
+}
+
 // exitCode classifies err into a stable process exit code.
 func exitCode(err error) int {
 	if err == nil {

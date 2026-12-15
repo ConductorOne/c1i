@@ -130,9 +130,13 @@ longer found.`,
 			return joinLeftover(loginErr, leftover)
 		}
 
-		noteEnvCredentials(cmd)
+		if err := noteEnvCredentials(cmd); err != nil {
+			return joinLeftover(appliedAfter(newCredentialStored, err), leftover)
+		}
 		if source != URLSourceConfig && isTerminal() {
-			offerSaveURL(cmd, in, baseURL)
+			if err := offerSaveURL(cmd, in, baseURL); err != nil {
+				return joinLeftover(appliedAfter(newCredentialStored, err), leftover)
+			}
 		}
 
 		// The login stored its credential; a helper it couldn't delete still
@@ -189,28 +193,31 @@ func promptForURL(cmd *cobra.Command, in *lineReader) (string, error) {
 }
 
 // offerSaveURL asks to save baseURL as the default. EOF or Ctrl-C declines:
-// the login has already succeeded.
-func offerSaveURL(cmd *cobra.Command, in *lineReader, baseURL string) {
+// the login has already succeeded. The error is a failed stdout write.
+func offerSaveURL(cmd *cobra.Command, in *lineReader, baseURL string) error {
 	out := cmd.OutOrStdout()
-	_, _ = fmt.Fprintf(out, "Save %s as default URL in ~/.c1i.yaml? [Y/n] ", baseURL)
+	if _, err := fmt.Fprintf(out, "Save %s as default URL in ~/.c1i.yaml? [Y/n] ", baseURL); err != nil {
+		return wrapOutputErr(err)
+	}
 
 	line, err := in.readLine(cmd.Context())
 	if err != nil {
-		_, _ = fmt.Fprintln(out)
-		return
+		_, werr := fmt.Fprintln(out)
+		return wrapOutputErr(werr)
 	}
 
 	answer := strings.TrimSpace(strings.ToLower(line))
 	if answer != "" && answer != "y" && answer != "yes" {
-		return
+		return nil
 	}
 
 	if err := config.SaveToConfigFile("url", baseURL); err != nil {
-		_, _ = fmt.Fprintf(out, "Warning: the URL was not saved: %v\n", err)
-		return
+		_, werr := fmt.Fprintf(out, "Warning: the URL was not saved: %v\n", err)
+		return wrapOutputErr(werr)
 	}
 
-	_, _ = fmt.Fprintf(out, "URL saved to ~/.c1i.yaml\n")
+	_, err = fmt.Fprintf(out, "URL saved to ~/.c1i.yaml\n")
+	return wrapOutputErr(err)
 }
 
 // warnPartialEnvCredentials says why commands that need credentials exit 2 while exactly one
@@ -222,11 +229,17 @@ func warnPartialEnvCredentials(cmd *cobra.Command) {
 }
 
 // noteEnvCredentials warns that env credentials override the stored login.
-func noteEnvCredentials(cmd *cobra.Command) {
+func noteEnvCredentials(cmd *cobra.Command) error {
 	if keychain.EnvCredentialsSet() {
-		_, _ = fmt.Fprintln(cmd.OutOrStdout(), "Note: C1I_CLIENT_ID/C1I_CLIENT_SECRET are set in your environment and take precedence over this login; unset them to use it.")
+		_, err := fmt.Fprintln(cmd.OutOrStdout(), "Note: C1I_CLIENT_ID/C1I_CLIENT_SECRET are set in your environment and take precedence over this login; unset them to use it.")
+		return wrapOutputErr(err)
 	}
+	return nil
 }
+
+// newCredentialStored names what a write failing after a login's store
+// leaves applied.
+const newCredentialStored = "the new credential was stored"
 
 // joinLeftover adds a helper credential login couldn't delete to its error.
 func joinLeftover(err, leftover error) error {
@@ -285,11 +298,11 @@ func browserLogin(cmd *cobra.Command, in *lineReader, baseURL string, scope logi
 func replacePrevious(cmd *cobra.Command, baseURL string, grant browserGrant, prev storedIdentity, havePrev bool, previousID string, keep bool) (leftover, outErr error) {
 	out := cmd.OutOrStdout()
 	if keep || rotateSkipReason(prev, havePrev) != "" || prev.clientID == storedClientID(baseURL) {
-		_, _ = fmt.Fprintf(out, "Your previous credential (client id %s) is still active in C1.ai.\n", printable(previousID))
-		return nil, nil
+		_, werr := fmt.Fprintf(out, "Your previous credential (client id %s) is still active in C1.ai.\n", printable(previousID))
+		return nil, appliedAfter(newCredentialStored, wrapOutputErr(werr))
 	}
 	if uses, err := envUsesPrevious(cmd, prev); uses {
-		return err, nil
+		return nil, appliedAfter(newCredentialStored, err)
 	}
 	outcome, leftover, err := revokePreviousClient(cmd, baseURL, grant.deviceToken, prev)
 	if err != nil {
@@ -298,8 +311,7 @@ func replacePrevious(cmd *cobra.Command, baseURL string, grant browserGrant, pre
 	}
 	switch outcome {
 	case previousAlreadyRevoked:
-		_ = notePreviousAlreadyRevoked(cmd, prev)
-		return leftover, nil
+		return leftover, appliedAfter(newCredentialStored, notePreviousAlreadyRevoked(cmd, prev))
 	case previousNotVisible:
 		notice(cmd, noticeInfo, "Warning: "+previousNotVisibleText(prev), nil)
 		return leftover, nil

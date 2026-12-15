@@ -70,7 +70,7 @@ the stored credential.`,
 			// revoke it.
 			for _, id := range revoke.revoked {
 				if _, err := fmt.Fprintf(out, "Revoked the C1 personal client %s.\n", printable(id)); err != nil {
-					return wrapOutputErr(err)
+					return appliedAfter("logout revoked a personal client", wrapOutputErr(err))
 				}
 			}
 			return &logoutRevokeError{ids: revoke.failed, selfDeleteDenied: revoke.selfDeleteDenied, err: revoke.err}
@@ -95,28 +95,35 @@ the stored credential.`,
 			return fmt.Errorf("logout: %w", firstErr)
 		}
 
+		// A write that fails once something was removed or revoked is applied.
+		outErr := func(err error) error {
+			if removed || len(revoke.revoked) > 0 {
+				return appliedAfter("logout removed or revoked the credential", wrapOutputErr(err))
+			}
+			return wrapOutputErr(err)
+		}
 		if removed {
 			if _, err := fmt.Fprintf(out, "Removed credentials for %s.\n", baseURL); err != nil {
-				return wrapOutputErr(err)
+				return outErr(err)
 			}
 		} else {
 			if _, err := fmt.Fprintf(out, "No stored credentials to remove for %s.\n", baseURL); err != nil {
-				return wrapOutputErr(err)
+				return outErr(err)
 			}
 		}
 		for _, id := range revoke.revoked {
 			if _, err := fmt.Fprintf(out, "Revoked the C1 personal client %s.\n", printable(id)); err != nil {
-				return wrapOutputErr(err)
+				return outErr(err)
 			}
 		}
 		for _, id := range revoke.invalid {
 			if _, err := fmt.Fprintf(out, "Note: C1.ai no longer accepts the credential for personal client %s (it was already invalid: expired or deleted), so there was nothing to revoke.\n", printable(id)); err != nil {
-				return wrapOutputErr(err)
+				return outErr(err)
 			}
 		}
 		for _, id := range revoke.envKept {
 			if _, err := fmt.Fprintf(out, "Note: C1I_CLIENT_ID uses personal client %s, so c1i did not revoke it; it is still active in C1.ai.\n", printable(id)); err != nil {
-				return wrapOutputErr(err)
+				return outErr(err)
 			}
 		}
 		if revoke.provided {
@@ -124,7 +131,7 @@ the stored credential.`,
 		}
 		if keychain.EnvCredentialsSet() {
 			if _, err := fmt.Fprintln(out, "Note: C1I_CLIENT_ID/C1I_CLIENT_SECRET are still set in your environment and take precedence; unset them to fully log out."); err != nil {
-				return wrapOutputErr(err)
+				return outErr(err)
 			}
 		}
 		return nil

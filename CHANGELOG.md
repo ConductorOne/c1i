@@ -48,9 +48,12 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `auth login` and `auth rotate` stop before polling when the device-flow
   prompt cannot be written, so no credential is created that the user never
   saw a code for (exit 1). A write that fails after the new credential is
-  stored still revokes the previous personal client, then exits 1 with
-  `applied: true` under `--error-format json`; previously a failed write of
-  login's revoke confirmation was ignored and it exited 0.
+  stored still finishes replacing the previous personal client, then exits 1
+  with `applied: true` under `--error-format json`; previously login ignored
+  most of these failures and exited 0.
+- `auth logout` after removing or revoking the credential, and `upgrade` after
+  replacing the binary, report a failed write with `applied: true` under
+  `--error-format json`.
 
 ## [0.13.0] - 2026-12-08
 

@@ -219,7 +219,7 @@ installing nothing.
 			return fmt.Errorf("installing into %s: %w", installDir, err)
 		}
 		if _, err := fmt.Fprintf(out, "Upgraded c1i %s -> %s.\n", current, target); err != nil {
-			return wrapOutputErr(err)
+			return appliedAfter("c1i was upgraded", wrapOutputErr(err))
 		}
 		return nil
 	},
