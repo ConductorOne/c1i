@@ -279,6 +279,14 @@ func TestConnectorsUpdateConfigSecretGuard(t *testing.T) {
 			wantSent: map[string]any{"headers": map[string]any{"keyValues": map[string]any{"items": []any{map[string]any{"key": "k", "value": "v"}}}}},
 		},
 		{
+			// null counts as unset, so the keyValues arm carries the value.
+			name:     "null stringValue beside a keyValues value passes",
+			body:     `{"catalogId":"cat1","config":{"@type":"t","configuration":{"headers":{"stringValue":null,"keyValues":{"items":[{"key":"k","value":"v"}]}}}}}`,
+			mask:     "config",
+			wantExit: 0,
+			wantSent: map[string]any{"headers": map[string]any{"stringValue": nil, "keyValues": map[string]any{"items": []any{map[string]any{"key": "k", "value": "v"}}}}},
+		},
+		{
 			name:     "snake_case string_map value passes",
 			body:     `{"catalogId":"cat1","config":{"@type":"t","configuration":{"labels":{"string_map":{"items":{"a":"b"}}}}}}`,
 			mask:     "config",

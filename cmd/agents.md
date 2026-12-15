@@ -687,11 +687,12 @@ resource with `--resource-id` likewise means you drop
   `jq 'del(.expanded,.appPath,.capabilitiesPath,.usersPath) | if .config.configuration then .config.configuration |= with_entries(select(.value | . != null and if .stringValue != null then .stringValue != "" else .keyValues != null or .stringMap != null or .intValue != null end)) else . end'`
   `connectors get` returns a stored secret string value as `stringValue` `""`
   (redacted). An empty value sent for a secret string field deletes that
-  secret. c1i cannot tell secret fields from others, so it refuses (exit 2,
-  before any request) any empty `config.configuration` value, whatever the
-  mask, unless `--allow-empty-secrets` is passed: a `null` entry, a
-  `stringValue`/`string_value` of `""` or `null`, or an entry that sets none of
-  `stringValue`, `keyValues`, `stringMap` and `intValue`. An omitted
+  secret. c1i cannot tell secret fields from others, so whatever the mask it
+  refuses (exit 2, before any request) an empty `config.configuration` value:
+  a `null` entry, a `stringValue`/`string_value` of `""`, or an entry that sets
+  none of `stringValue`, `keyValues`, `stringMap` and `intValue` to a non-null
+  value (`null` counts as unset). `--allow-empty-secrets` sends such values
+  as-is. An omitted
   non-checkbox field is kept; an omitted checkbox field is reset to `false`.
   Update ignored a displayName/description mask in the runs checked.
   `connectors delete` refuses a connector backing an MCP server (exit 2; use

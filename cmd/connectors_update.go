@@ -31,11 +31,11 @@ server refuses those as unknown fields (400). This is how a connector made by
 
 "connectors get" returns a stored secret string value as stringValue ""
 (redacted). An empty value sent for a secret string field deletes that secret.
-c1i cannot tell secret fields from others, so it refuses (exit 2) any empty
-config.configuration value, whatever the mask, unless --allow-empty-secrets is
-passed: a null entry, a stringValue (or string_value) of "" or null, or an
-entry that sets none of stringValue, keyValues, stringMap and intValue. The jq
-step above drops those values. An omitted non-checkbox field is kept; an
+c1i cannot tell secret fields from others, so whatever the mask it refuses
+(exit 2) an empty config.configuration value: a null entry, a stringValue (or
+string_value) of "", or an entry that sets none of stringValue, keyValues,
+stringMap and intValue to a non-null value (null counts as unset).
+--allow-empty-secrets sends such values as-is. The jq step above drops them. An omitted non-checkbox field is kept; an
 omitted checkbox field is reset to false.
 
 In the runs checked, the server required the object to carry "config" (else
