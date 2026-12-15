@@ -22,11 +22,12 @@ server refuses those as unknown fields (400). This is how a connector made by
   # edit .config in conn.json
   c1i connectors update <connector-id> --app-id <app-id> --body-file conn.json --update-mask config
 
-"connectors get" returns each secret field as {"stringValue": ""}, and a
-string secret field sent as "" can clear the stored secret. The output does
-not mark which fields are secret, so the recipe drops every entry whose
-stringValue is "": omitted string fields were kept in the runs checked. Add
-back any field you set.
+In the runs checked, "connectors get" returned a secret field with an empty
+stringValue ("stringValue": ""). That is not the stored secret, so sending it
+back would send "" as the secret's value. The output does not mark which
+fields are secret, so the recipe drops every entry whose stringValue is "":
+omitted string fields were kept in the runs checked. Add back any field you
+set.
 
 WARNING: since every update carries config (below), in the runs checked C1
 reset every checkbox (true/false) field omitted from .config.configuration to

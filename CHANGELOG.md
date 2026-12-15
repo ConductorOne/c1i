@@ -40,10 +40,11 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `connectors update` help, the README and the agent guide now warn that in
   the runs checked C1 reset every checkbox (true/false) field omitted from
   `.config.configuration` to `"false"` while keeping omitted string and secret
-  fields. They also note that `connectors get` returns each secret field as
-  `{"stringValue": ""}` and that a string secret field sent as `""` can clear
-  the stored secret, so the round-trip recipe drops every empty-string entry
-  before updating.
+  fields. They also note that `connectors get` returned a secret field with an
+  empty stringValue (`"stringValue": ""`), which is not the stored secret, so
+  the round-trip recipe now drops every empty-string entry before updating.
+  The previous recipe sent secret fields back as `""`; scripts built from it
+  should add the new `del(...)` step.
 
 ## [0.13.0] - 2026-12-08
 

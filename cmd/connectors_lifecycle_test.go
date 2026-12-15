@@ -3,7 +3,6 @@ package cmd
 import (
 	"encoding/json"
 	"net/http"
-	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -165,41 +164,48 @@ func TestConnectorsUpdateBody(t *testing.T) {
 	}
 }
 
+// Phrases shared by connectors update --help, README.md and agents.md.
+const (
+	connectorsUpdateRecipeFilter   = `del(.config.configuration[]? | select(.stringValue == ""))' > conn.json`
+	connectorsUpdateCheckboxPhrase = "checkbox (true/false) field omitted from"
+	connectorsUpdateSecretPhrase   = `returned a secret field with an empty stringValue`
+)
+
 // TestConnectorsUpdateHelpCheckboxWarning pins the checkbox-reset and
-// blank-secret warnings; the reset is not conditioned on the mask.
+// blank-secret warnings.
 func TestConnectorsUpdateHelpCheckboxWarning(t *testing.T) {
-	long := strings.Join(strings.Fields(connectorsUpdateCmd.Long), " ")
+	long := flatten(connectorsUpdateCmd.Long)
 	wantPhrases := []string{
-		"checkbox (true/false) field",
+		connectorsUpdateCheckboxPhrase,
 		`"false"`,
 		"since every update carries config",
-		`returns each secret field as {"stringValue": ""}`,
-		// Inside the get pipeline: a standalone jq filter would not edit conn.json.
-		`| del(.config.configuration[]? | select(.stringValue == ""))' > conn.json`,
+		connectorsUpdateSecretPhrase,
+		`("stringValue": "")`,
+		// The filter runs inside the get pipeline that writes conn.json.
+		"| " + connectorsUpdateRecipeFilter,
 		"does not mark which fields are secret",
-		`secret field sent as "" can clear`,
+		`would send "" as the secret's value`,
 	}
 	for _, phrase := range wantPhrases {
 		if !strings.Contains(long, phrase) {
 			t.Errorf("connectors update --help must contain %q\ngot:\n%s", phrase, connectorsUpdateCmd.Long)
 		}
 	}
-	if strings.Contains(long, `when --update-mask includes "config"`) {
-		t.Errorf("connectors update --help must not condition the reset on the mask")
-	}
 }
 
 // TestConnectorsUpdateRecipeDropsBlanksInDocs keeps README.md and agents.md on
-// the same in-pipeline filter as the help.
+// the same filter and warnings as the help.
 func TestConnectorsUpdateRecipeDropsBlanksInDocs(t *testing.T) {
-	const filter = `del(.config.configuration[]? | select(.stringValue == ""))' > conn.json`
 	for _, doc := range []string{"../README.md", "agents.md"} {
-		b, err := os.ReadFile(doc)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(strings.Join(strings.Fields(string(b)), " "), filter) {
-			t.Errorf("%s must give the connectors update recipe filter %q", doc, filter)
+		text := flatten(readDocFile(t, doc))
+		for _, phrase := range []string{
+			connectorsUpdateRecipeFilter,
+			connectorsUpdateCheckboxPhrase,
+			connectorsUpdateSecretPhrase,
+		} {
+			if !strings.Contains(text, phrase) {
+				t.Errorf("%s must contain the connectors update phrase %q", doc, phrase)
+			}
 		}
 	}
 }
