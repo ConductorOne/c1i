@@ -1,8 +1,6 @@
 package cmd
 
 import (
-	"bytes"
-	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
@@ -11,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/ConductorOne/c1i/internal/client"
@@ -188,6 +187,12 @@ func TestLoginKeepsThePreviousClientTheEnvUses(t *testing.T) {
 // credential seed writes.
 func runRotate(t *testing.T, tenant *stubTenant, seed func(string), env ...string) (mutResult, string) {
 	t.Helper()
+	return runRotateTo(t, nil, tenant, seed, env...)
+}
+
+// runRotateTo is runRotate with stdout sent to out when it is non-nil.
+func runRotateTo(t *testing.T, out io.Writer, tenant *stubTenant, seed func(string), env ...string) (mutResult, string) {
+	t.Helper()
 	p0Clear(t)
 	for i := 0; i+1 < len(env); i += 2 {
 		t.Setenv(env[i], env[i+1])
@@ -216,7 +221,7 @@ func runRotate(t *testing.T, tenant *stubTenant, seed func(string), env ...strin
 	isTerminal = func() bool { return false }
 	t.Cleanup(func() { newCredentialClient, openBrowser, isTerminal = origCred, origOpen, origTTY })
 	t.Setenv("C1I_URL", srv.URL)
-	return runCLI(t, nil, nil, "auth", "rotate"), srv.URL
+	return runCLI(t, nil, out, "auth", "rotate"), srv.URL
 }
 
 func TestRotateRevokesThePreviousPersonalClient(t *testing.T) {
@@ -673,98 +678,81 @@ func TestLoginWarnsWhenAKeyringCredentialMayBeHidden(t *testing.T) {
 	}
 }
 
-// failAfterPhraseWriter is a bytes.Buffer that returns errStdoutFull once
-// phrase appears in a write's payload (and on every subsequent write).
-type failAfterPhraseWriter struct {
-	bytes.Buffer
-	phrase string
-	failed bool
+// stdoutFailures are the write failures every auth stdout check must survive:
+// a full disk and a reader that closed the pipe.
+var stdoutFailures = []error{errStdoutFull, syscall.EPIPE}
+
+// A failed prompt write creates no credential and fails the login.
+func TestLoginPromptWriteFailureCreatesNoCredential(t *testing.T) {
+	for _, werr := range stdoutFailures {
+		t.Run(werr.Error(), func(t *testing.T) {
+			freshContext(t)
+			tenant := &stubTenant{t: t}
+			r := runLoginTo(t, &failAfterWriter{err: werr}, tenant, loginScope{}, "", false, nil, "", false)
+			tenant.mu.Lock()
+			created := len(tenant.created)
+			tenant.mu.Unlock()
+			if created != 0 {
+				t.Errorf("%d credential(s) created, want 0", created)
+			}
+			if got := runExitCode(authLoginCmd, r.err); got != exitError {
+				t.Errorf("exit = %d (err %v), want %d", got, r.err, exitError)
+			}
+		})
+	}
 }
 
-func (w *failAfterPhraseWriter) Write(p []byte) (int, error) {
-	if w.failed || strings.Contains(string(p), w.phrase) {
-		w.failed = true
-		return 0, errStdoutFull
-	}
-	return w.Buffer.Write(p)
-}
-
-// runLoginTo runs browserLogin with stdout directed to the given writer.
-func runLoginTo(t *testing.T, tenant *stubTenant, scope loginScope, stdin string, seed func(string), expires string, keepPrevious bool, stdout io.Writer) loginRun {
-	t.Helper()
-	srv := httptest.NewServer(tenant)
-	t.Cleanup(srv.Close)
-	if seed != nil {
-		seed(srv.URL)
-	}
-	origCred, origOpen, origTTY := newCredentialClient, openBrowser, isTerminal
-	newCredentialClient = func(_ *cobra.Command, _, clientID, _ string) (*client.Client, error) {
-		id, _, _ := strings.Cut(clientID, "@")
-		if tenant.clientFails[id] {
-			return nil, errors.New("invalid client secret")
+// A failed write after the new credential is stored (the expiry line or the
+// revoke confirmation) still replaces the previous client and exits 1 with
+// applied: true.
+func TestLoginWriteFailureAfterStoreStillReplacesThePrevious(t *testing.T) {
+	for _, phrase := range []string{"expire", "Revoked the previous"} {
+		for _, werr := range stdoutFailures {
+			t.Run(phrase+"/"+werr.Error(), func(t *testing.T) {
+				freshContext(t)
+				tenant := &stubTenant{t: t, existing: map[string]string{"pc-old": "old-1@tenant/pcc"}}
+				out := &failAfterWriter{phrase: phrase, err: werr}
+				r := runLoginTo(t, out, tenant, loginScope{}, "", false, seedPrevious(t, "old-1@tenant/pcc", oldPersonal), "", false)
+				tenant.mu.Lock()
+				events := tenant.events
+				tenant.mu.Unlock()
+				if !hasEvent(events, "delete pc-old ") {
+					t.Errorf("events = %v, want the previous client revoked", events)
+				}
+				if got := storedFor(r.baseURL); got == "" || got == "old-1@tenant/pcc" {
+					t.Errorf("stored = %q, want the new credential", got)
+				}
+				if got := runExitCode(authLoginCmd, r.err); got != exitError {
+					t.Errorf("exit = %d (err %v), want %d", got, r.err, exitError)
+				}
+				var me *mutationError
+				if !errors.As(r.err, &me) || me.applied != appliedTrue {
+					t.Errorf("err = %T %v, want a mutationError with applied: true", r.err, r.err)
+				}
+			})
 		}
-		hc := &http.Client{Transport: credentialTransport{id: id, base: srv.Client().Transport}}
-		return client.NewForTesting(srv.URL, hc, client.WithMaxRetries(0)), nil
-	}
-	openBrowser = func(string) error { return nil }
-	isTerminal = func() bool { return false }
-	t.Cleanup(func() { newCredentialClient, openBrowser, isTerminal = origCred, origOpen, origTTY })
-	t.Cleanup(func() { _, _ = keychain.Delete(config.KeychainService(srv.URL)) })
-	restoreCmdWriters(t)
-	authLoginCmd.SetOut(stdout)
-	authLoginCmd.SetErr(io.Discard)
-	t.Cleanup(func() { authLoginCmd.SetOut(nil); authLoginCmd.SetErr(nil) })
-	authLoginCmd.SetContext(context.Background())
-	leftover, err := browserLogin(authLoginCmd, scannerOf(stdin), srv.URL, scope, expires, keepPrevious)
-	return loginRun{err: err, leftover: leftover, baseURL: srv.URL}
-}
-
-// TestLoginPromptWriteFailurePreventsCredentialCreation verifies that a write
-// failure on the device-flow prompt exits without creating a credential. The
-// user never saw the verification code, so nothing should be stored.
-//
-// Before the fix: _, _ = discarded the write error and the flow continued.
-// After the fix: wrapOutputErr is returned immediately.
-func TestLoginPromptWriteFailurePreventsCredentialCreation(t *testing.T) {
-	freshContext(t)
-	tenant := &stubTenant{t: t}
-	r := runLoginTo(t, tenant, loginScope{}, "", nil, "", false, failingWriter{})
-	tenant.mu.Lock()
-	created := len(tenant.created)
-	tenant.mu.Unlock()
-	if created != 0 {
-		t.Errorf("prompt write failure: %d credential(s) created, want 0 (the user never saw the verification code)", created)
-	}
-	if r.err == nil {
-		t.Error("prompt write failure: want non-nil error (write should not be silently dropped)")
 	}
 }
 
-// TestLoginConfirmationWriteFailureExitsNonZero verifies that a write failure
-// on the "Revoked the previous..." confirmation line exits non-zero with
-// applied:true so the caller knows to verify the previous client is gone.
-//
-// Before the fix: _, _ = dropped the write error and login exited 0, leaving
-// the user unaware that the previous credential had been revoked.
-// After the fix: mutationError{applied: appliedTrue} is returned, exits 1.
-func TestLoginConfirmationWriteFailureExitsNonZero(t *testing.T) {
-	freshContext(t)
-	tenant := &stubTenant{t: t, existing: map[string]string{"pc-old": "old-1@tenant/pcc"}}
-	out := &failAfterPhraseWriter{phrase: "Revoked the previous"}
-	r := runLoginTo(t, tenant, loginScope{}, "", seedPrevious(t, "old-1@tenant/pcc", oldPersonal), "", false, out)
-	// The previous client must still be revoked despite the write error.
-	tenant.mu.Lock()
-	events := tenant.events
-	tenant.mu.Unlock()
-	if !hasEvent(events, "delete pc-old ") {
-		t.Errorf("events = %v; the previous client should still be revoked", events)
-	}
-	// The write failure must surface as a non-zero exit with applied:true.
-	if r.err == nil || exitCode(r.err) == exitOK {
-		t.Errorf("confirmation write failure: got exit %d err %v; want non-zero exit", exitCode(r.err), r.err)
-	}
-	var me *mutationError
-	if !errors.As(r.err, &me) || me.applied != appliedTrue {
-		t.Errorf("want mutationError{applied: appliedTrue}, got %T: %v", r.err, r.err)
+// The same for rotate, run through the root so the exit is the real one.
+func TestRotateWriteFailureAfterStoreStillRevokesThePrevious(t *testing.T) {
+	for _, phrase := range []string{"expire", "Revoked the previous"} {
+		for _, werr := range stdoutFailures {
+			t.Run(phrase+"/"+werr.Error(), func(t *testing.T) {
+				tenant := &stubTenant{t: t, existing: map[string]string{"pc-old": "old-1@tenant/pcc"}}
+				out := &failAfterWriter{phrase: phrase, err: werr}
+				r, _ := runRotateTo(t, out, tenant, seedPrevious(t, "old-1@tenant/pcc", oldPersonal))
+				if !hasEvent(tenant.events, "delete pc-old ") {
+					t.Errorf("events = %v, want the previous client revoked", tenant.events)
+				}
+				if r.exit != exitError || !strings.Contains(r.stderr, "writing output") {
+					t.Errorf("exit = %d stderr = %q, want %d naming the failed write", r.exit, r.stderr, exitError)
+				}
+				var me *mutationError
+				if !errors.As(r.err, &me) || me.applied != appliedTrue {
+					t.Errorf("err = %T %v, want a mutationError with applied: true", r.err, r.err)
+				}
+			})
+		}
 	}
 }

@@ -820,7 +820,12 @@ branch on without parsing text:
 
 Exit `1` with `writing output:` means stdout failed (e.g. a full disk). On a
 mutation the message is `<METHOD> <path> succeeded but writing its response
-failed`: the change was applied, so verify before retrying a mutation.
+failed`: the change was applied, so verify before retrying a mutation. On Unix,
+a reader that closes stdout early (`head`, `jq`, a pager) is exit `0` with
+nothing on stderr for a read-only command; a command that changes state (any
+mutation, `auth login`, `auth rotate`, `auth logout`, `upgrade`) exits `1`
+instead. A mutation after its write, or `auth login`/`auth rotate` after
+storing the new credential, reports `applied: true` with `--error-format json`.
 
 `6` and `8` are both "something remote broke," but they call for different
 responses. `6` means C1 itself is failing, so retrying later is reasonable and

@@ -1299,15 +1299,33 @@ func TestAPIPaginateHeldFlushWriteErrorIsReturned(t *testing.T) {
 	}
 }
 
-// failAfterWriter accepts ok writes, then fails like a full disk.
-type failAfterWriter struct{ ok int }
+// failAfterWriter accepts ok writes (or, with phrase set, every write before
+// the first containing phrase), then fails every write with err, by default
+// like a full disk. Accepted bytes are kept.
+type failAfterWriter struct {
+	bytes.Buffer
+	ok     int
+	phrase string
+	err    error
+	failed bool
+}
 
 func (w *failAfterWriter) Write(p []byte) (int, error) {
-	if w.ok == 0 {
+	if !w.failed {
+		if w.phrase != "" {
+			w.failed = strings.Contains(string(p), w.phrase)
+		} else {
+			w.failed = w.ok == 0
+			w.ok--
+		}
+	}
+	if w.failed {
+		if w.err != nil {
+			return 0, w.err
+		}
 		return 0, errStdoutFull
 	}
-	w.ok--
-	return len(p), nil
+	return w.Buffer.Write(p)
 }
 
 // runAPIHeldPageThenFail runs `api --paginate` over a page, the same page

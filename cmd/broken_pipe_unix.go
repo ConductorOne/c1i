@@ -9,9 +9,8 @@ import (
 )
 
 func init() {
-	// Ignore SIGPIPE so writes to a closed pipe return EPIPE instead of killing
-	// the process. exitCode maps EPIPE write failures to exitOK for read-only
-	// commands; auth and mutation paths that check their writes exit non-zero.
+	// A write to a closed pipe returns EPIPE instead of killing the process;
+	// runExitCode decides which commands exit 0 on it.
 	signal.Ignore(syscall.SIGPIPE)
 }
 

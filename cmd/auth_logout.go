@@ -132,5 +132,6 @@ the stored credential.`,
 }
 
 func init() {
+	markChangesState(authLogoutCmd)
 	authCmd.AddCommand(authLogoutCmd)
 }

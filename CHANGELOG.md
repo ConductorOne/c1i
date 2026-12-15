@@ -6,15 +6,6 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-### Fixed
-
-- All commands now exit 0 instead of 141 (SIGPIPE) when a downstream reader
-  (such as `head`, `jq`, or a pager) closes the pipe before c1i finishes
-  writing. This affected every NDJSON list command and single-object output
-  commands such as `docs endpoint`. Mutation responses that fail to write still
-  exit 1 with `writing output:` on stderr so callers can distinguish a clean
-  early exit from an error.
-
 ### Added
 
 - Released binaries show an update notice after successful terminal commands
@@ -46,6 +37,20 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   from https://dist.conductorone.com/ConductorOne/c1i and replace the binary,
   or use the method in the README's Installation section. Updating now avoids
   this manual reinstall.
+
+### Fixed
+
+- On Unix, read-only commands now exit 0 with nothing on stderr instead of
+  dying with 141 (SIGPIPE) when a downstream reader (`head`, `jq`, a pager)
+  closes stdout early. A command that changes state (any mutation, `auth
+  login`, `auth rotate`, `auth logout`, `upgrade`) exits 1 instead. On Windows
+  a closed pipe still exits 1.
+- `auth login` and `auth rotate` stop before polling when the device-flow
+  prompt cannot be written, so no credential is created that the user never
+  saw a code for (exit 1). A write that fails after the new credential is
+  stored still revokes the previous personal client, then exits 1 with
+  `applied: true` under `--error-format json`; previously a failed write of
+  login's revoke confirmation was ignored and it exited 0.
 
 ## [0.13.0] - 2026-12-08
 

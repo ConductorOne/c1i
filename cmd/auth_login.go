@@ -150,6 +150,7 @@ func init() {
 	authLoginCmd.Flags().String("expires", defaultCredentialExpiry, "Lifetime of the browser-login credential (720h, 30d, or none); default 30 days")
 	authLoginCmd.Flags().Bool("no-expiry", false, "Create the browser-login credential without an expiry (not recommended)")
 	authLoginCmd.Flags().Bool("keep-previous", false, "Keep the previous personal client c1i created instead of revoking it after a browser login")
+	markChangesState(authLoginCmd)
 	authCmd.AddCommand(authLoginCmd)
 }
 
@@ -257,17 +258,18 @@ func browserLogin(cmd *cobra.Command, in *lineReader, baseURL string, scope logi
 	}
 	keyringOnly := havePreviousIdentity && previousIdentity.backend == keychain.BackendKeyring && !previousIdentity.unreadable
 	leftover, grant, err := loginWithBrowser(cmd, in, baseURL, scope, expires, keyringOnly)
-	if err == nil && havePreviousIdentity && previousIdentity.clientSecret != "" {
+	// A grant with an error means the credential is stored but reporting it
+	// failed; the previous client is still replaced.
+	stored := err == nil || grant.deviceToken != ""
+	if stored && havePreviousIdentity && previousIdentity.clientSecret != "" {
 		client.ClearCachedTokenFor(baseURL, previousIdentity.clientID, previousIdentity.clientSecret)
 	}
 	switch {
 	case previous == "":
-	case err == nil:
+	case stored:
 		revokeLeftover, revokeOutErr := replacePrevious(cmd, baseURL, grant, previousIdentity, havePreviousIdentity, previous, keepPrevious)
 		leftover = errors.Join(leftover, revokeLeftover)
-		if revokeOutErr != nil {
-			return leftover, revokeOutErr
-		}
+		err = errors.Join(err, revokeOutErr)
 	case storedClientID(baseURL) == "":
 		// The store failed after the previous credential became unreachable.
 		err = fmt.Errorf("%w; your previous credential (client id %s) is no longer stored here but is still active in C1.ai", err, printable(previous))
@@ -331,9 +333,7 @@ func loginWithBrowser(cmd *cobra.Command, in *lineReader, baseURL string, scope 
 		return nil, browserGrant{}, err
 	}
 
-	// Check the prompt writes before opening the browser or polling: the user
-	// must see the code to verify before anything is created. A closed pipe
-	// here means nothing was stored, so exit 0 is safe.
+	// The user must see the code before anything is created.
 	if _, err := fmt.Fprintf(out, "Opening browser to authenticate...\n\nIf your browser does not open, visit:\n  %s\n\nVerify this code matches: %s\n\n", escapeControl(code.VerificationURI), escapeControl(code.UserCode)); err != nil {
 		return nil, browserGrant{}, wrapOutputErr(err)
 	}
@@ -381,10 +381,11 @@ func loginWithBrowser(cmd *cobra.Command, in *lineReader, baseURL string, scope 
 		return leftover, browserGrant{}, err
 	}
 	reportScope(cmd, creds.ScopedRoles, named)
+	grant = browserGrant{deviceToken: deviceToken}
 	if err := reportCredentialExpiry(cmd, creds, expires); err != nil {
-		return leftover, browserGrant{}, err
+		return leftover, grant, &mutationError{err: fmt.Errorf("the new credential was stored but %w", err), applied: appliedTrue}
 	}
-	return leftover, browserGrant{deviceToken: deviceToken}, nil
+	return leftover, grant, nil
 }
 
 // reportCredentialExpiry makes the issued credential's lifetime visible at the

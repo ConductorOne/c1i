@@ -608,6 +608,13 @@ func runLoginWithExpiry(t *testing.T, tenant *stubTenant, scope loginScope, stdi
 
 func runLoginOpts(t *testing.T, tenant *stubTenant, scope loginScope, stdin string, tty bool, seed func(baseURL string), expires string, keepPrevious bool) loginRun {
 	t.Helper()
+	return runLoginTo(t, nil, tenant, scope, stdin, tty, seed, expires, keepPrevious)
+}
+
+// runLoginTo is runLoginOpts with stdout sent to stdout when it is non-nil;
+// then loginRun.out is empty.
+func runLoginTo(t *testing.T, stdout io.Writer, tenant *stubTenant, scope loginScope, stdin string, tty bool, seed func(baseURL string), expires string, keepPrevious bool) loginRun {
+	t.Helper()
 	srv := httptest.NewServer(tenant)
 	t.Cleanup(srv.Close)
 	if seed != nil {
@@ -629,8 +636,11 @@ func runLoginOpts(t *testing.T, tenant *stubTenant, scope loginScope, stdin stri
 	t.Cleanup(func() { _, _ = keychain.Delete(config.KeychainService(srv.URL)) })
 
 	var out, errOut bytes.Buffer
+	if stdout == nil {
+		stdout = &out
+	}
 	restoreCmdWriters(t)
-	authLoginCmd.SetOut(&out)
+	authLoginCmd.SetOut(stdout)
 	authLoginCmd.SetErr(&errOut)
 	t.Cleanup(func() { authLoginCmd.SetOut(nil); authLoginCmd.SetErr(nil) })
 	if authLoginCmd.Context() == nil {

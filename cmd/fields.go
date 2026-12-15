@@ -487,15 +487,15 @@ func (e *emitter) write(v any) error {
 }
 
 // brokenPipeError marks a write that failed because the reader closed the
-// pipe before c1i finished (EPIPE on Unix with SIGPIPE ignored). Read-only
-// commands return this and exit 0; mutation confirmation writes must not.
+// pipe before c1i finished (EPIPE on Unix with SIGPIPE ignored). It exits 0
+// only alone and on a command that changes no state (runExitCode).
 type brokenPipeError struct{ err error }
 
 func (e *brokenPipeError) Error() string { return e.err.Error() }
 func (e *brokenPipeError) Unwrap() error { return e.err }
 
-// wrapOutputErr wraps a failed stdout write (ENOSPC, EIO, EPIPE, ...). Most
-// write errors exit 1; EPIPE exits 0 for read-only commands (see exitCode).
+// wrapOutputErr wraps a failed stdout write (ENOSPC, EIO, EPIPE, ...). It
+// exits 1, except a closed pipe on a read-only command (runExitCode).
 func wrapOutputErr(err error) error {
 	if err == nil {
 		return nil

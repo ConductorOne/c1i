@@ -38,6 +38,21 @@ func isMutating(c *cobra.Command) bool {
 	return c != nil && c.Annotations[mutatingAnnotation] == "true"
 }
 
+const changesStateAnnotation = "c1i/changes-state"
+
+// markChangesState tags a command that changes state outside the mutation
+// helpers (credentials, the installed binary), so a closed stdout exits 1.
+func markChangesState(c *cobra.Command) {
+	if c.Annotations == nil {
+		c.Annotations = map[string]string{}
+	}
+	c.Annotations[changesStateAnnotation] = "true"
+}
+
+func changesState(c *cobra.Command) bool {
+	return isMutating(c) || (c != nil && c.Annotations[changesStateAnnotation] == "true")
+}
+
 // unwrapRule is how a response becomes the printed document; the zero value is
 // byID("id"). It must match the family's read.
 type unwrapRule struct {
