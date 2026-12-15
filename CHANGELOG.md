@@ -6,6 +6,15 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- All commands now exit 0 instead of 141 (SIGPIPE) when a downstream reader
+  (such as `head`, `jq`, or a pager) closes the pipe before c1i finishes
+  writing. This affected every NDJSON list command and single-object output
+  commands such as `docs endpoint`. Mutation responses that fail to write still
+  exit 1 with `writing output:` on stderr so callers can distinguish a clean
+  early exit from an error.
+
 ### Added
 
 - Released binaries show an update notice after successful terminal commands

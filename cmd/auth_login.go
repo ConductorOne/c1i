@@ -263,8 +263,11 @@ func browserLogin(cmd *cobra.Command, in *lineReader, baseURL string, scope logi
 	switch {
 	case previous == "":
 	case err == nil:
-		revokeLeftover := replacePrevious(cmd, baseURL, grant, previousIdentity, havePreviousIdentity, previous, keepPrevious)
+		revokeLeftover, revokeOutErr := replacePrevious(cmd, baseURL, grant, previousIdentity, havePreviousIdentity, previous, keepPrevious)
 		leftover = errors.Join(leftover, revokeLeftover)
+		if revokeOutErr != nil {
+			return leftover, revokeOutErr
+		}
 	case storedClientID(baseURL) == "":
 		// The store failed after the previous credential became unreachable.
 		err = fmt.Errorf("%w; your previous credential (client id %s) is no longer stored here but is still active in C1.ai", err, printable(previous))
@@ -275,31 +278,39 @@ func browserLogin(cmd *cobra.Command, in *lineReader, baseURL string, scope logi
 // replacePrevious revokes the c1i-managed personal client a browser login
 // replaced. Anything else (provided, legacy, --keep-previous, or the client
 // C1I_CLIENT_ID uses) stays active with a note, and a failed revoke only warns:
-// the new login already succeeded.
-func replacePrevious(cmd *cobra.Command, baseURL string, grant browserGrant, prev storedIdentity, havePrev bool, previousID string, keep bool) (leftover error) {
+// the new login already succeeded. outErr is non-nil when the confirmation
+// write failed after the revoke; callers must surface it (applied state).
+func replacePrevious(cmd *cobra.Command, baseURL string, grant browserGrant, prev storedIdentity, havePrev bool, previousID string, keep bool) (leftover, outErr error) {
 	out := cmd.OutOrStdout()
 	if keep || rotateSkipReason(prev, havePrev) != "" || prev.clientID == storedClientID(baseURL) {
 		_, _ = fmt.Fprintf(out, "Your previous credential (client id %s) is still active in C1.ai.\n", printable(previousID))
-		return nil
+		return nil, nil
 	}
 	if uses, err := envUsesPrevious(cmd, prev); uses {
-		return err
+		return err, nil
 	}
 	outcome, leftover, err := revokePreviousClient(cmd, baseURL, grant.deviceToken, prev)
 	if err != nil {
 		notice(cmd, noticeInfo, fmt.Sprintf("Warning: the previous credential (client id %s, personal client %s) was not revoked (%v); delete it under personal clients in C1.ai", printable(prev.clientID), printable(prev.meta.ID), err), nil)
-		return leftover
+		return leftover, nil
 	}
 	switch outcome {
 	case previousAlreadyRevoked:
 		_ = notePreviousAlreadyRevoked(cmd, prev)
-		return leftover
+		return leftover, nil
 	case previousNotVisible:
 		notice(cmd, noticeInfo, "Warning: "+previousNotVisibleText(prev), nil)
-		return leftover
+		return leftover, nil
 	}
-	_, _ = fmt.Fprintf(out, "Revoked the previous C1 personal client %s.\n", printable(prev.meta.ID))
-	return leftover
+	if _, werr := fmt.Fprintf(out, "Revoked the previous C1 personal client %s.\n", printable(prev.meta.ID)); werr != nil {
+		// The revoke succeeded but the confirmation write failed. Exit non-zero
+		// so the caller knows to verify the previous client is no longer active.
+		return leftover, &mutationError{
+			err:     fmt.Errorf("the previous credential was revoked but %w", wrapOutputErr(werr)),
+			applied: appliedTrue,
+		}
+	}
+	return leftover, nil
 }
 
 // browserGrant is what a successful browser login leaves for revoking the
@@ -320,13 +331,16 @@ func loginWithBrowser(cmd *cobra.Command, in *lineReader, baseURL string, scope 
 		return nil, browserGrant{}, err
 	}
 
-	_, _ = fmt.Fprintf(out, "Opening browser to authenticate...\n\n")
-	_, _ = fmt.Fprintf(out, "If your browser does not open, visit:\n  %s\n\n", escapeControl(code.VerificationURI))
-	_, _ = fmt.Fprintf(out, "Verify this code matches: %s\n\n", escapeControl(code.UserCode))
-
+	// Check the prompt writes before opening the browser or polling: the user
+	// must see the code to verify before anything is created. A closed pipe
+	// here means nothing was stored, so exit 0 is safe.
+	if _, err := fmt.Fprintf(out, "Opening browser to authenticate...\n\nIf your browser does not open, visit:\n  %s\n\nVerify this code matches: %s\n\n", escapeControl(code.VerificationURI), escapeControl(code.UserCode)); err != nil {
+		return nil, browserGrant{}, wrapOutputErr(err)
+	}
 	_ = openBrowser(code.VerificationURI)
-
-	_, _ = fmt.Fprintf(out, "Waiting for approval...\n")
+	if _, err := fmt.Fprintf(out, "Waiting for approval...\n"); err != nil {
+		return nil, browserGrant{}, wrapOutputErr(err)
+	}
 
 	deviceToken, err := login.PollForToken(ctx, baseURL, code, opts...)
 	if err != nil {

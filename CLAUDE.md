@@ -445,6 +445,11 @@ tracked root file outside its allowlist. Stage explicit paths rather than `-A`.
   | `7` | tool-execution error (`mcp gateway call` result has `isError: true`) |
   | `8` | a system beyond C1 or the protocol layer failed (an unreachable gateway, an upstream connector failure, an EXTERNAL MCP server `test-connection` reports unreachable, or a protocol-level JSON-RPC error) |
 
+`brokenPipeError` marks a stdout write that failed because the downstream
+reader closed the pipe before c1i finished writing (EPIPE on Unix with SIGPIPE
+ignored). Read-only commands that return this exit 0; a mutation confirmation
+write that returns this is wrapped in `mutationError{applied: appliedTrue}` to
+exit 1 instead, since the change already reached the server.
 `stepUpRequiredError` marks a plain approval C1 refused because the step
 requires step-up; it exits 1 and names the task URL plus the retry flag.
 `logoutRevokeError` marks a logout whose revoke failed, so nothing was removed;

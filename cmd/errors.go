@@ -185,8 +185,14 @@ func Run() int {
 	if err == nil {
 		return exitOK
 	}
+	ec := exitCode(err)
+	if ec == exitOK {
+		// A broken pipe (reader closed early) on a read-only command is a normal
+		// early exit: suppress the error message and exit 0 quietly.
+		return exitOK
+	}
 	writeError(os.Stderr, err, viper.GetString("error_format"), ran)
-	return exitCode(err)
+	return ec
 }
 
 // attachSubcommandGuards walks the whole command tree once (at Run()) and
@@ -286,6 +292,16 @@ func exitCode(err error) int {
 	var me *mutationError
 	if errors.As(err, &me) && me.exit != 0 {
 		return me.exit
+	}
+	// A read-only command whose write failed because the reader closed the pipe
+	// early exits 0 — the caller got what it needed. Mutation confirmations
+	// wrapping brokenPipeError still exit non-zero (mutationError in the chain
+	// blocks this path, and falls through to exitError).
+	var bpe *brokenPipeError
+	if errors.As(err, &bpe) {
+		if !errors.As(err, &me) {
+			return exitOK
+		}
 	}
 	var stepUp *stepUpRequiredError
 	if errors.As(err, &stepUp) {

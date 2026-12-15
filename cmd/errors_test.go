@@ -113,6 +113,13 @@ func TestExitCode(t *testing.T) {
 		{"cobra required flag", errors.New(`required flag(s) "app-id" not set`), exitUsage},
 		{"cobra arg count", errors.New("accepts 1 arg(s), received 2"), exitUsage},
 		{"cobra unknown flag", errors.New("unknown flag: --nope"), exitUsage},
+		// A broken pipe (reader closed before c1i finished writing) is a normal
+		// early exit for read-only commands.
+		{"broken pipe read-only", &brokenPipeError{errors.New("x")}, exitOK},
+		{"broken pipe wrapped", fmt.Errorf("list failed: %w", &brokenPipeError{errors.New("x")}), exitOK},
+		// A mutation confirmation write that fails must still exit non-zero:
+		// the previous credential was revoked but the user couldn't be told.
+		{"broken pipe in mutation", &mutationError{err: &brokenPipeError{errors.New("x")}, applied: appliedTrue}, exitError},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
