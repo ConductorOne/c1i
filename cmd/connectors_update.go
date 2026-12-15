@@ -118,7 +118,8 @@ func checkConnectorConfigEmptySecrets(cmd *cobra.Command, connector map[string]a
 }
 
 // connectorConfigValueEmpty reports whether an EnvValue carries no value: the
-// server reads an unset oneof as stringValue "", which deletes a secret.
+// server reads an unset oneof as stringValue "", which deletes a secret string
+// field.
 func connectorConfigValueEmpty(raw any) (bool, error) {
 	if raw == nil {
 		return true, nil

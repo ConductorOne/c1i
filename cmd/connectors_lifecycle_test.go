@@ -273,24 +273,32 @@ func TestConnectorsUpdateConfigSecretGuard(t *testing.T) {
 		},
 		{
 			name:     "keyValues value passes",
-			body:     `{"catalogId":"cat1","config":{"@type":"t","configuration":{"headers":{"keyValues":{"values":[{"key":"k","value":"v"}]}}}}}`,
+			body:     `{"catalogId":"cat1","config":{"@type":"t","configuration":{"headers":{"keyValues":{"items":[{"key":"k","value":"v"}]}}}}}`,
 			mask:     "config",
 			wantExit: 0,
-			wantSent: map[string]any{"headers": map[string]any{"keyValues": map[string]any{"values": []any{map[string]any{"key": "k", "value": "v"}}}}},
+			wantSent: map[string]any{"headers": map[string]any{"keyValues": map[string]any{"items": []any{map[string]any{"key": "k", "value": "v"}}}}},
 		},
 		{
 			name:     "snake_case string_map value passes",
-			body:     `{"catalogId":"cat1","config":{"@type":"t","configuration":{"labels":{"string_map":{"a":"b"}}}}}`,
+			body:     `{"catalogId":"cat1","config":{"@type":"t","configuration":{"labels":{"string_map":{"items":{"a":"b"}}}}}}`,
 			mask:     "config",
 			wantExit: 0,
-			wantSent: map[string]any{"labels": map[string]any{"string_map": map[string]any{"a": "b"}}},
+			wantSent: map[string]any{"labels": map[string]any{"string_map": map[string]any{"items": map[string]any{"a": "b"}}}},
 		},
 		{
 			name:     "intValue zero passes",
-			body:     `{"catalogId":"cat1","config":{"@type":"t","configuration":{"port":{"intValue":"0"}}}}`,
+			body:     `{"catalogId":"cat1","config":{"@type":"t","configuration":{"port":{"intValue":{"value":"0"}}}}}`,
 			mask:     "config",
 			wantExit: 0,
-			wantSent: map[string]any{"port": map[string]any{"intValue": "0"}},
+			wantSent: map[string]any{"port": map[string]any{"intValue": map[string]any{"value": "0"}}},
+		},
+		{
+			// protojson omits a zero int64, so get returns a stored 0 this way.
+			name:     "intValue zero as read back passes",
+			body:     `{"catalogId":"cat1","config":{"@type":"t","configuration":{"port":{"intValue":{}}}}}`,
+			mask:     "config",
+			wantExit: 0,
+			wantSent: map[string]any{"port": map[string]any{"intValue": map[string]any{}}},
 		},
 		{
 			name:     "non-empty string value passes",
@@ -309,6 +317,12 @@ func TestConnectorsUpdateConfigSecretGuard(t *testing.T) {
 		{
 			name:     "no configuration key",
 			body:     `{"catalogId":"cat1","config":{"@type":"t"}}`,
+			mask:     "config",
+			wantExit: 0,
+		},
+		{
+			name:     "null config",
+			body:     `{"catalogId":"cat1","config":null}`,
 			mask:     "config",
 			wantExit: 0,
 		},
@@ -346,11 +360,14 @@ func TestConnectorsUpdateConfigSecretGuard(t *testing.T) {
 					t.Errorf("err %v, want it to mention %q", r.err, want)
 				}
 			}
-			if tc.wantSent == nil {
+			if tc.wantExit != 0 {
 				return
 			}
 			if len(reqs) != 1 || reqs[0].method != http.MethodPost {
 				t.Fatalf("requests %+v, want one POST", reqs)
+			}
+			if tc.wantSent == nil {
+				return
 			}
 			var sent struct {
 				Connector struct {
