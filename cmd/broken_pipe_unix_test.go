@@ -5,6 +5,7 @@ package cmd
 import (
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -85,6 +86,46 @@ func TestListIntoAClosedPipeExitsQuietly(t *testing.T) {
 	if requests != 1 {
 		t.Errorf("made %d requests, want 1: no page after the failed write", requests)
 	}
+}
+
+// cobra's completion scripts return the raw EPIPE; Run routes it through
+// wrapOutputErr so a closed pipe exits 0 like any other read.
+func TestCompletionIntoAClosedPipeExitsQuietly(t *testing.T) {
+	for _, shell := range []string{"bash", "zsh", "fish", "powershell"} {
+		out := &failAfterWriter{err: syscall.EPIPE}
+		withCompletionWriter(t, out)
+		r := runCLI(t, nil, out, "completion", shell)
+		if r.exit != exitOK || r.stderr != "" {
+			t.Errorf("completion %s: exit = %d stderr = %q (err %v), want 0 and nothing on stderr", shell, r.exit, r.stderr, r.err)
+		}
+	}
+}
+
+// withCompletionWriter rebuilds the completion command writing to out: cobra
+// binds the writer when it creates the command, not when it runs.
+func withCompletionWriter(t *testing.T, out io.Writer) {
+	t.Helper()
+	var prev *cobra.Command
+	for _, c := range rootCmd.Commands() {
+		if c.Name() == "completion" {
+			prev = c
+			rootCmd.RemoveCommand(c)
+		}
+	}
+	rootCmd.SetOut(out)
+	rootCmd.InitDefaultCompletionCmd()
+	rootCmd.SetOut(nil)
+	wrapCompletionOutput(rootCmd)
+	t.Cleanup(func() {
+		for _, c := range rootCmd.Commands() {
+			if c.Name() == "completion" {
+				rootCmd.RemoveCommand(c)
+			}
+		}
+		if prev != nil {
+			rootCmd.AddCommand(prev)
+		}
+	})
 }
 
 // The closed-pipe rule is per command: a mutation's --dry-run preview still

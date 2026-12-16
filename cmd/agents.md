@@ -467,8 +467,8 @@ some ids; its summary's `notAttempted` lists the ids never sent. On Unix, a
 reader that closes stdout early (`head`, `jq`) is exit 0 with nothing on
 stderr for a read-only command; a command that changes state (any mutation,
 `auth login`, `auth rotate`, `auth logout`, `upgrade`) exits 1 instead. The
-rule is per command, so these exit 1 in every mode, `--dry-run` and `upgrade
---check` included. A write that fails after the change (a mutation's request, `auth login`/`auth
+rule is per command, so a mutation's or `upgrade`'s `--dry-run`, and `upgrade
+--check`, also exit 1. A write that fails after the change (a mutation's request, `auth login`/`auth
 rotate` storing the new credential, `auth logout` removing or revoking it,
 `upgrade` replacing the binary) reports `applied: true` with
 `--error-format json`.

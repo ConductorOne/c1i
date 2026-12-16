@@ -171,6 +171,7 @@ func Run() int {
 	rootCmd.InitDefaultCompletionCmd()
 	rootCmd.InitDefaultHelpCmd()
 	attachSubcommandGuards(rootCmd)
+	wrapCompletionOutput(rootCmd)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -243,6 +244,34 @@ func attachSubcommandGuards(c *cobra.Command) {
 	// not remove this stamp; it's what makes leaving Args unset elsewhere safe.
 	if wasRunnable && c.Args == nil {
 		c.Args = cobra.NoArgs
+	}
+}
+
+// completionOutputWrapped marks a completion subcommand whose RunE already
+// goes through wrapOutputErr, so a repeat call does not wrap it twice.
+const completionOutputWrapped = "c1i/completion-output-wrapped"
+
+// wrapCompletionOutput routes the completion scripts' write errors through
+// wrapOutputErr: cobra returns the raw EPIPE, which would otherwise exit 1 on
+// a closed pipe instead of 0 like every other read-only command.
+func wrapCompletionOutput(root *cobra.Command) {
+	for _, c := range root.Commands() {
+		if c.Name() != "completion" {
+			continue
+		}
+		for _, sub := range c.Commands() {
+			if sub.RunE == nil || sub.Annotations[completionOutputWrapped] != "" {
+				continue
+			}
+			runE := sub.RunE
+			sub.RunE = func(cmd *cobra.Command, args []string) error {
+				return wrapOutputErr(runE(cmd, args))
+			}
+			if sub.Annotations == nil {
+				sub.Annotations = map[string]string{}
+			}
+			sub.Annotations[completionOutputWrapped] = "true"
+		}
 	}
 }
 

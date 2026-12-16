@@ -702,6 +702,37 @@ func TestLoginPromptWriteFailureCreatesNoCredential(t *testing.T) {
 	}
 }
 
+// The same for rotate, with and without an env credential (whose note rotate
+// writes before the prompt): the previous credential stays stored.
+func TestRotatePromptWriteFailureCreatesNoCredential(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		env  []string
+	}{
+		{"no-env", nil},
+		{"env-set", []string{"C1I_CLIENT_ID", "old-1@tenant/pcc", "C1I_CLIENT_SECRET", "old-sec"}},
+	} {
+		for _, werr := range stdoutFailures {
+			t.Run(tc.name+"/"+werr.Error(), func(t *testing.T) {
+				tenant := &stubTenant{t: t, existing: map[string]string{"pc-old": "old-1@tenant/pcc"}}
+				r, baseURL := runRotateTo(t, &failAfterWriter{err: werr}, tenant, seedPrevious(t, "old-1@tenant/pcc", oldPersonal), tc.env...)
+				tenant.mu.Lock()
+				created := len(tenant.created)
+				tenant.mu.Unlock()
+				if created != 0 {
+					t.Errorf("%d credential(s) created, want 0", created)
+				}
+				if r.exit != exitError {
+					t.Errorf("exit = %d (err %v), want %d", r.exit, r.err, exitError)
+				}
+				if got := storedFor(baseURL); got != "old-1@tenant/pcc" {
+					t.Errorf("stored = %q, want the previous credential kept", got)
+				}
+			})
+		}
+	}
+}
+
 // A failed write after the new credential is stored (the expiry line or the
 // revoke confirmation) still replaces the previous client and exits 1 with
 // applied: true.

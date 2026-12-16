@@ -43,9 +43,9 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On Unix, read-only commands now exit 0 with nothing on stderr instead of
   dying with 141 (SIGPIPE) when a downstream reader (`head`, `jq`, a pager)
   closes stdout early. A command that changes state (any mutation, `auth
-  login`, `auth rotate`, `auth logout`, `upgrade`) exits 1 instead, in every
-  mode, `--dry-run` and `upgrade --check` included. On Windows
-  a closed pipe still exits 1.
+  login`, `auth rotate`, `auth logout`, `upgrade`) exits 1 instead. The rule
+  is per command, so a mutation's or `upgrade`'s `--dry-run`, and `upgrade
+  --check`, also exit 1. On Windows a closed pipe still exits 1.
 - `auth login` and `auth rotate` stop before polling when the device-flow
   prompt cannot be written, so no credential is created that the user never
   saw a code for (exit 1). A write that fails after the new credential is
