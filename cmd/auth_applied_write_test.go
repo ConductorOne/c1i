@@ -3,9 +3,12 @@ package cmd
 import (
 	"bytes"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/ConductorOne/c1i/internal/config"
 	"github.com/ConductorOne/c1i/internal/keychain"
 )
 
@@ -57,14 +60,15 @@ func TestLoginEveryWriteAfterStoreIsApplied(t *testing.T) {
 	}
 }
 
-// The writes after browserLogin returns: the env-credential note and the
-// save-URL prompt.
+// A credential login's writes after its store: the stored confirmation, the
+// env-credential note and the save-URL prompt.
 func TestLoginTrailingWritesAfterStoreAreApplied(t *testing.T) {
 	for _, tc := range []struct {
 		phrase string
 		env    bool
 		tty    bool
 	}{
+		{phrase: "Credentials verified"},
 		{phrase: "take precedence", env: true},
 		{phrase: "as default URL", tty: true},
 	} {
@@ -156,6 +160,56 @@ func TestLogoutWriteAfterRemovalIsApplied(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A write failing after a partial revoke keeps the revoke failure: its exit
+// code and the client still active.
+func TestLogoutWriteAfterPartialRevokeKeepsTheRevokeError(t *testing.T) {
+	for _, werr := range stdoutFailures {
+		t.Run(werr.Error(), func(t *testing.T) {
+			p0Clear(t)
+			t.Setenv("C1I_URL", p0TestBase)
+			t.Setenv("C1I_MAX_RETRIES", "0")
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.Method == http.MethodDelete && strings.HasSuffix(r.URL.Path, "/pc-2"):
+					w.WriteHeader(http.StatusInternalServerError)
+					_, _ = w.Write([]byte(`{}`))
+				case r.Method == http.MethodDelete:
+					_, _ = w.Write([]byte(`{}`))
+				case strings.HasSuffix(r.URL.Path, "/pc-2"):
+					_, _ = w.Write([]byte(`{"client":{"id":"pc-2","clientId":"cid2","deletedAt":null}}`))
+				default:
+					_, _ = w.Write([]byte(livePC1))
+				}
+			}))
+			t.Cleanup(srv.Close)
+			stubCredentialClient(t, srv)
+			p0Store(t, "cid", "secret", &keychain.Meta{ClientID: "cid", ID: "pc-1", Kind: keychain.MetaKindPersonalClient})
+			alias := config.KeychainServices(p0TestBase)[1]
+			backend, err := keychain.Store(alias, "cid2", "secret2")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := keychain.StoreMeta(alias, keychain.Meta{ClientID: "cid2", ID: "pc-2", Kind: keychain.MetaKindPersonalClient, Backend: string(backend)}); err != nil {
+				t.Fatal(err)
+			}
+
+			out := &failAfterWriter{phrase: "Revoked the C1 personal client", err: werr}
+			r := runCLI(t, nil, out, "--error-format", "json", "auth", "logout")
+			if r.exit != exitServer {
+				t.Errorf("exit = %d (err %v), want %d", r.exit, r.err, exitServer)
+			}
+			requireApplied(t, r.err)
+			var lre *logoutRevokeError
+			if !errors.As(r.err, &lre) || len(lre.ids) != 1 || lre.ids[0] != "pc-2" {
+				t.Errorf("err = %v, want the revoke failure naming pc-2", r.err)
+			}
+			if !strings.Contains(r.stderr, "pc-2") || !strings.Contains(r.stderr, `"applied":true`) {
+				t.Errorf("stderr = %q, want pc-2 named and applied: true", r.stderr)
+			}
+		})
 	}
 }
 

@@ -86,3 +86,15 @@ func TestListIntoAClosedPipeExitsQuietly(t *testing.T) {
 		t.Errorf("made %d requests, want 1: no page after the failed write", requests)
 	}
 }
+
+// The closed-pipe rule is per command: a mutation's --dry-run preview still
+// exits 1.
+func TestDryRunIntoAClosedPipeExitsOne(t *testing.T) {
+	t.Setenv("C1I_URL", "https://example.invalid")
+	out := &failAfterWriter{err: syscall.EPIPE}
+	r := runCLI(t, nil, out, "--dry-run", "service-principals", "create", "--display-name", "a")
+	var bpe *brokenPipeError
+	if !errors.As(r.err, &bpe) || r.exit != exitError {
+		t.Errorf("exit = %d (err %v), want %d from a closed pipe", r.exit, r.err, exitError)
+	}
+}

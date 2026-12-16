@@ -100,7 +100,7 @@ revoke leaves it active and exits non-zero.
 				return leftover
 			}
 			if _, err := fmt.Fprintln(cmd.OutOrStdout(), "No previous credential was stored; nothing to revoke."); err != nil {
-				return joinLeftover(appliedAfter(newCredentialStored, wrapOutputErr(err)), leftover)
+				return joinLeftover(appliedAfter(loginStored, wrapOutputErr(err)), leftover)
 			}
 			return leftover
 		}
@@ -110,7 +110,7 @@ revoke leaves it active and exits non-zero.
 		}
 
 		if uses, err := envUsesPrevious(cmd, previous); uses {
-			return joinLeftover(appliedAfter(newCredentialStored, err), leftover)
+			return joinLeftover(appliedAfter(loginStored, err), leftover)
 		}
 
 		outcome, revokeLeftover, revokeErr := revokePreviousClient(cmd, baseURL, grant.deviceToken, previous)
@@ -122,13 +122,13 @@ revoke leaves it active and exits non-zero.
 		}
 		switch outcome {
 		case previousAlreadyRevoked:
-			return joinLeftover(appliedAfter(newCredentialStored, notePreviousAlreadyRevoked(cmd, previous)), leftover)
+			return joinLeftover(appliedAfter(loginStored, notePreviousAlreadyRevoked(cmd, previous)), leftover)
 		case previousNotVisible:
 			// The old client may still be live, so the rotation is not done.
 			return joinLeftover(fmt.Errorf("the new credential is stored, but %s", previousNotVisibleText(previous)), leftover)
 		}
 		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Revoked the previous C1 personal client %s.\n", printable(previous.meta.ID)); err != nil {
-			return joinLeftover(&mutationError{err: fmt.Errorf("the previous credential was revoked but %w", wrapOutputErr(err)), applied: appliedTrue}, leftover)
+			return joinLeftover(appliedAfter(previousClientRevoked, wrapOutputErr(err)), leftover)
 		}
 		return leftover
 	},

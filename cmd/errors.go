@@ -464,7 +464,8 @@ func isCobraUsageError(err error) bool {
 // ({error, and for API errors status/method/path/body}); otherwise the familiar
 // "Error: <msg>" text line. ran is the command that ran: a mutating one's
 // errors carry `applied`, false unless the helper's error says otherwise; any
-// other command's carry it only from a mutationError (auth after a store).
+// other command's carry it only from a mutationError (a write after an auth or
+// upgrade change).
 func writeError(w io.Writer, err error, format string, ran *cobra.Command) {
 	if f, _ := errorFormatFlag.parse(format); f == "json" {
 		obj := errorObject(err)

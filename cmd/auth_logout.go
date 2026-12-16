@@ -68,12 +68,13 @@ the stored credential.`,
 		if revoke.err != nil {
 			// Keep the credential and its metadata so a rerun can still
 			// revoke it.
+			revokeErr := &logoutRevokeError{ids: revoke.failed, selfDeleteDenied: revoke.selfDeleteDenied, err: revoke.err}
 			for _, id := range revoke.revoked {
 				if _, err := fmt.Fprintf(out, "Revoked the C1 personal client %s.\n", printable(id)); err != nil {
-					return appliedAfter("logout revoked a personal client", wrapOutputErr(err))
+					return errors.Join(appliedAfter("logout revoked a personal client", wrapOutputErr(err)), revokeErr)
 				}
 			}
-			return &logoutRevokeError{ids: revoke.failed, selfDeleteDenied: revoke.selfDeleteDenied, err: revoke.err}
+			return revokeErr
 		}
 		for _, identity := range identities {
 			client.ClearCachedTokenFor(baseURL, identity.clientID, identity.clientSecret)

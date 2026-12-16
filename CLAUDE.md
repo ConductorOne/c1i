@@ -451,7 +451,8 @@ ignored). It exits 0, silently, only when it is the whole error and the
 command changes no state (`runExitCode`); joined with any other failure, that
 failure's code wins. A command that changes state outside the mutation helpers
 calls `markChangesState` in its `init` (auth login/rotate/logout, `upgrade`),
-so its closed pipe exits 1; a write after its change wraps the failure with
+so its closed pipe exits 1 in every mode (`--dry-run`, `upgrade --check`); a
+write after its change wraps the failure with
 `appliedAfter` (`mutationError{applied: appliedTrue}`).
 `stepUpRequiredError` marks a plain approval C1 refused because the step
 requires step-up; it exits 1 and names the task URL plus the retry flag.

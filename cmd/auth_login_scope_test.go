@@ -151,7 +151,9 @@ func TestPromptsReturnOnCancel(t *testing.T) {
 	}
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	offerSaveURL(authLoginCmd, in, "https://acme.example.invalid")
+	if err := offerSaveURL(authLoginCmd, in, "https://acme.example.invalid"); err != nil {
+		t.Fatalf("offerSaveURL: %v", err)
+	}
 	if _, err := os.Stat(home + "/.c1i.yaml"); err == nil {
 		t.Error("offerSaveURL saved the URL despite the cancel")
 	}
@@ -952,7 +954,9 @@ func TestLoginVerifiesWithTheNewCredential(t *testing.T) {
 	restoreCmdWriters(t)
 	authLoginCmd.SetOut(&out)
 	t.Cleanup(func() { authLoginCmd.SetOut(nil) })
-	noteEnvCredentials(authLoginCmd)
+	if err := noteEnvCredentials(authLoginCmd); err != nil {
+		t.Fatalf("noteEnvCredentials: %v", err)
+	}
 	if !strings.Contains(out.String(), "take precedence over this login") {
 		t.Errorf("no note that env credentials take precedence: %q", out.String())
 	}
@@ -1223,7 +1227,9 @@ func TestOfferSaveURLWarnsOnUnparseableConfig(t *testing.T) {
 	// shared command.
 	t.Cleanup(func() { authLoginCmd.SetOut(nil); authLoginCmd.SetContext(context.Background()) })
 
-	offerSaveURL(authLoginCmd, newLineReader(strings.NewReader("y\n")), "https://acme.example.invalid")
+	if err := offerSaveURL(authLoginCmd, newLineReader(strings.NewReader("y\n")), "https://acme.example.invalid"); err != nil {
+		t.Fatalf("offerSaveURL: %v", err)
+	}
 	if !strings.Contains(out.String(), "Warning: the URL was not saved") || !strings.Contains(out.String(), path) {
 		t.Errorf("output = %q, want a warning naming %s", out.String(), path)
 	}
