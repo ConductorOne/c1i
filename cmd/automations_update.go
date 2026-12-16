@@ -28,20 +28,26 @@ required together, mutually exclusive with the flags above). The object is
 sent verbatim, with "id" set to <automation-id>. Mask paths are camelCase,
 comma-separated; spaces around them are trimmed. Masking "triggers" replaces
 the published triggers and increments currentVersion; isDraft and
-draftTriggers stay as they were. Masking "automationSteps" updates only the
-published steps; draftAutomationSteps stays as it was. Because a manual
-execute uses draftAutomationSteps whenever the automation has any draft steps
-or draft triggers (see "automations execute --help"), masking only
-automationSteps leaves the draft stale and the next manual execute will still
-run the old draft. To publish steps (make execute use the new version):
-  --update-mask automationSteps,draftAutomationSteps
-Add triggers,draftTriggers when triggers also change. An unknown camelCase path is a 400,
+draftTriggers stay as they were. An unknown camelCase path is a 400,
 "invalid update_mask"; a snake_case path is a 400, "FieldMask.paths contains
 invalid path" (both exit 2). A step naming evaluateExpressions or
 createRevokeTasks (either spelling) in automationSteps or
 draftAutomationSteps exits 2 before anything is sent (a JSON "null" value
 means unset, not a use): the server 400s both as no longer supported, the
 latter in favor of createRevokeTasksV2.
+
+Masking "automationSteps" updates only the published steps;
+draftAutomationSteps stays as it was. A manual execute runs
+draftAutomationSteps while the automation has draft steps or draft triggers
+(see "automations execute --help"), so while it has either, the next manual
+execute runs the old draft. To make the draft match the published steps, use
+--update-mask automationSteps,draftAutomationSteps and set both fields to the
+same array in the --body-file object, for example
+{"automationSteps":[...],"draftAutomationSteps":[...same...]}. A masked path
+the object omits is cleared, and this replaces any unpublished draft. When
+triggers change, mask triggers,draftTriggers too, with both set to the same
+array. isDraft is not in either mask, so it stays as it was; a draft
+automation (isDraft true) is not eligible for trigger-based execution.
 
 Prints the automation as pretty JSON, unwrapped like "automations get": the
 id is .id. The response's webhookCapabilityUrl and webhookHmacSecret stay

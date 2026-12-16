@@ -23,9 +23,10 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `draftAutomationSteps` when the automation has any draft steps or draft
   triggers, and `automationSteps` (the published version) otherwise. They also
   document that masking only `automationSteps` on `update` leaves
-  `draftAutomationSteps` unchanged, and show the publish recipe:
-  `--update-mask automationSteps,draftAutomationSteps` (add
-  `triggers,draftTriggers` when triggers also change).
+  `draftAutomationSteps` unchanged, and show how to make the draft match the
+  published steps: `--update-mask automationSteps,draftAutomationSteps` with
+  both fields set to the same array in the `--body-file` object (likewise
+  `triggers,draftTriggers` when triggers change).
 - `c1i upgrade` verifies either the older cosign manifest bundle or a new
   Sigstore v0.3 message-signature bundle, without downloading detached signature
   and certificate files. The release-workflow identity checks remain unchanged.

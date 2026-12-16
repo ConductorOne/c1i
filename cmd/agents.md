@@ -1138,10 +1138,15 @@ resource with `--resource-id` likewise means you drop
   `--update-mask automationSteps` updates only the published steps;
   `draftAutomationSteps` stays as it was. A manual `execute` uses
   `draftAutomationSteps` whenever the automation has any draft steps or draft
-  triggers, so masking only `automationSteps` leaves the draft stale. To
-  publish steps (so `execute` uses the new version): `--update-mask
-  automationSteps,draftAutomationSteps` (add `triggers,draftTriggers` when
-  triggers also change). An
+  triggers, so masking only `automationSteps` leaves the draft stale. To make
+  the draft match the published steps, pass `--update-mask
+  automationSteps,draftAutomationSteps` and set both fields to the same array
+  in the `--body-file` object
+  (`{"automationSteps":[...],"draftAutomationSteps":[...same...]}`); a masked
+  path the object omits is cleared, and this replaces any unpublished draft.
+  When triggers change, mask `triggers,draftTriggers` too, with both set to
+  the same array. `isDraft` stays as it was; a draft automation is not
+  eligible for trigger-based execution. An
   unknown camelCase mask path is a `400`, `invalid update_mask`; a snake_case
   one is a `400`, `FieldMask.paths contains invalid path`. A malformed id is a
   `400` (`value does not match regex pattern "^[a-zA-Z0-9]{27}$"`, exit `2`),
@@ -1167,9 +1172,11 @@ resource with `--resource-id` likewise means you drop
   `automations execute <automation-id>` starts a run, even of a disabled
   automation, and prints `{"executionId"}`. A manual execute uses
   `draftAutomationSteps` when the automation has any draft steps or draft
-  triggers, and `automationSteps` otherwise; trigger-fired runs always use
-  `automationSteps`. `--context-file` is a JSON object sent as the run's
-  context; `--body-file` is the full request, verbatim
+  triggers, and `automationSteps` otherwise; trigger-fired runs use
+  `automationSteps`. A `create` that omits `draftAutomationSteps` and
+  `draftTriggers` gets drafts equal to the published ones, so `execute` runs
+  the new steps right after it. `--context-file` is a JSON object sent as the
+  run's context; `--body-file` is the full request, verbatim
   (`{"context":{"context":{...}}}`), but its `id` must be absent or equal the
   positional, and a plain context object is refused with a pointer to
   `--context-file`; the two flags are mutually exclusive.

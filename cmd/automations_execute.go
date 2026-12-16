@@ -33,9 +33,10 @@ with "automations executions terminate <execution-id>".
 
 A manual execute uses draftAutomationSteps (the draft) when the automation
 has any draft steps or draft triggers; otherwise it uses automationSteps
-(the published version). After create, both fields are equal, so execute
-picks up the new steps right after create. Executions started by a trigger
-always use automationSteps, regardless of drafts.
+(the published version). A create that omits draftAutomationSteps and
+draftTriggers (every create except a --body-file that sets them) gets drafts
+equal to the published steps and triggers, so execute runs the new steps
+right after create. Trigger-fired runs use automationSteps.
 
 --context-file is a JSON object sent as the execution's context (the request's
 context.context), the values the automation's steps read. --body-file is the
