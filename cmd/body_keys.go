@@ -44,8 +44,8 @@ func argBodyKeys(pos int, arg string, keys ...string) []ownedKey {
 	return out
 }
 
-// ownBodyKeys declares the keys the command owns on file flag `flag` and
-// states the rule in its usage.
+// ownBodyKeys declares the keys the command owns on JSON flag `flag` (a
+// --*-file or inline --body) and states the rule in its usage.
 func ownBodyKeys(cmd *cobra.Command, flag string, groups ...[]ownedKey) {
 	f := cmd.Flags().Lookup(flag)
 	if f == nil {

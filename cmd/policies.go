@@ -94,14 +94,20 @@ func refuseMultipleStdin(cmd *cobra.Command) error {
 // all be objects: every array flag takes a list of objects, so the guard lives
 // here, not in each command's validator.
 func readJSONFile[T []any | map[string]any](cmd *cobra.Command, flag, path string) (T, error) {
+	data, err := readJSONBytes(cmd, path)
+	if err != nil {
+		return nil, &usageError{fmt.Errorf("reading --%s: %w", flag, err)}
+	}
+	return decodeJSONArg[T](cmd, flag, data)
+}
+
+// decodeJSONArg applies readJSONFile's rules to JSON already in hand (an
+// inline flag such as --body), so both channels share messages and guards.
+func decodeJSONArg[T []any | map[string]any](cmd *cobra.Command, flag string, data []byte) (T, error) {
 	label := "--" + flag
 	kind := "object"
 	if _, ok := any(T(nil)).([]any); ok {
 		kind = "array"
-	}
-	data, err := readJSONBytes(cmd, path)
-	if err != nil {
-		return nil, &usageError{fmt.Errorf("reading %s: %w", label, err)}
 	}
 	var v T
 	if err := json.Unmarshal(data, &v); err != nil {

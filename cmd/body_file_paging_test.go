@@ -20,19 +20,25 @@ import (
 )
 
 // bodyFileListCommands are the list/search commands that take a request body
-// from --body-file and paginate. TestBodyFileListCommandsAreAllCovered keeps
-// the table equal to the command tree.
+// from --body-file and paginate; inline marks those that also take --body.
+// TestBodyFileListCommandsAreAllCovered keeps the table equal to the command
+// tree.
 var bodyFileListCommands = []struct {
-	name string
-	args []string
-	path string
+	name   string
+	args   []string
+	path   string
+	inline bool
 }{
-	{"c1i findings search", []string{"findings", "search"}, "/api/v1/findings/search"},
-	{"c1i findings audits search", []string{"findings", "audits", "search"}, "/api/v1/search/finding_audits"},
-	{"c1i findings shadow-mcp-occurrences search", []string{"findings", "shadow-mcp-occurrences", "search"}, "/api/v1/search/shadow_mcp_occurrences"},
-	{"c1i role-mining suggestions search", []string{"role-mining", "suggestions", "search"}, "/api/v1/search/role-mining/suggestions"},
-	{"c1i role-mining suggestions users", []string{"role-mining", "suggestions", "users", "sug1"}, "/api/v1/role-mining/suggestions/sug1/users"},
+	{"c1i findings search", []string{"findings", "search"}, "/api/v1/findings/search", true},
+	{"c1i findings audits search", []string{"findings", "audits", "search"}, "/api/v1/search/finding_audits", true},
+	{"c1i findings shadow-mcp-occurrences search", []string{"findings", "shadow-mcp-occurrences", "search"}, "/api/v1/search/shadow_mcp_occurrences", false},
+	{"c1i role-mining suggestions search", []string{"role-mining", "suggestions", "search"}, "/api/v1/search/role-mining/suggestions", false},
+	{"c1i role-mining suggestions users", []string{"role-mining", "suggestions", "users", "sug1"}, "/api/v1/role-mining/suggestions/sug1/users", false},
 }
+
+// jsonBodyFlags are the flags that carry a request object on a command:
+// --body-file and the inline --body.
+var jsonBodyFlags = []string{"body-file", "body"}
 
 func TestBodyFileListCommandsAreAllCovered(t *testing.T) {
 	var inTree, inTable []string
@@ -42,18 +48,21 @@ func TestBodyFileListCommandsAreAllCovered(t *testing.T) {
 			return
 		}
 		c.Flags().VisitAll(func(f *pflag.Flag) {
-			if f.Name == "body-file" || strings.HasSuffix(f.Name, "-file") {
+			if f.Name == "body" || strings.HasSuffix(f.Name, "-file") {
 				inTree = append(inTree, c.CommandPath()+" --"+f.Name)
 			}
 		})
 	})
 	for _, c := range bodyFileListCommands {
 		inTable = append(inTable, c.name+" --body-file")
+		if c.inline {
+			inTable = append(inTable, c.name+" --body")
+		}
 	}
 	sort.Strings(inTree)
 	sort.Strings(inTable)
 	if strings.Join(inTree, ",") != strings.Join(inTable, ",") {
-		t.Errorf("commands with a --*-file flag and --page-token:\n tree  %v\n table %v", inTree, inTable)
+		t.Errorf("commands with a --body or --*-file flag and --page-token:\n tree  %v\n table %v", inTree, inTable)
 	}
 }
 
@@ -236,7 +245,8 @@ var pagingKeys = []string{"pageSize", "page_size", "pageToken", "page_token"}
 
 // Every command that declares owned body keys is pinned above, with the exact
 // keys, and each key (alone, with any value, and all together) exits 2 before
-// any request, naming every offender.
+// any request, naming every offender, through --body-file and, where the
+// command has one, --body (which must declare the same keys).
 func TestOwnedBodyKeysAreRefusedBeforeAnyRequest(t *testing.T) {
 	declared := map[string][]string{}
 	walkCommandTree(func(c *cobra.Command) {
@@ -250,6 +260,16 @@ func TestOwnedBodyKeysAreRefusedBeforeAnyRequest(t *testing.T) {
 		}
 		if !strings.Contains(f.Usage, "must not contain "+strings.Join(declared[c.CommandPath()], ", ")) {
 			t.Errorf("%s: --body-file usage %q does not state the refused keys", c.CommandPath(), f.Usage)
+		}
+		inline := c.Flags().Lookup("body")
+		if inline == nil {
+			return
+		}
+		if got, want := inline.Annotations[ownedBodyFieldsAnnotation], f.Annotations[ownedBodyFieldsAnnotation]; strings.Join(got, "\x1e") != strings.Join(want, "\x1e") {
+			t.Errorf("%s: --body owns %q, --body-file owns %q; declare the same keys on both", c.CommandPath(), got, want)
+		}
+		if !strings.Contains(inline.Usage, "must not contain "+strings.Join(declared[c.CommandPath()], ", ")) {
+			t.Errorf("%s: --body usage %q does not state the refused keys", c.CommandPath(), inline.Usage)
 		}
 	})
 	pinned := map[string][]string{}
@@ -265,16 +285,31 @@ func TestOwnedBodyKeysAreRefusedBeforeAnyRequest(t *testing.T) {
 		}
 	}
 
-	for _, c := range ownedBodyKeyCommands {
-		flagKeys, argKeys := splitOwnedKeys(t, c.name, c.positionals)
+	// Each pinned command crossed with each JSON body flag it owns keys on.
+	for i := 0; i < len(ownedBodyKeyCommands)*len(jsonBodyFlags); i++ {
+		c, flag := ownedBodyKeyCommands[i/len(jsonBodyFlags)], jsonBodyFlags[i%len(jsonBodyFlags)]
+		flagKeys, argKeys := splitOwnedKeys(t, c.name, flag, c.positionals)
+		if len(flagKeys)+len(argKeys) == 0 {
+			if flag == "body-file" {
+				t.Errorf("%s: no owned keys on --body-file", c.name)
+			}
+			continue
+		}
+		label := c.name
+		if flag != "body-file" {
+			label += " --" + flag
+		}
 		run := func(t *testing.T, body string) (mutResult, []map[string]any) {
 			srv, requests := onePageStub(t)
-			file := filepath.Join(t.TempDir(), "body.json")
-			if err := os.WriteFile(file, []byte(body), 0o600); err != nil {
-				t.Fatal(err)
+			value := body
+			if flag == "body-file" {
+				value = filepath.Join(t.TempDir(), "body.json")
+				if err := os.WriteFile(value, []byte(body), 0o600); err != nil {
+					t.Fatal(err)
+				}
 			}
 			t.Setenv("C1I_URL", mutTestURL)
-			args := append(append([]string{}, c.args...), "--body-file", file)
+			args := append(append([]string{}, c.args...), "--"+flag, value)
 			res := runCLI(t, func() {
 				stubMutationClient(t, srv, 0)
 				orig := newListClient
@@ -295,12 +330,12 @@ func TestOwnedBodyKeysAreRefusedBeforeAnyRequest(t *testing.T) {
 		// A flag-owned key is refused with any value, null included.
 		for _, k := range flagKeys {
 			for _, v := range []string{`"x"`, `null`, `5`} {
-				t.Run(c.name+"/"+k+"="+v, func(t *testing.T) {
+				t.Run(label+"/"+k+"="+v, func(t *testing.T) {
 					res, sent := run(t, object(fmt.Sprintf("%q:%s", k, v)))
 					if res.exit != exitUsage || len(sent) != 0 {
 						t.Fatalf("exit = %d (want %d), %d request(s) sent; stderr=%q", res.exit, exitUsage, len(sent), res.stderr)
 					}
-					if want := "--body-file must not contain " + k + ";"; !strings.Contains(res.stderr, want) {
+					if want := "--" + flag + " must not contain " + k + ";"; !strings.Contains(res.stderr, want) {
 						t.Errorf("stderr %q does not contain %q", res.stderr, want)
 					}
 				})
@@ -311,7 +346,7 @@ func TestOwnedBodyKeysAreRefusedBeforeAnyRequest(t *testing.T) {
 		// server 400s on both spellings) and is refused, naming key, value and
 		// positional, when it is anything else.
 		for _, k := range argKeys {
-			t.Run(c.name+"/"+k.key+"=equal", func(t *testing.T) {
+			t.Run(label+"/"+k.key+"=equal", func(t *testing.T) {
 				res, sent := run(t, object(fmt.Sprintf("%q:%q", k.key, k.value)))
 				if res.exit == exitUsage || len(sent) != 1 {
 					t.Fatalf("exit = %d, %d request(s) sent; want one request and no usage error; stderr=%q", res.exit, len(sent), res.stderr)
@@ -333,12 +368,12 @@ func TestOwnedBodyKeysAreRefusedBeforeAnyRequest(t *testing.T) {
 				}
 			})
 			for _, v := range []string{`"other"`, `null`, `5`, `["` + k.value + `"]`} {
-				t.Run(c.name+"/"+k.key+"="+v, func(t *testing.T) {
+				t.Run(label+"/"+k.key+"="+v, func(t *testing.T) {
 					res, sent := run(t, object(fmt.Sprintf("%q:%s", k.key, v)))
 					if res.exit != exitUsage || len(sent) != 0 {
 						t.Fatalf("exit = %d (want %d), %d request(s) sent; stderr=%q", res.exit, exitUsage, len(sent), res.stderr)
 					}
-					want := fmt.Sprintf("--body-file %s is %s but %s is %q;", k.key, v, k.owner, k.value)
+					want := fmt.Sprintf("--%s %s is %s but %s is %q;", flag, k.key, v, k.owner, k.value)
 					if !strings.Contains(res.stderr, want) {
 						t.Errorf("stderr %q does not contain %q", res.stderr, want)
 					}
@@ -346,7 +381,7 @@ func TestOwnedBodyKeysAreRefusedBeforeAnyRequest(t *testing.T) {
 			}
 		}
 		// Every offender is listed in one message.
-		t.Run(c.name+"/all", func(t *testing.T) {
+		t.Run(label+"/all", func(t *testing.T) {
 			var members []string
 			for _, k := range flagKeys {
 				members = append(members, fmt.Sprintf("%q:1", k))
@@ -359,12 +394,12 @@ func TestOwnedBodyKeysAreRefusedBeforeAnyRequest(t *testing.T) {
 				t.Fatalf("exit = %d (want %d), %d request(s) sent; stderr=%q", res.exit, exitUsage, len(sent), res.stderr)
 			}
 			if len(flagKeys) > 0 {
-				if want := "--body-file must not contain " + strings.Join(flagKeys, ", ") + ";"; !strings.Contains(res.stderr, want) {
+				if want := "--" + flag + " must not contain " + strings.Join(flagKeys, ", ") + ";"; !strings.Contains(res.stderr, want) {
 					t.Errorf("stderr %q does not contain %q", res.stderr, want)
 				}
 			}
 			for _, k := range argKeys {
-				if want := "--body-file " + k.key + " is 1 but"; !strings.Contains(res.stderr, want) {
+				if want := "--" + flag + " " + k.key + " is 1 but"; !strings.Contains(res.stderr, want) {
 					t.Errorf("stderr %q does not contain %q", res.stderr, want)
 				}
 			}
@@ -374,16 +409,17 @@ func TestOwnedBodyKeysAreRefusedBeforeAnyRequest(t *testing.T) {
 
 type argOwnedKey struct{ key, owner, value string }
 
-// splitOwnedKeys reads the declared keys of the named command from its flag
-// annotation: flag-owned keys, and positional-owned keys with the positional
-// value they may equal.
-func splitOwnedKeys(t *testing.T, name string, positionals []string) (flagKeys []string, argKeys []argOwnedKey) {
+// splitOwnedKeys reads the declared keys of the named command from the
+// annotation on --<flag> (none if the command lacks it): flag-owned keys, and
+// positional-owned keys with the positional value they may equal.
+func splitOwnedKeys(t *testing.T, name, flag string, positionals []string) (flagKeys []string, argKeys []argOwnedKey) {
 	t.Helper()
 	walkCommandTree(func(c *cobra.Command) {
-		if c.CommandPath() != name {
+		f := c.Flags().Lookup(flag)
+		if c.CommandPath() != name || f == nil {
 			return
 		}
-		for _, e := range c.Flags().Lookup("body-file").Annotations[ownedBodyFieldsAnnotation] {
+		for _, e := range f.Annotations[ownedBodyFieldsAnnotation] {
 			p := strings.Split(e, "\x1f")
 			if p[2] == "" {
 				flagKeys = append(flagKeys, p[0])

@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -307,17 +306,7 @@ func readOptionalJSONObject(cmd *cobra.Command, fileFlag, inlineFlag string) (ma
 		return nil, &usageError{fmt.Errorf("--%s and --%s are mutually exclusive", inlineFlag, fileFlag)}
 	case flagGiven(cmd, inlineFlag):
 		s, _ := cmd.Flags().GetString(inlineFlag)
-		var body map[string]any
-		if err := json.Unmarshal([]byte(s), &body); err != nil {
-			return nil, &usageError{fmt.Errorf("invalid JSON in --%s: %w", inlineFlag, err)}
-		}
-		if body == nil {
-			return nil, &usageError{fmt.Errorf("--%s must be a JSON object, not null", inlineFlag)}
-		}
-		if err := refuseCLIOwnedBodyKeys(cmd, fileFlag, body); err != nil {
-			return nil, err
-		}
-		return body, nil
+		return decodeJSONArg[map[string]any](cmd, inlineFlag, []byte(s))
 	default:
 		file, _ := cmd.Flags().GetString(fileFlag)
 		if file == "" {
@@ -389,6 +378,9 @@ func init() {
 	}
 	for _, command := range []*cobra.Command{findingsSearchCmd, findingsAuditsSearchCmd, findingsShadowMCPOccurrencesSearchCmd} {
 		ownBodyKeys(command, "body-file", pagingBodyKeys)
+	}
+	for _, command := range []*cobra.Command{findingsSearchCmd, findingsAuditsSearchCmd} {
+		ownBodyKeys(command, "body", pagingBodyKeys)
 	}
 	for _, command := range []*cobra.Command{findingsStateCmd, findingsAssigneeCmd} {
 		ownBodyKeys(command, "body-file", argBodyKeys(0, "<finding-id>", "findingId", "finding_id"))
