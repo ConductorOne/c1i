@@ -2201,7 +2201,7 @@ outcome.
 and shadow-MCP occurrence surfaces.
 
 ```sh
-c1i findings search [--body-file <file|->] [--page-size N] [--page-token TOKEN] [--limit N]
+c1i findings search [--body '<json>' | --body-file <file|->] [--page-size N] [--page-token TOKEN] [--limit N]
 c1i findings get <finding-id>
 c1i findings create --body-file <file|->
 c1i findings state <finding-id> --body-file <file|->
@@ -2222,7 +2222,7 @@ c1i findings transformation-rules update <rule-id> --body-file <file|->
 c1i findings transformation-rules delete <rule-id>
 c1i findings settings show
 c1i findings settings update --body-file <file|->
-c1i findings audits search [--body-file <file|->] [--page-size N] [--page-token TOKEN] [--limit N]
+c1i findings audits search [--body '<json>' | --body-file <file|->] [--page-size N] [--page-token TOKEN] [--limit N]
 c1i findings shadow-mcp-occurrences search --body-file <file|-> [--page-size N] [--page-token TOKEN] [--limit N]
 ```
 
@@ -2241,8 +2241,12 @@ overrides a body-file `priority`/`evaluationOrder` (see below). On `findings sea
 `findings shadow-mcp-occurrences search` the keys are `pageToken`, `pageSize`
 and their snake_case spellings `page_token` and `page_size`; use `--page-token`
 (it fetches that one page) and `--page-size`. Paging keys have no exception.
-That command's body must also carry a 27-character `findingId`; a body without
-one exits 2 with the server's regex error.
+`findings shadow-mcp-occurrences search`'s body must also carry a 27-character
+`findingId`; a body without one exits 2 with the server's regex error.
+`findings search` and `findings audits search` also accept inline JSON through
+`--body '<json>'`, mutually exclusive with `--body-file`, subject to the same
+owned-key rule: e.g. `findings search --body '{"query":"..."}'` or
+`findings audits search --body '{"findingId":"..."}'`.
 The equality rule covers the id a positional sets: `findingId`/`finding_id` on
 `findings state` and `assignee`; `id` on `findings routing-rules update`,
 `transformation-rules update`, `automations update`, `access-reviews update`,

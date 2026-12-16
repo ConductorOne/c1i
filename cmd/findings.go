@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -34,11 +35,11 @@ var findingsSearchCmd = &cobra.Command{
 
 The object may contain query, severities, states, findingTypes, appIds, target
 IDs, sourceKinds, refs, assigneeIdentityUserIds, and the other public search
-filters. A missing --body-file searches all accessible findings. Paging belongs
-to --page-size, --page-token, and --limit; a pageToken or pageSize in the file
-is refused.`,
+filters. A missing --body or --body-file searches all accessible findings.
+Paging belongs to --page-size, --page-token, and --limit; a pageToken or
+pageSize in the body or file is refused.`,
 	RunE: func(cmd *cobra.Command, _ []string) error {
-		body, err := readOptionalJSONObject(cmd, "body-file")
+		body, err := readOptionalJSONObject(cmd, "body-file", "body")
 		if err != nil {
 			return err
 		}
@@ -259,7 +260,7 @@ Prints the resulting settings as pretty JSON, like "findings settings edge show"
 
 var findingsAuditsCmd = &cobra.Command{Use: "audits", Short: "Search finding audit events"}
 var findingsAuditsSearchCmd = &cobra.Command{Use: "search", Aliases: []string{"list"}, Short: "Search finding audit events from JSON (NDJSON output)", RunE: func(cmd *cobra.Command, _ []string) error {
-	body, err := readOptionalJSONObject(cmd, "body-file")
+	body, err := readOptionalJSONObject(cmd, "body-file", "body")
 	if err != nil {
 		return err
 	}
@@ -300,12 +301,30 @@ func getFindingsRaw(cmd *cobra.Command, path string) error {
 	return writeRawObject(cmd, data)
 }
 
-func readOptionalJSONObject(cmd *cobra.Command, flag string) (map[string]any, error) {
-	file, _ := cmd.Flags().GetString(flag)
-	if file == "" {
-		return map[string]any{}, nil
+func readOptionalJSONObject(cmd *cobra.Command, fileFlag, inlineFlag string) (map[string]any, error) {
+	switch {
+	case flagGiven(cmd, inlineFlag) && flagGiven(cmd, fileFlag):
+		return nil, &usageError{fmt.Errorf("--%s and --%s are mutually exclusive", inlineFlag, fileFlag)}
+	case flagGiven(cmd, inlineFlag):
+		s, _ := cmd.Flags().GetString(inlineFlag)
+		var body map[string]any
+		if err := json.Unmarshal([]byte(s), &body); err != nil {
+			return nil, &usageError{fmt.Errorf("invalid JSON in --%s: %w", inlineFlag, err)}
+		}
+		if body == nil {
+			return nil, &usageError{fmt.Errorf("--%s must be a JSON object, not null", inlineFlag)}
+		}
+		if err := refuseCLIOwnedBodyKeys(cmd, fileFlag, body); err != nil {
+			return nil, err
+		}
+		return body, nil
+	default:
+		file, _ := cmd.Flags().GetString(fileFlag)
+		if file == "" {
+			return map[string]any{}, nil
+		}
+		return readJSONFile[map[string]any](cmd, fileFlag, file)
 	}
-	return readRequiredJSONObject(cmd, flag)
 }
 
 func cloneJSONObject(input map[string]any) map[string]any {
@@ -361,6 +380,9 @@ func findingType(item map[string]any) any {
 func init() {
 	for _, command := range []*cobra.Command{findingsSearchCmd, findingsCreateCmd, findingsStateCmd, findingsAssigneeCmd, findingsBulkStateCmd, findingsBulkCreateTasksCmd, findingsAuditsSearchCmd, findingsShadowMCPOccurrencesSearchCmd} {
 		command.Flags().String("body-file", "", "JSON request object file (or \"-\" for stdin)")
+	}
+	for _, command := range []*cobra.Command{findingsSearchCmd, findingsAuditsSearchCmd} {
+		command.Flags().String("body", "", "JSON request object (e.g. '{\"query\":\"...\"}')")
 	}
 	for _, command := range []*cobra.Command{findingsCreateCmd, findingsStateCmd, findingsAssigneeCmd, findingsBulkStateCmd, findingsBulkCreateTasksCmd, findingsShadowMCPOccurrencesSearchCmd} {
 		annotateRequired(command, "body-file")
