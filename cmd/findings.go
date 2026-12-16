@@ -370,9 +370,9 @@ func init() {
 	for _, command := range []*cobra.Command{findingsSearchCmd, findingsCreateCmd, findingsStateCmd, findingsAssigneeCmd, findingsBulkStateCmd, findingsBulkCreateTasksCmd, findingsAuditsSearchCmd, findingsShadowMCPOccurrencesSearchCmd} {
 		command.Flags().String("body-file", "", "JSON request object file (or \"-\" for stdin)")
 	}
-	for _, command := range []*cobra.Command{findingsSearchCmd, findingsAuditsSearchCmd} {
-		command.Flags().String("body", "", "JSON request object (e.g. '{\"query\":\"...\"}')")
-	}
+	// Each example names a field of that endpoint's request message.
+	findingsSearchCmd.Flags().String("body", "", "JSON request object (e.g. '{\"query\":\"...\"}')")
+	findingsAuditsSearchCmd.Flags().String("body", "", "JSON request object (e.g. '{\"findingId\":\"...\"}')")
 	for _, command := range []*cobra.Command{findingsCreateCmd, findingsStateCmd, findingsAssigneeCmd, findingsBulkStateCmd, findingsBulkCreateTasksCmd, findingsShadowMCPOccurrencesSearchCmd} {
 		annotateRequired(command, "body-file")
 	}

@@ -2,9 +2,12 @@ package cmd
 
 import (
 	"encoding/json"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/spf13/cobra"
 )
 
 // inlineBodyBodies holds, per --body list command path, a request object its
@@ -70,10 +73,11 @@ func TestFindingsBodyInlineJSON(t *testing.T) {
 }
 
 // TestFindingsBodyMutualExclusion checks that --body and --body-file together
-// exit 2 before any request is sent.
+// exit 2 before any I/O: the --body-file path does not exist, so reading it
+// first would report a read error instead.
 func TestFindingsBodyMutualExclusion(t *testing.T) {
 	runInlineBody(t, func(t *testing.T, _ string, run func(string, ...string) (mutResult, []map[string]any)) {
-		res, sent := run(`{}`, "--body-file", writeTempFile(t, `{}`))
+		res, sent := run(`{}`, "--body-file", filepath.Join(t.TempDir(), "missing.json"))
 		if res.exit != exitUsage {
 			t.Fatalf("exit = %d, want %d, stderr = %q", res.exit, exitUsage, res.stderr)
 		}
@@ -113,53 +117,23 @@ func TestFindingsBodyRejectsNonObject(t *testing.T) {
 	})
 }
 
-// TestFindingsBodyPagingKeysRefused checks that a paging key in --body exits 2
-// with an error naming --body, not --body-file.
-func TestFindingsBodyPagingKeysRefused(t *testing.T) {
-	cases := []struct {
-		key, owner string
-		val        any
+// TestFindingsBodyUsageExampleFitsEndpoint checks that each --body usage
+// example names a field of its own command's request message:
+// FindingAuditServiceSearchRequest has findingId but no query.
+func TestFindingsBodyUsageExampleFitsEndpoint(t *testing.T) {
+	for _, tc := range []struct {
+		cmd       *cobra.Command
+		want, not string
 	}{
-		{"pageToken", "--page-token", "tok"},
-		{"pageSize", "--page-size", 10},
-		{"page_token", "--page-token", "tok"},
-		{"page_size", "--page-size", 10},
-	}
-	runInlineBody(t, func(t *testing.T, _ string, run func(string, ...string) (mutResult, []map[string]any)) {
-		for _, tc := range cases {
-			t.Run(tc.key, func(t *testing.T) {
-				b, _ := json.Marshal(map[string]any{tc.key: tc.val})
-				res, sent := run(string(b))
-				if res.exit != exitUsage {
-					t.Fatalf("exit = %d, want %d, stderr = %q", res.exit, exitUsage, res.stderr)
-				}
-				if want := "--body must not contain " + tc.key + "; remove it and use " + tc.owner; !strings.Contains(res.stderr, want) {
-					t.Errorf("stderr %q does not contain %q", res.stderr, want)
-				}
-				if len(sent) != 0 {
-					t.Errorf("sent %d requests, want 0", len(sent))
-				}
-			})
+		{findingsSearchCmd, `'{"query":"..."}'`, ""},
+		{findingsAuditsSearchCmd, `'{"findingId":"..."}'`, `"query"`},
+	} {
+		usage := tc.cmd.Flags().Lookup("body").Usage
+		if !strings.Contains(usage, tc.want) {
+			t.Errorf("%s: --body usage %q does not contain %s", tc.cmd.CommandPath(), usage, tc.want)
 		}
-	})
-}
-
-// TestFindingsAuditsBodyFindingIdAllowed verifies that findingId is not an
-// owned key on findings audits search (it is an optional filter, not set by
-// the CLI) and passes through to the server.
-func TestFindingsAuditsBodyFindingIdAllowed(t *testing.T) {
-	srv, requests := onePageStub(t)
-	t.Setenv("C1I_URL", mutTestURL)
-	args := []string{"findings", "audits", "search", "--body", `{"findingId":"abcdefghijklmnopqrstuvwxyz1"}`}
-	res := runCLI(t, func() { stubListClient(t, srv) }, nil, args...)
-	if res.exit != 0 {
-		t.Fatalf("exit = %d, stderr = %q", res.exit, res.stderr)
-	}
-	got := requests()
-	if len(got) == 0 {
-		t.Fatal("no requests sent")
-	}
-	if v, _ := got[0]["findingId"].(string); v != "abcdefghijklmnopqrstuvwxyz1" {
-		t.Errorf("findingId = %q, want %q", v, "abcdefghijklmnopqrstuvwxyz1")
+		if tc.not != "" && strings.Contains(usage, tc.not) {
+			t.Errorf("%s: --body usage %q names %s, which its endpoint lacks", tc.cmd.CommandPath(), usage, tc.not)
+		}
 	}
 }

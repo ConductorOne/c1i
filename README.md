@@ -2243,10 +2243,6 @@ and their snake_case spellings `page_token` and `page_size`; use `--page-token`
 (it fetches that one page) and `--page-size`. Paging keys have no exception.
 `findings shadow-mcp-occurrences search`'s body must also carry a 27-character
 `findingId`; a body without one exits 2 with the server's regex error.
-`findings search` and `findings audits search` also accept inline JSON through
-`--body '<json>'`, mutually exclusive with `--body-file`, subject to the same
-owned-key rule: e.g. `findings search --body '{"query":"..."}'` or
-`findings audits search --body '{"findingId":"..."}'`.
 The equality rule covers the id a positional sets: `findingId`/`finding_id` on
 `findings state` and `assignee`; `id` on `findings routing-rules update`,
 `transformation-rules update`, `automations update`, `access-reviews update`,
@@ -2256,6 +2252,10 @@ update`; `id` on `functions update`, `hooks update`, `connectors update` and
 templates add-rule` and `instantiate`; and `suggestionId`/`suggestion_id` on
 `role-mining suggestions users`. `trusts update` refuses a `clientId` that names
 another trust; the full id or its part before `@` is accepted.
+`findings search` and `findings audits search` also accept inline JSON through
+`--body '<json>'`, mutually exclusive with `--body-file`, subject to the same
+owned-key rule: e.g. `findings search --body '{"query":"..."}'` or
+`findings audits search --body '{"findingId":"..."}'`.
 
 The rule-list endpoints do not currently expose public filtering or paging; use
 `--limit` only to cap local output. Both `list` rows carry `id`, `app_id`,

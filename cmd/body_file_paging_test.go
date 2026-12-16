@@ -286,134 +286,137 @@ func TestOwnedBodyKeysAreRefusedBeforeAnyRequest(t *testing.T) {
 	}
 
 	// Each pinned command crossed with each JSON body flag it owns keys on.
-	for i := 0; i < len(ownedBodyKeyCommands)*len(jsonBodyFlags); i++ {
-		c, flag := ownedBodyKeyCommands[i/len(jsonBodyFlags)], jsonBodyFlags[i%len(jsonBodyFlags)]
-		flagKeys, argKeys := splitOwnedKeys(t, c.name, flag, c.positionals)
-		if len(flagKeys)+len(argKeys) == 0 {
-			if flag == "body-file" {
-				t.Errorf("%s: no owned keys on --body-file", c.name)
-			}
-			continue
-		}
-		label := c.name
-		if flag != "body-file" {
-			label += " --" + flag
-		}
-		run := func(t *testing.T, body string) (mutResult, []map[string]any) {
-			srv, requests := onePageStub(t)
-			value := body
-			if flag == "body-file" {
-				value = filepath.Join(t.TempDir(), "body.json")
-				if err := os.WriteFile(value, []byte(body), 0o600); err != nil {
-					t.Fatal(err)
+	for _, c := range ownedBodyKeyCommands {
+		for _, flag := range jsonBodyFlags {
+			flagKeys, flagOwners, argKeys := splitOwnedKeys(t, c.name, flag, c.positionals)
+			if len(flagKeys)+len(argKeys) == 0 {
+				if flag == "body-file" {
+					t.Errorf("%s: no owned keys on --body-file", c.name)
 				}
+				continue
 			}
-			t.Setenv("C1I_URL", mutTestURL)
-			args := append(append([]string{}, c.args...), "--"+flag, value)
-			res := runCLI(t, func() {
-				stubMutationClient(t, srv, 0)
-				orig := newListClient
-				newListClient = func(*cobra.Command, string) (*client.Client, error) {
-					return client.NewForTesting(srv.URL, srv.Client()), nil
-				}
-				t.Cleanup(func() { newListClient = orig })
-			}, nil, args...)
-			return res, requests()
-		}
-		object := func(members ...string) string {
-			if c.extra != "" {
-				members = append(members, c.extra)
+			label := c.name
+			if flag != "body-file" {
+				label += " --" + flag
 			}
-			return "{" + strings.Join(members, ",") + "}"
-		}
-
-		// A flag-owned key is refused with any value, null included.
-		for _, k := range flagKeys {
-			for _, v := range []string{`"x"`, `null`, `5`} {
-				t.Run(label+"/"+k+"="+v, func(t *testing.T) {
-					res, sent := run(t, object(fmt.Sprintf("%q:%s", k, v)))
-					if res.exit != exitUsage || len(sent) != 0 {
-						t.Fatalf("exit = %d (want %d), %d request(s) sent; stderr=%q", res.exit, exitUsage, len(sent), res.stderr)
+			run := func(t *testing.T, body string) (mutResult, []map[string]any) {
+				srv, requests := onePageStub(t)
+				value := body
+				if flag == "body-file" {
+					value = filepath.Join(t.TempDir(), "body.json")
+					if err := os.WriteFile(value, []byte(body), 0o600); err != nil {
+						t.Fatal(err)
 					}
-					if want := "--" + flag + " must not contain " + k + ";"; !strings.Contains(res.stderr, want) {
-						t.Errorf("stderr %q does not contain %q", res.stderr, want)
+				}
+				t.Setenv("C1I_URL", mutTestURL)
+				args := append(append([]string{}, c.args...), "--"+flag, value)
+				res := runCLI(t, func() {
+					stubMutationClient(t, srv, 0)
+					orig := newListClient
+					newListClient = func(*cobra.Command, string) (*client.Client, error) {
+						return client.NewForTesting(srv.URL, srv.Client()), nil
+					}
+					t.Cleanup(func() { newListClient = orig })
+				}, nil, args...)
+				return res, requests()
+			}
+			object := func(members ...string) string {
+				if c.extra != "" {
+					members = append(members, c.extra)
+				}
+				return "{" + strings.Join(members, ",") + "}"
+			}
+
+			// A flag-owned key is refused with any value, null included.
+			for _, k := range flagKeys {
+				for _, v := range []string{`"x"`, `null`, `5`} {
+					t.Run(label+"/"+k+"="+v, func(t *testing.T) {
+						res, sent := run(t, object(fmt.Sprintf("%q:%s", k, v)))
+						if res.exit != exitUsage || len(sent) != 0 {
+							t.Fatalf("exit = %d (want %d), %d request(s) sent; stderr=%q", res.exit, exitUsage, len(sent), res.stderr)
+						}
+						if want := "--" + flag + " must not contain " + k + "; remove it and use " + flagOwners[k]; !strings.Contains(res.stderr, want) {
+							t.Errorf("stderr %q does not contain %q", res.stderr, want)
+						}
+					})
+				}
+			}
+			// A positional-owned key passes when equal to the positional (one
+			// request, the field sent once under its camelCase spelling: the
+			// server 400s on both spellings) and is refused, naming key, value and
+			// positional, when it is anything else.
+			for _, k := range argKeys {
+				t.Run(label+"/"+k.key+"=equal", func(t *testing.T) {
+					res, sent := run(t, object(fmt.Sprintf("%q:%q", k.key, k.value)))
+					if res.exit == exitUsage || len(sent) != 1 {
+						t.Fatalf("exit = %d, %d request(s) sent; want one request and no usage error; stderr=%q", res.exit, len(sent), res.stderr)
+					}
+					camel := snakeToCamel(k.key)
+					if c.dropEqual {
+						if got := findKey(sent[0], camel); got != nil {
+							t.Errorf("request carried %s = %v, want it dropped", camel, got)
+						}
+						return
+					}
+					if got := findKey(sent[0], camel); got != k.value {
+						t.Errorf("request carried %s = %v, want %q", camel, got, k.value)
+					}
+					if camel != k.key {
+						if got := findKey(sent[0], k.key); got != nil {
+							t.Errorf("request carried both %s and %s; the server rejects a field sent twice", camel, k.key)
+						}
 					}
 				})
+				for _, v := range []string{`"other"`, `null`, `5`, `["` + k.value + `"]`} {
+					t.Run(label+"/"+k.key+"="+v, func(t *testing.T) {
+						res, sent := run(t, object(fmt.Sprintf("%q:%s", k.key, v)))
+						if res.exit != exitUsage || len(sent) != 0 {
+							t.Fatalf("exit = %d (want %d), %d request(s) sent; stderr=%q", res.exit, exitUsage, len(sent), res.stderr)
+						}
+						want := fmt.Sprintf("--%s %s is %s but %s is %q;", flag, k.key, v, k.owner, k.value)
+						if !strings.Contains(res.stderr, want) {
+							t.Errorf("stderr %q does not contain %q", res.stderr, want)
+						}
+					})
+				}
 			}
-		}
-		// A positional-owned key passes when equal to the positional (one
-		// request, the field sent once under its camelCase spelling: the
-		// server 400s on both spellings) and is refused, naming key, value and
-		// positional, when it is anything else.
-		for _, k := range argKeys {
-			t.Run(label+"/"+k.key+"=equal", func(t *testing.T) {
-				res, sent := run(t, object(fmt.Sprintf("%q:%q", k.key, k.value)))
-				if res.exit == exitUsage || len(sent) != 1 {
-					t.Fatalf("exit = %d, %d request(s) sent; want one request and no usage error; stderr=%q", res.exit, len(sent), res.stderr)
+			// Every offender is listed in one message.
+			t.Run(label+"/all", func(t *testing.T) {
+				var members []string
+				for _, k := range flagKeys {
+					members = append(members, fmt.Sprintf("%q:1", k))
 				}
-				camel := snakeToCamel(k.key)
-				if c.dropEqual {
-					if got := findKey(sent[0], camel); got != nil {
-						t.Errorf("request carried %s = %v, want it dropped", camel, got)
+				for _, k := range argKeys {
+					members = append(members, fmt.Sprintf("%q:1", k.key))
+				}
+				res, sent := run(t, object(members...))
+				if res.exit != exitUsage || len(sent) != 0 {
+					t.Fatalf("exit = %d (want %d), %d request(s) sent; stderr=%q", res.exit, exitUsage, len(sent), res.stderr)
+				}
+				if len(flagKeys) > 0 {
+					if want := "--" + flag + " must not contain " + strings.Join(flagKeys, ", ") + ";"; !strings.Contains(res.stderr, want) {
+						t.Errorf("stderr %q does not contain %q", res.stderr, want)
 					}
-					return
 				}
-				if got := findKey(sent[0], camel); got != k.value {
-					t.Errorf("request carried %s = %v, want %q", camel, got, k.value)
-				}
-				if camel != k.key {
-					if got := findKey(sent[0], k.key); got != nil {
-						t.Errorf("request carried both %s and %s; the server rejects a field sent twice", camel, k.key)
+				for _, k := range argKeys {
+					if want := "--" + flag + " " + k.key + " is 1 but"; !strings.Contains(res.stderr, want) {
+						t.Errorf("stderr %q does not contain %q", res.stderr, want)
 					}
 				}
 			})
-			for _, v := range []string{`"other"`, `null`, `5`, `["` + k.value + `"]`} {
-				t.Run(label+"/"+k.key+"="+v, func(t *testing.T) {
-					res, sent := run(t, object(fmt.Sprintf("%q:%s", k.key, v)))
-					if res.exit != exitUsage || len(sent) != 0 {
-						t.Fatalf("exit = %d (want %d), %d request(s) sent; stderr=%q", res.exit, exitUsage, len(sent), res.stderr)
-					}
-					want := fmt.Sprintf("--%s %s is %s but %s is %q;", flag, k.key, v, k.owner, k.value)
-					if !strings.Contains(res.stderr, want) {
-						t.Errorf("stderr %q does not contain %q", res.stderr, want)
-					}
-				})
-			}
 		}
-		// Every offender is listed in one message.
-		t.Run(label+"/all", func(t *testing.T) {
-			var members []string
-			for _, k := range flagKeys {
-				members = append(members, fmt.Sprintf("%q:1", k))
-			}
-			for _, k := range argKeys {
-				members = append(members, fmt.Sprintf("%q:1", k.key))
-			}
-			res, sent := run(t, object(members...))
-			if res.exit != exitUsage || len(sent) != 0 {
-				t.Fatalf("exit = %d (want %d), %d request(s) sent; stderr=%q", res.exit, exitUsage, len(sent), res.stderr)
-			}
-			if len(flagKeys) > 0 {
-				if want := "--" + flag + " must not contain " + strings.Join(flagKeys, ", ") + ";"; !strings.Contains(res.stderr, want) {
-					t.Errorf("stderr %q does not contain %q", res.stderr, want)
-				}
-			}
-			for _, k := range argKeys {
-				if want := "--" + flag + " " + k.key + " is 1 but"; !strings.Contains(res.stderr, want) {
-					t.Errorf("stderr %q does not contain %q", res.stderr, want)
-				}
-			}
-		})
 	}
 }
 
 type argOwnedKey struct{ key, owner, value string }
 
 // splitOwnedKeys reads the declared keys of the named command from the
-// annotation on --<flag> (none if the command lacks it): flag-owned keys, and
-// positional-owned keys with the positional value they may equal.
-func splitOwnedKeys(t *testing.T, name, flag string, positionals []string) (flagKeys []string, argKeys []argOwnedKey) {
+// annotation on --<flag> (none if the command lacks it): flag-owned keys with
+// the flag that owns each, and positional-owned keys with the positional value
+// they may equal.
+func splitOwnedKeys(t *testing.T, name, flag string, positionals []string) (flagKeys []string, flagOwners map[string]string, argKeys []argOwnedKey) {
 	t.Helper()
+	flagOwners = map[string]string{}
 	walkCommandTree(func(c *cobra.Command) {
 		f := c.Flags().Lookup(flag)
 		if c.CommandPath() != name || f == nil {
@@ -423,6 +426,7 @@ func splitOwnedKeys(t *testing.T, name, flag string, positionals []string) (flag
 			p := strings.Split(e, "\x1f")
 			if p[2] == "" {
 				flagKeys = append(flagKeys, p[0])
+				flagOwners[p[0]] = p[1]
 				continue
 			}
 			pos, _ := strconv.Atoi(p[3])
@@ -432,7 +436,7 @@ func splitOwnedKeys(t *testing.T, name, flag string, positionals []string) (flag
 			argKeys = append(argKeys, argOwnedKey{p[0], p[1], positionals[pos]})
 		}
 	})
-	return flagKeys, argKeys
+	return flagKeys, flagOwners, argKeys
 }
 
 // findKey returns the first value of key anywhere in the request body.
