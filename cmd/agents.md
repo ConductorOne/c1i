@@ -1134,7 +1134,14 @@ resource with `--resource-id` likewise means you drop
 - `automations update <automation-id> --enabled` succeeds on an automation
   with `isDraft: true`, and `isDraft` stays `true`. `--body-file` with
   `--update-mask triggers` replaces the published `triggers` and increments
-  `currentVersion`; `isDraft` and `draftTriggers` are left as they were. An
+  `currentVersion`; `isDraft` and `draftTriggers` are left as they were.
+  `--update-mask automationSteps` updates only the published steps;
+  `draftAutomationSteps` stays as it was. A manual `execute` uses
+  `draftAutomationSteps` whenever the automation has any draft steps or draft
+  triggers, so masking only `automationSteps` leaves the draft stale. To
+  publish steps (so `execute` uses the new version): `--update-mask
+  automationSteps,draftAutomationSteps` (add `triggers,draftTriggers` when
+  triggers also change). An
   unknown camelCase mask path is a `400`, `invalid update_mask`; a snake_case
   one is a `400`, `FieldMask.paths contains invalid path`. A malformed id is a
   `400` (`value does not match regex pattern "^[a-zA-Z0-9]{27}$"`, exit `2`),
@@ -1158,8 +1165,11 @@ resource with `--resource-id` likewise means you drop
   is no longer supported"; "CreateRevokeTasks step is deprecated and no
   longer allowed. It is replaced by CreateRevokeTasksV2").
   `automations execute <automation-id>` starts a run, even of a disabled
-  automation, and prints `{"executionId"}`. `--context-file` is a JSON object
-  sent as the run's context; `--body-file` is the full request, verbatim
+  automation, and prints `{"executionId"}`. A manual execute uses
+  `draftAutomationSteps` when the automation has any draft steps or draft
+  triggers, and `automationSteps` otherwise; trigger-fired runs always use
+  `automationSteps`. `--context-file` is a JSON object sent as the run's
+  context; `--body-file` is the full request, verbatim
   (`{"context":{"context":{...}}}`), but its `id` must be absent or equal the
   positional, and a plain context object is refused with a pointer to
   `--context-file`; the two flags are mutually exclusive.

@@ -1806,7 +1806,13 @@ steps, draft or circuit-breaker fields, pass an Automation object with
 `--body-file` and list the camelCase fields to change in `--update-mask` (see
 [Update masks](#update-masks)). Masking `triggers` replaces the published
 triggers and increments `currentVersion`; `draftTriggers` and `isDraft` are
-left as they were.
+left as they were. Masking `automationSteps` updates only the published steps;
+`draftAutomationSteps` stays as it was. Because a manual `execute` uses
+`draftAutomationSteps` whenever the automation has any draft steps or draft
+triggers, masking only `automationSteps` leaves the draft stale and the next
+manual execute will still run the old draft. To publish steps (so `execute`
+uses the new version): `--update-mask automationSteps,draftAutomationSteps`
+(add `triggers,draftTriggers` when triggers also change).
 
 `automations delete` is a soft delete (see [Soft delete](#soft-delete)) and
 prints `{}`. `automations update` prints the automation unwrapped
@@ -1836,7 +1842,12 @@ spelling, `--steps-file` or `--body-file`) before sending anything,
 "CreateRevokeTasks step is deprecated and no longer allowed. It is replaced
 by CreateRevokeTasksV2") rather than running them.
 
-`automations execute` prints `{"executionId": "..."}`; `--context-file` is a
+`automations execute` prints `{"executionId": "..."}`; a manual execute uses
+`draftAutomationSteps` (the draft) when the automation has any draft steps or
+draft triggers, and `automationSteps` (the published version) otherwise.
+Executions started by a trigger always use `automationSteps`. After `create`,
+both fields are equal (the server copies published steps into the draft), so
+`execute` picks up new steps right after `create`. `--context-file` is a
 JSON object sent as the execution's context. `--body-file` instead sends the
 full request (`{"context":{"context":{...}}}`), dropping an id equal to the
 positional; the automation id comes from the positional argument, so a body id

@@ -28,7 +28,14 @@ required together, mutually exclusive with the flags above). The object is
 sent verbatim, with "id" set to <automation-id>. Mask paths are camelCase,
 comma-separated; spaces around them are trimmed. Masking "triggers" replaces
 the published triggers and increments currentVersion; isDraft and
-draftTriggers stay as they were. An unknown camelCase path is a 400,
+draftTriggers stay as they were. Masking "automationSteps" updates only the
+published steps; draftAutomationSteps stays as it was. Because a manual
+execute uses draftAutomationSteps whenever the automation has any draft steps
+or draft triggers (see "automations execute --help"), masking only
+automationSteps leaves the draft stale and the next manual execute will still
+run the old draft. To publish steps (make execute use the new version):
+  --update-mask automationSteps,draftAutomationSteps
+Add triggers,draftTriggers when triggers also change. An unknown camelCase path is a 400,
 "invalid update_mask"; a snake_case path is a 400, "FieldMask.paths contains
 invalid path" (both exit 2). A step naming evaluateExpressions or
 createRevokeTasks (either spelling) in automationSteps or

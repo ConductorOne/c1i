@@ -31,6 +31,12 @@ pretty JSON, {"executionId": "..."}.
 Read the execution with "automations executions get <execution-id>"; stop it
 with "automations executions terminate <execution-id>".
 
+A manual execute uses draftAutomationSteps (the draft) when the automation
+has any draft steps or draft triggers; otherwise it uses automationSteps
+(the published version). After create, both fields are equal, so execute
+picks up the new steps right after create. Executions started by a trigger
+always use automationSteps, regardless of drafts.
+
 --context-file is a JSON object sent as the execution's context (the request's
 context.context), the values the automation's steps read. --body-file is the
 full ExecuteAutomation request, sent as-is except that an id equal to the positional is dropped, so a context there goes under
