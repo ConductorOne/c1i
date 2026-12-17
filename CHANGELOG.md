@@ -6,6 +6,13 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- `mcp servers list` and `mcp servers search` help text now explains that MCP
+  servers are scoped to a single app (the C1 REST API has no tenant-wide list
+  or search endpoint), and directs users to `c1i apps list` to enumerate app
+  IDs. The `--app-id` flag description includes the same hint.
+
 ### Added
 
 - Released binaries show an update notice after successful terminal commands

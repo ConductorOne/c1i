@@ -10,6 +10,11 @@ import (
 var mcpServersListCmd = &cobra.Command{
 	Use:   "list",
 	Short: "List MCP servers registered under an app (NDJSON output)",
+	Long: `List MCP servers registered under a single app.
+
+MCP servers are always scoped to a single app: the C1 REST API has no
+tenant-wide list endpoint. Use 'c1i apps list' to enumerate app IDs, then
+pass one with --app-id. To search within that app, use 'mcp servers search'.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 
 		c, err := listClientFor(cmd)
@@ -35,7 +40,7 @@ func serverListSpec(ctx context.Context, appID string) pageSpec[serverView] {
 }
 
 func init() {
-	mcpServersListCmd.Flags().String("app-id", "", "Application ID")
+	mcpServersListCmd.Flags().String("app-id", "", "Application ID (run 'c1i apps list' to find IDs)")
 	addPaginationFlags(mcpServersListCmd)
 	markRequired(mcpServersListCmd, "app-id")
 	mcpServersCmd.AddCommand(mcpServersListCmd)
