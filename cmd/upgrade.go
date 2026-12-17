@@ -243,6 +243,7 @@ func init() {
 	_ = upgradeCmd.RegisterFlagCompletionFunc("channel", cobra.FixedCompletions([]string{"stable", "latest", "preview"}, cobra.ShellCompDirectiveNoFileComp))
 	upgradeCmd.Flags().BoolP("yes", "y", false, "Skip the confirmation prompt")
 	markChangesState(upgradeCmd)
+	markPreviewFlag(upgradeCmd, "check")
 	rootCmd.AddCommand(upgradeCmd)
 }
 

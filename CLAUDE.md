@@ -445,18 +445,18 @@ tracked root file outside its allowlist. Stage explicit paths rather than `-A`.
   | `7` | tool-execution error (`mcp gateway call` result has `isError: true`) |
   | `8` | a system beyond C1 or the protocol layer failed (an unreachable gateway, an upstream connector failure, an EXTERNAL MCP server `test-connection` reports unreachable, or a protocol-level JSON-RPC error) |
 
-`brokenPipeError` marks a stdout write that failed because the downstream
-reader closed the pipe before c1i finished writing (EPIPE on Unix with SIGPIPE
-ignored). It exits 0, silently, only when it is the whole error and the
-command changes no state (`runExitCode`); joined with any other failure, that
-failure's code wins. A command that changes state outside the mutation helpers
-calls `markChangesState` in its `init` (auth login/rotate/logout, `upgrade`,
-`mcp gateway call`), so its closed pipe exits 1 (a mutation's or upgrade's
-`--dry-run`, `upgrade --check`); `api` decides per request (`apiWrites`) and
-wraps a write's output failure with `appliedAfter`; cobra's `completion` scripts go through `wrapOutputErr`
-via `wrapCompletionOutput`; a
-write after its change wraps the failure with
-`appliedAfter` (`mutationError{applied: appliedTrue}`).
+`brokenPipeError` (from `wrapOutputErr`) marks a stdout write that failed
+because the reader closed the pipe (EPIPE; SIGPIPE is ignored on Unix). It
+exits 0, silently, only when it is the whole error and the command changes no
+state (`runExitCode`/`changesState`); joined with any other failure, that
+failure's code wins. Mutations (`markMutating`) and commands tagged
+`markChangesState` (auth login/rotate/logout, `upgrade`, `mcp gateway call`)
+exit 1 on it, except a preview (`--dry-run`, `upgrade --check`:
+`previewOnly`). `api` decides per request (`apiWrites`). cobra's `completion`
+scripts go through `wrapOutputErr` via `wrapCompletionOutput`. A write that
+fails after a change outside the mutation helpers is wrapped with
+`appliedAfter` (`applied: true`); `mcp gateway call` marks it
+`applied: "unknown"`.
 `stepUpRequiredError` marks a plain approval C1 refused because the step
 requires step-up; it exits 1 and names the task URL plus the retry flag.
 `logoutRevokeError` marks a logout whose revoke failed, so nothing was removed;

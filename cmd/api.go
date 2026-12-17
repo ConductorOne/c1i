@@ -222,6 +222,7 @@ intended non-GET REST write.`,
 
 		// fetch sends the request for the page at token (through c, which may be a test fake, not the engine's client); paging rides the query
 		// string for GET/DELETE and the body for POST/PUT/PATCH.
+		sent := false
 		fetch := func(_ *client.Client, _ int, token string) ([]byte, error) {
 			reqPath, bodyBytes := path, rawBody
 			if paginate && token != "" && bodyObj == nil {
@@ -248,6 +249,7 @@ intended non-GET REST write.`,
 				}
 				return nil, fmt.Errorf("API error: %w", err)
 			}
+			sent = true
 			return data, nil
 		}
 
@@ -277,8 +279,8 @@ intended non-GET REST write.`,
 			Enc:   newEmitter(cmd),
 			Limit: limit,
 		})
-		// A closed pipe means a page was fetched, so a write already landed.
-		if bpe := (*brokenPipeError)(nil); apiWrites(method, path) && errors.As(err, &bpe) {
+		// Once any request succeeded, a write landed: every later failure is applied.
+		if apiWrites(method, path) && sent {
 			return appliedAfter(method+" "+redact.URL(path)+" succeeded", err)
 		}
 		return err

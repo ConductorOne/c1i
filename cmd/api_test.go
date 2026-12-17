@@ -1484,3 +1484,47 @@ func TestAPINullBodyIsUsageError(t *testing.T) {
 		})
 	}
 }
+
+// A paginated write's first request lands, so any later failure, not only a
+// closed pipe, reports applied: true, as the non-paginated path does.
+func TestAPIPaginatedWriteFailureReportsApplied(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		second   bool // serve a next page whose fetch fails
+		out      io.Writer
+		requests int
+	}{
+		{"full disk", false, &failAfterWriter{}, 1},
+		{"later page fails", true, &bytes.Buffer{}, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var requests int
+			srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests++
+				w.Header().Set("Content-Type", "application/json")
+				if requests > 1 {
+					// The stub client ignores status, so fail the page by shape.
+					_, _ = fmt.Fprint(w, `not json`)
+					return
+				}
+				next := ""
+				if tc.second {
+					next = "p2"
+				}
+				_, _ = fmt.Fprintf(w, `{"list":[{"id":"t1"}],"nextPageToken":%q}`, next)
+			}))
+			defer srv.Close()
+			stubNewAPIClient(t, srv)
+			t.Setenv("C1I_URL", srv.URL)
+
+			r := runCLI(t, nil, tc.out, "--error-format", "json", "api",
+				"--path", "/api/v1/things/1", "--method", "PATCH", "--body", `{}`, "--paginate")
+			if requests != tc.requests {
+				t.Fatalf("made %d requests, want %d (exit %d, err %v)", requests, tc.requests, r.exit, r.err)
+			}
+			if r.exit == exitOK || !strings.Contains(r.stderr, `"applied":true`) {
+				t.Errorf("exit = %d stderr = %q, want a failure with applied: true", r.exit, r.stderr)
+			}
+		})
+	}
+}

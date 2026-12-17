@@ -129,15 +129,31 @@ func withCompletionWriter(t *testing.T, out io.Writer) {
 	})
 }
 
-// The closed-pipe rule is per command: a mutation's --dry-run preview still
-// exits 1.
-func TestDryRunIntoAClosedPipeExitsOne(t *testing.T) {
+// A mutation's --dry-run preview changes nothing, so a closed pipe exits 0,
+// as api's does.
+func TestDryRunIntoAClosedPipeExitsZero(t *testing.T) {
 	t.Setenv("C1I_URL", "https://example.invalid")
 	out := &failAfterWriter{err: syscall.EPIPE}
 	r := runCLI(t, nil, out, "--dry-run", "service-principals", "create", "--display-name", "a")
 	var bpe *brokenPipeError
-	if !errors.As(r.err, &bpe) || r.exit != exitError {
-		t.Errorf("exit = %d (err %v), want %d from a closed pipe", r.exit, r.err, exitError)
+	if !errors.As(r.err, &bpe) || r.exit != exitOK || r.stderr != "" {
+		t.Errorf("exit = %d stderr = %q (err %v), want 0 from a closed pipe", r.exit, r.stderr, r.err)
+	}
+}
+
+// upgrade --check only reports, so a closed pipe exits 0; a real upgrade
+// still exits 1.
+func TestUpgradeCheckIntoAClosedPipeExitsZero(t *testing.T) {
+	resetCmdFlags(t, upgradeCmd)
+	err := wrapOutputErr(syscall.EPIPE)
+	if got := runExitCode(upgradeCmd, err); got != exitError {
+		t.Errorf("upgrade: exit = %d, want %d", got, exitError)
+	}
+	if ferr := upgradeCmd.Flags().Set("check", "true"); ferr != nil {
+		t.Fatal(ferr)
+	}
+	if got := runExitCode(upgradeCmd, err); got != exitOK {
+		t.Errorf("upgrade --check: exit = %d, want %d", got, exitOK)
 	}
 }
 
@@ -197,8 +213,8 @@ func TestAPIDryRunIntoAClosedPipeExitsZero(t *testing.T) {
 	}
 }
 
-// A tool call cannot be known to be read-only, so a closed pipe exits 1; a
-// tool that reported isError still exits 7.
+// A tool call cannot be known to be read-only, so a closed pipe exits 1 with
+// applied: "unknown"; a tool that reported isError still exits 7.
 func TestGatewayCallIntoAClosedPipe(t *testing.T) {
 	for _, tc := range []struct {
 		result string
@@ -207,8 +223,7 @@ func TestGatewayCallIntoAClosedPipe(t *testing.T) {
 		{`{"isError":true,"content":[{"type":"text","text":"boom"}]}`, exitToolError},
 		{`{"isError":false,"content":[]}`, exitError},
 	} {
-		cmd := &cobra.Command{}
-		restoreCmdWriters(t)
+		cmd := &cobra.Command{} // local, so no writer to restore
 		cmd.SetOut(&failAfterWriter{err: syscall.EPIPE})
 		err := renderCallResult(cmd, "my_tool", []byte(tc.result))
 		if !errors.Is(err, syscall.EPIPE) {
@@ -216,6 +231,11 @@ func TestGatewayCallIntoAClosedPipe(t *testing.T) {
 		}
 		if got := runExitCode(mcpGatewayCallCmd, err); got != tc.want {
 			t.Errorf("%s: exit = %d (err %v), want %d", tc.result, got, err, tc.want)
+		}
+		var stderr strings.Builder
+		writeError(&stderr, err, "json", mcpGatewayCallCmd)
+		if !strings.Contains(stderr.String(), `"applied":"unknown"`) {
+			t.Errorf("%s: stderr = %q, want applied: \"unknown\"", tc.result, stderr.String())
 		}
 	}
 }

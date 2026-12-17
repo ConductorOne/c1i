@@ -44,12 +44,16 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   dying with 141 (SIGPIPE) when a downstream reader (`head`, `jq`, a pager)
   closes stdout early. A command that changes state (any mutation, `auth
   login`, `auth rotate`, `auth logout`, `upgrade`, `mcp gateway call`) exits 1
-  instead. The rule is per command, so a mutation's or `upgrade`'s
-  `--dry-run`, and `upgrade --check`, also exit 1. `api` decides by request:
-  a method other than GET, except a POST to a read-only route such as a search,
-  exits 1 with `applied: true` under `--error-format json` once sent. A tool
-  that reported `isError` still exits 7. On Windows a closed pipe still exits
-  1.
+  instead, and `mcp gateway call` reports `applied: "unknown"` under
+  `--error-format json`. A preview sends nothing, so a mutation's or
+  `upgrade`'s `--dry-run`, and `upgrade --check`, exit 0. `api` decides by
+  request: a method other than GET, except a POST to a read-only route such as
+  a search, exits 1 with `applied: true` under `--error-format json` once sent.
+  A tool that reported `isError` still exits 7. On Windows a closed pipe still
+  exits 1.
+- `api --paginate` with a write method reports `applied: true` under
+  `--error-format json` when any failure follows the first request (a full
+  disk, a later page's error), as it already did without `--paginate`.
 - `auth login` and `auth rotate` stop before polling when the device-flow
   prompt cannot be written, so no credential is created that the user never
   saw a code for (exit 1). A write that fails after the new credential is

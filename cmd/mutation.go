@@ -53,6 +53,30 @@ func changesState(c *cobra.Command) bool {
 	return isMutating(c) || (c != nil && c.Annotations[changesStateAnnotation] == "true")
 }
 
+const previewFlagAnnotation = "c1i/preview-flag"
+
+// markPreviewFlag names a bool flag that makes c a report that changes nothing
+// (upgrade --check), so a closed stdout exits 0 as --dry-run does.
+func markPreviewFlag(c *cobra.Command, flag string) {
+	if c.Annotations == nil {
+		c.Annotations = map[string]string{}
+	}
+	c.Annotations[previewFlagAnnotation] = flag
+}
+
+// previewOnly reports whether the run that ran sent nothing: --dry-run, or
+// its preview flag. State commands that cannot preview refuse --dry-run.
+func previewOnly(ran *cobra.Command) bool {
+	if dryRunActive() {
+		return true
+	}
+	if ran == nil || ran.Annotations[previewFlagAnnotation] == "" {
+		return false
+	}
+	on, _ := ran.Flags().GetBool(ran.Annotations[previewFlagAnnotation])
+	return on
+}
+
 // unwrapRule is how a response becomes the printed document; the zero value is
 // byID("id"). It must match the family's read.
 type unwrapRule struct {

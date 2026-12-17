@@ -435,13 +435,14 @@ func exitCode(err error) int {
 }
 
 // onlyBrokenPipe reports whether every branch of err ends in a
-// brokenPipeError. A mutationError never qualifies: its change was applied.
+// brokenPipeError. A mutationError qualifies only as a bare applied: false
+// (a dry-run preview); runExitCode still exits 1 unless nothing was sent.
 func onlyBrokenPipe(err error) bool {
 	switch e := err.(type) {
 	case *brokenPipeError:
 		return true
 	case *mutationError:
-		return false
+		return e.applied == appliedFalse && e.exit == 0 && len(e.steps) == 0 && e.batch == nil && onlyBrokenPipe(e.err)
 	case interface{ Unwrap() []error }:
 		errs := e.Unwrap()
 		for _, x := range errs {
@@ -457,10 +458,10 @@ func onlyBrokenPipe(err error) bool {
 }
 
 // runExitCode is exitCode for the command that ran: a closed pipe exits 0
-// only on a command that changes no state.
+// only on a command that changes no state, or a preview of one.
 func runExitCode(ran *cobra.Command, err error) int {
 	ec := exitCode(err)
-	if ec == exitOK && err != nil && changesState(ran) {
+	if ec == exitOK && err != nil && changesState(ran) && !previewOnly(ran) {
 		return exitError
 	}
 	return ec

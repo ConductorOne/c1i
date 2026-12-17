@@ -79,6 +79,10 @@ the raw MCP result is never projected (extract with jq).
 func renderCallResult(cmd *cobra.Command, toolName string, result json.RawMessage) error {
 	// The tool's verdict holds even when stdout is gone, so exit 7 wins.
 	werr := writeRawObject(cmd, result)
+	if werr != nil {
+		// The tool ran; whether it changed anything is unknown.
+		werr = &mutationError{err: fmt.Errorf("tool %q ran but %w", toolName, werr), applied: appliedUnknown}
+	}
 	var toolErr error
 	switch classifyIsError(result) {
 	case isErrorTrue:
