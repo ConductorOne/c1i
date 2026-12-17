@@ -61,6 +61,16 @@ func TestOperationalHelpStatesDecisionBoundaries(t *testing.T) {
 			text: mcpServersSearchCmd.Long,
 			want: []string{"scoped to a single app", "no tenant-wide", "c1i apps list"},
 		},
+		{
+			name: "mcp servers list --app-id hint",
+			text: mcpServersListCmd.Flags().Lookup("app-id").Usage,
+			want: []string{"c1i apps list"},
+		},
+		{
+			name: "mcp servers search --app-id hint",
+			text: mcpServersSearchCmd.Flags().Lookup("app-id").Usage,
+			want: []string{"c1i apps list"},
+		},
 	}
 
 	for _, tc := range cases {
