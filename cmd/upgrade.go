@@ -145,22 +145,19 @@ installing nothing.
 		if cmp, ok := selfupdate.CompareVersions(manifest.Semver, target); !ok || cmp != 0 {
 			return &upstreamError{fmt.Errorf("manifest for %q reports version %q; refusing the mismatch", target, manifest.Semver)}
 		}
-		if entry.Signature == "" || entry.Certificate == "" || manifest.SignatureBundleHref == "" {
-			return &upstreamError{fmt.Errorf("release %q carries incomplete signature material", target)}
+		if manifest.SignatureBundleHref == "" {
+			return externalServiceError(errors.New("bundle not listed; this copy cannot verify the release; reinstall: download the current build from https://dist.conductorone.com/ConductorOne/c1i or use the install method in the README's Installation section"), "verifying the %q release", target)
 		}
-		sig, err := dist.GetBytes(cmd.Context(), entry.Signature)
+		manifestBundle, err := dist.GetBytes(cmd.Context(), manifest.SignatureBundleHref)
 		if err != nil {
-			return externalServiceError(err, "fetching the %q manifest signature", target)
+			return externalServiceError(err, "download failed for %q manifest bundle; try again; if the failure persists, reinstall from https://dist.conductorone.com/ConductorOne/c1i", target)
 		}
-		cert, err := dist.GetBytes(cmd.Context(), entry.Certificate)
-		if err != nil {
-			return externalServiceError(err, "fetching the %q manifest certificate", target)
-		}
-		rekorBundle, err := dist.GetBytes(cmd.Context(), manifest.SignatureBundleHref)
-		if err != nil {
-			return externalServiceError(err, "fetching the %q manifest Rekor bundle", target)
-		}
-		if err := dist.VerifyManifest(cmd.Context(), manifestBytes, sig, cert, rekorBundle, manifest.Semver); err != nil {
+		if err := dist.VerifyManifest(cmd.Context(), manifestBytes, manifestBundle,
+			selfupdate.ReleaseSourceRepositoryURI, manifest.Semver, selfupdate.ReleaseSANPattern); err != nil {
+			var download *selfupdate.TrustRootError
+			if errors.As(err, &download) {
+				return externalServiceError(err, "download failed for the Sigstore trust root; try again; if the failure persists, reinstall from https://dist.conductorone.com/ConductorOne/c1i")
+			}
 			return externalServiceError(err, "verifying the %q release", target)
 		}
 

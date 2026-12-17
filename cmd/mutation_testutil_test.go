@@ -186,8 +186,8 @@ type stubReporter interface {
 // test if a client is built.
 func stubMutationClient(t stubReporter, srv *httptest.Server, retries int) {
 	t.Helper()
-	orig := newClient
-	newClient = func(_ *cobra.Command, _ string) (*client.Client, error) {
+	orig, origCred := newClient, newCredentialClient
+	build := func() (*client.Client, error) {
 		if srv == nil {
 			t.Error("a client was built")
 			return nil, &client.AuthError{Err: io.EOF}
@@ -197,7 +197,9 @@ func stubMutationClient(t stubReporter, srv *httptest.Server, retries int) {
 		}
 		return client.NewForTesting(srv.URL, srv.Client(), client.WithMaxRetries(retries)), nil
 	}
-	t.Cleanup(func() { newClient = orig })
+	newClient = func(_ *cobra.Command, _ string) (*client.Client, error) { return build() }
+	newCredentialClient = func(_ *cobra.Command, _, _, _ string) (*client.Client, error) { return build() }
+	t.Cleanup(func() { newClient, newCredentialClient = orig, origCred })
 }
 
 // wantPreview is the exact stdout of a one-request preview; body is the

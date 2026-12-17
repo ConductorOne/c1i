@@ -286,7 +286,7 @@ func TestDecoysUpdateNothingToUpdate(t *testing.T) {
 
 func TestDecoysDeleteSendsDelete(t *testing.T) {
 	withCatalogDryRun(t, false)
-	srv, reqs := webhooksServer(t, `{}`)
+	srv, methods := decoyDeleteServer(t, http.StatusOK, `{"decoy":{"id":"d-1","kind":"DECOY_KIND_CONNECTOR_CLIENT"}}`)
 	out, err := runWebhookCmd(t, srv, decoysDeleteCmd, []string{"d-1"}, nil)
 	if err != nil {
 		t.Fatalf("RunE: %v", err)
@@ -294,8 +294,8 @@ func TestDecoysDeleteSendsDelete(t *testing.T) {
 	if out != "{}\n" {
 		t.Errorf("output = %q, want the API's {}", out)
 	}
-	if len(*reqs) != 1 || (*reqs)[0].method != http.MethodDelete || (*reqs)[0].path != "/api/v1/decoys/d-1" {
-		t.Errorf("requests = %#v", *reqs)
+	if got := *methods; len(got) != 2 || got[0] != http.MethodGet || got[1] != http.MethodDelete {
+		t.Errorf("methods = %v, want GET then DELETE", got)
 	}
 }
 

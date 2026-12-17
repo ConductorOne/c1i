@@ -407,7 +407,7 @@ var mutationTable = []mutationRow{
 	{cmd: "decoys create", args: []string{"--workload-fed-provider-id", "p-1", "--workload-fed-condition", "true", "--workload-fed-service-principal-user-id", "u-1", "--display-name", "zz"}, body: tblDecoy, want: tblDecoyDoc, ids: idPath, method: "POST", path: "/api/v1/decoys", reads: 1},
 	{cmd: "decoys update", args: []string{"d-1", "--disabled"}, body: tblDecoy, want: tblDecoyDoc, ids: idPath, method: "PATCH", path: "/api/v1/decoys/d-1", reads: 1},
 	{cmd: "decoys rotate", args: []string{"d-1"}, body: tblDecoy, want: tblDecoyDoc, ids: idPath, method: "POST", path: "/api/v1/decoys/d-1/rotate"},
-	{cmd: "decoys delete", args: []string{"d-1"}, body: `{}`, method: "DELETE", path: "/api/v1/decoys/d-1"},
+	{cmd: "decoys delete", args: []string{"d-1"}, body: `{}`, method: "DELETE", path: "/api/v1/decoys/d-1", reads: 1},
 	// hooks and users set-delegation
 	{cmd: "hooks create", args: []string{"--display-name", "zz", "--event", "pre-tool-use", "--function-id", "fn-1"}, body: `{"hook":{"id":"hk-1","displayName":"zz"}}`, want: `{"id":"hk-1","displayName":"zz"}`, ids: idPath, method: "POST", path: "/api/v1/hooks", reads: 1},
 	{cmd: "hooks update", args: []string{"hk-1", "--priority", "3"}, body: `{"hook":{"id":"hk-1","displayName":"zz"}}`, want: `{"id":"hk-1","displayName":"zz"}`, ids: idPath, method: "POST", path: "/api/v1/hooks/hk-1"},

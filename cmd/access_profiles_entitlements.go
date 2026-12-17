@@ -86,7 +86,7 @@ var accessProfilesRequestableEntitlementsAddCmd = &cobra.Command{
 		body := buildRequestableEntitlementsBody(cmd, refs)
 		path := client.Path("/api/v1/catalogs/%s/requestable_entries", args[0])
 		return sendMutation(cmd, mutation{Method: http.MethodPost, Path: path, Body: body},
-			withErrorMap(mapRequestableEntitlementAddErr(args[0])))
+			withErrorMap(func(_ string, err error) error { return mapRequestableEntitlementAddErr(args[0])(err) }))
 	},
 }
 

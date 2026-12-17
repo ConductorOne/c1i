@@ -18,6 +18,7 @@ covers what you need yet.
   docs page <path>               Fetch a full documentation page
   docs endpoints [--filter <p>]  List all API endpoints (filterable)
   docs endpoint <path>           Show full schema for a specific endpoint
+  docs schema <component-name>   Show a named component schema ($refs expanded where reachable)
   docs openapi                   Dump the raw OpenAPI spec
   docs guide [name]              Print an embedded task-oriented runbook (list names if omitted)
   docs map [--json]              Print the live command tree (families, commands, descriptions)

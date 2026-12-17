@@ -49,11 +49,42 @@ Only the bearer c1i attaches automatically for REST commands is cached and
 reused across invocations until it nears expiry, so a run of one-shot commands
 does not write a `client_credentials` audit event each time. It uses the OS
 keychain when available; on Unix-like hosts without a usable keyring, it uses
-a hardened `0600` file fallback. `auth token` and `mcp gateway` always mint a
-fresh bearer and never persist it.
+a hardened `0600` file fallback. `auth token`, `auth status` and `mcp gateway` always mint a
+fresh bearer and never persist it; `auth token --fields` is a usage error
+because its default output is a raw token, not a JSON object.
 `C1I_NO_TOKEN_CACHE=1`/`true` disables the REST-client cache (`0`/`false` keep
 it; any other value exits 2). Exactly one of `C1I_CLIENT_ID`/`C1I_CLIENT_SECRET`
-set also exits 2; `auth login` and `auth logout` still run and warn on stderr.
+set also exits 2; `auth login`, `auth logout` and `auth rotate` still run and warn on stderr.
+Browser login creates a credential that expires after 30 days by default.
+`--expires` takes `720h`, `30d`, or `none`, and `--no-expiry` opts out
+entirely; both apply only to browser login. After a browser login or rotate, c1i prints
+the issued credential's expiry, or explicitly says that it does not expire.
+`c1i auth rotate` creates a new credential and revokes the one it replaced; a browser `c1i auth login` does
+too unless `--keep-previous` is given (a failed revoke there only warns).
+Neither revokes the client `C1I_CLIENT_ID` names. A previous client the
+approving user cannot find (404) may still be active: login warns, rotate
+exits 1. Revocation only covers a credential c1i created **and recorded**: one
+stored by c1i 0.12.0 or earlier has no recorded metadata, so login, logout and
+rotate warn and leave it active (delete it in C1.ai). Revocation also stops
+new token mints only; an already-minted bearer is rejected once C1's credential
+cache refreshes (roughly a minute), not after the token's full lifetime. A host
+that copied it can use it only for that short window.
+`c1i auth logout` revokes the personal client c1i created and then removes the
+stored credential; if the revoke fails it removes nothing and exits with the
+API error's code (for example 3 or 6), so rerun it, or revoke the client in C1.ai and
+then log out. An expired or deleted credential (token request 400
+`invalid_client` or 401, or a call 401) is removed as already invalid, with a
+note. A personal client the credential cannot find (404) is kept and logout
+exits 4: check it in C1.ai. With no stored credential, logout prints a no-op line and exits 0 when the file store is readable; if the OS keyring is unavailable and the file store is empty, it exits 1 because it cannot rule out an unreachable keyring credential. Logout does not revoke the client `C1I_CLIENT_ID`
+names (with `C1I_CLIENT_SECRET` set); it removes the stored copy with a note. If the previous credential is
+in the OS keyring and the keyring becomes unavailable only at store time,
+login and rotate delete the new client and change nothing; an already-unavailable
+keyring instead stores the new credential in the 0600 file and revokes the
+recorded previous client by id. `c1i auth status` reports
+the credential class and expiry as text; it has no `--json` or `--verbose`.
+`C1I_REFUSE_FILE_CREDENTIAL=1` makes a
+missing OS keyring an error instead of falling back to a 0600 file; an
+unparseable value exits `2`.
 `c1i auth login` to authenticate; then `c1i auth whoami` before doing
 anything else — it reports both the identity you're acting as (principleId,
 plus userId when the principal has one; email and displayName only when a
@@ -92,7 +123,7 @@ apply it for a whole session; the flag wins for a single invocation.
 |---|---|---|
 | `--url` | `C1I_URL` | tenant host — see above |
 | `--fields` | `C1I_FIELDS` | comma-separated dot-paths to keep in JSON output — see "Reading output" |
-| `--dry-run` | `C1I_DRY_RUN` | preview a mutation (a C1 REST write, or `upgrade`) as one JSON object (`.requests[]`: method, URL, body); it never has an `id`, and credential fields print as `[redacted]` (`upgrade --dry-run` adds an `.upgrade` object); unsupported for `mcp gateway call`, `auth login` and `auth logout` |
+| `--dry-run` | `C1I_DRY_RUN` | preview a mutation (a C1 REST write, or `upgrade`) as one JSON object (`.requests[]`: method, URL, body); it never has an `id`, and credential fields print as `[redacted]` (`upgrade --dry-run` adds an `.upgrade` object); unsupported for `mcp gateway call`, `auth login`, `auth logout` and `auth rotate` |
 | `--debug` | `C1I_DEBUG` | trace API HTTP requests (method, URL, status, timing) to stderr; a URL's username (except `git`), password and secret-named parameter values (names ending in `token`, including pagination cursors such as `page_token`; query, fragment and `;` path parameters) print as `[redacted]`, as in `--dry-run` |
 | `--max-retries` | `C1I_MAX_RETRIES` | retries for transient API failures (`429`/`5xx`); `0` disables; negative exits 2 (flag, env and config alike) |
 | `--error-format` | `C1I_ERROR_FORMAT` | `text` (default) or `json` |
@@ -135,15 +166,17 @@ an unparseable body) exits `8`, whatever the status.
 
 Nor do the fetching `docs` commands call the same place, which matters for
 egress rules and for why one can fail while another works: `docs openapi`,
-`docs endpoints` and `docs endpoint` fetch
+`docs endpoints`, `docs endpoint` and `docs schema` fetch
 `https://www.c1.ai/api/openapi.yaml` (cached 24h at
 `~/.c1i/cache/api-openapi.yaml`, so a run can return rows without sending a
 request), while `docs search` and `docs page` call a third party —
 `api.mintlify.com` — with a public client-side key. `docs search` is semantic
 with no relevance threshold, so it always returns up to 10 plausible hits even
 for a nonsense query: never read a result as proof a concept exists, or an
-unexpected result as proof it is absent. `docs endpoints --filter` DOES have a
-true no-match. If a spec fetch fails, an expired cache is served with a
+unexpected result as proof it is absent. `docs schema <component-name>`
+shows a named `components/schemas` object (such as `AutomationStep`), expanding
+local `$refs` where the resolver reaches them (repeated refs may remain
+pointers). `docs endpoints --filter` DOES have a true no-match. If a spec fetch fails, an expired cache is served with a
 one-line `Warning:` on stderr naming its age; with no cache, it exits 4 for a
 404, 5 for a 429, 6 for a 5xx, and 8 otherwise. With a cache
 to fall back on, the fetch makes one attempt unless you set `--max-retries` or
@@ -151,6 +184,12 @@ to fall back on, the fetch makes one attempt unless you set `--max-retries` or
 
 Don't store files in `~/.c1i/cache/`: a spec refresh deletes any file there
 that the running version doesn't use.
+
+Released binaries may print an update notice on stderr after success, only
+when stdout and stderr are terminals. Set `C1I_NO_UPDATE_NOTIFIER` or
+`NO_UPDATE_NOTIFIER` (any value, including empty) to disable its anonymous
+background index check and notice; `CI` also disables them. The check follows
+`stable` only, is cached for 24 hours, and never delays command completion.
 
 ## Choosing a command
 
@@ -174,10 +213,10 @@ Two families need a workflow entry point rather than id lookup alone:
 `bulk-create-tasks` are asynchronous and print a `bulkActionId` c1i cannot read
 back, and `create-task --policy-id` looks the policy up first (unknown exits 4).
 `findings routing-rules create` and `findings transformation-rules create` accept `--insert-at N`
-to shift every rule at or after N down one before creating; N is 1-999 (the
-server's order range, so a rule at 999 blocks a shift), the shift is
-multi-request and is not rolled back, and a failure names the rules already
-moved.
+to shift the contiguous run at N, N+1, ... down one before creating (a gap
+stops the shift; duplicate orders in the shifted run are refused before any move); N is 1-999 (the server's order range, so a rule at 999
+blocks only when the run reaches it), the shift is multi-request and is not
+rolled back, and a failure names the rules already moved.
 `role-mining config update --body-file` REPLACES the whole config, and
 `role-mining access-profiles create --body-file` is a multi-operation write;
 read the current config/profile and verify afterwards. `decoys create|rotate`
@@ -254,11 +293,13 @@ fields); `c1i roles get <role-id>` adds a role's `serviceRoles` and
 `permissions`.
 
 Every flag sent to the API as a duration (`--duration-grant`, `--duration`,
-`--expires`, `--callback-timeout`, the `settings ... update` lifetimes and
-intervals) takes a whole-number Go (`8h`, `1h30m`) or
-protobuf (`28800s`) duration, with no sign and no decimals, and is sent in
-seconds. Anything else (`-1h`, `+1h`, `1.5h`, `01h`, empty) exits `2` before
-sending; zero is sent, and the server decides.
+`service-principals credentials create --expires`, `--callback-timeout`, the
+`settings ... update` lifetimes and intervals) takes a whole-number Go (`8h`,
+`1h30m`) or protobuf (`28800s`) duration, with no sign and no decimals, and is
+sent in seconds. Anything else (`-1h`, `+1h`, `1.5h`, `01h`, empty) exits `2`
+before sending; zero is sent, and the server decides. `auth login` and `auth
+rotate --expires` are the exception: they accept day counts, decimals, and
+`none`; see the auth section above.
 
 The cobra tree never drifts from what's implemented. Step down it with
 `--help` at each level:
@@ -312,7 +353,9 @@ authenticating. Which one depends on what you are after:
   (case-insensitive) scopes the schema to one method instead, keeping
   path-level parameters and metadata; an unknown value exits 2 listing the
   accepted methods, and a supported method the path doesn't define exits 2
-  listing the methods it does define.
+  listing the methods it does define. For a named component schema such as
+  `AutomationStep`, use `docs schema <component-name>`; it expands local
+  `$refs` where the resolver reaches them (repeated refs may remain pointers).
 - **A step-by-step runbook**: `docs guide` lists the embedded guides with a
   one-line purpose, and `docs guide <name>` prints one. These are static
   content, no network call. The complete workflow index is:
@@ -407,8 +450,8 @@ APP_ID=$(c1i apps create --display-name "Example" | jq -er .id)
 | Code | Meaning | Do this |
 |---|---|---|
 | 0 | success | — |
-| 1 | generic / unclassified error | inspect the message; on a write, read `applied` (a `--wait` timeout or failed stdout write is `true`) before retrying |
-| 2 | usage error (bad flags/args, an empty, `.` or `..` id, a blank flag or positional, a control character in a path flag (`-o/--output`, `--out-dir`, `--file`, `--*-file`), an invalid header name or a control character in a header value (`api --header`, MCP `--header-name`/`--header-value`/`--bearer-token`, and those fields plus `awsSigv4` `accessKeyId`/`sessionToken` in a `--*-config-file`, either JSON spelling), a control character in a `--config-field` key, a missing, malformed, `null` or wrong-shape `--*-file` input, a non-object element in an array `--*-file` or `--body-file`, a referenced id that exists but is soft-deleted or of the wrong kind (a deleted or wrong-type policy), a refused redirect (but `upgrade` and the `docs` commands exit `8`), or any API `4xx` other than `401`/`403`/`404`/`408`/`429`/`499`) | fix the invocation, don't retry as-is — but read the message first: an API `4xx` can also be a state rejection (e.g. `task is closed`) rather than a bad argument |
+| 1 | generic / unclassified error; also a step-up-required approval (open the printed task URL, then retry with `--step-up-transaction-id`) | inspect the message; on a write, read `applied` (a `--wait` timeout or failed stdout write is `true`) before retrying |
+| 2 | usage error (bad flags/args, an empty, `.` or `..` id, a blank flag or positional, a control character in a path flag (`-o/--output`, `--out-dir`, `--file`, `--*-file`), an invalid header name or a control character in a header value (`api --header`, MCP `--header-name`/`--header-value`/`--bearer-token`, and those fields plus `awsSigv4` `accessKeyId`/`sessionToken` in a `--*-config-file`, either JSON spelling), a control character in a `--config-field` key, a missing, malformed, `null` or wrong-shape `--*-file` input, a non-object element in an array `--*-file` or `--body-file`, a referenced id that exists but is soft-deleted or of the wrong kind (a deleted or wrong-type policy), a refused redirect (but `upgrade` and the `docs` commands exit `8`), a `400` C1 marks `step_up_required` (exit `1` with the task URL), or any API `4xx` other than `401`/`403`/`404`/`408`/`429`/`499`) | fix the invocation, don't retry as-is — but read the message first: an API `4xx` can also be a state rejection (e.g. `task is closed`) rather than a bad argument |
 | 3 | not authenticated, or API `401`/`403` (including a `400`/`401`/`403` from the token endpoint; any other token-endpoint failure exits like an API response: `404` 4, `429` 5, `5xx` or a `200` that is not a token 6) | re-authenticate (`c1i auth login`); a scoped credential needs a role that covers the call |
 | 4 | API `404`, or a referenced id that does not exist, whether the server or a c1i pre-check catches it | stop — the resource/path doesn't exist |
 | 5 | API `429` | back off and retry |
@@ -514,7 +557,7 @@ over `--dry-run` and prints its bare report, `--fields` honoured), adding `.upgr
 `update_available`, `install_method`; `upgrade_command` only for a Homebrew,
 `go install` or container install) plus `asset_url`, `sha256`, `destination` only when an update is due
 on a standalone install. Its `requests` holds just the download `GET`
-(manifest and signature were already fetched), `[]` when nothing downloads.
+(manifest and signature bundle were already fetched), `[]` when nothing downloads.
 `--fields` is exit 2. Credential fields (names ending in token, secret,
 password, signature, apikey and the like; header values; a URL's username (except `git`) and
 password and secret-named parameters) print as `[redacted]`, a non-JSON body as
@@ -527,11 +570,13 @@ sends no write): the pre-send existence checks (user and policy ids, `policies
 update`'s current type), which refuse as a real run does, a
 task action's current policy step without `--policy-step-id`, `functions invoke`'s commit (`--commit-id` checked, or the published one
 looked up), `functions update`'s current display name, `decoys update`'s
-current display name, a hosted MCP
+current display name, `decoys delete`'s kind (to refuse a
+workload-federation decoy), a hosted MCP
 server's catalog id (`mcp servers update-credentials` without `--catalog-id`), or the caller for
 `requests create` without `--user-id`. `mcp gateway call` rejects it: c1i
 cannot preview or suppress a tool's side effects, so inspect the tool first
-and treat its call as live. `auth login` rejects it too.
+and treat its call as live. `auth login`, `auth logout` and `auth rotate`
+reject it too.
 
 A preview checks the input shape and runs the pre-reads a command documents.
 An exit-0 preview does not prove an id exists: a command with no pre-read sends
@@ -564,7 +609,7 @@ There is no rollback, so a failure part-way through leaves the earlier objects
 behind; the error names them, the flags that reuse them, and the create-only
 flags the retry has to drop, and re-running without those flags creates
 duplicates. `findings routing-rules|transformation-rules create --insert-at N`
-also sends a list read, one shift write per rule at or after N, then the create;
+also sends a list read, one shift write per rule in the contiguous run at N.., then the create;
 its `--dry-run` previews every write but still performs the authenticated list
 read, and a failure names the rules already shifted. Only a `CUSTOM` resource type can repeat on one app: a second
 `--resource-type` of any other kind fails with a 500 (exit `6`, though
@@ -892,6 +937,16 @@ resource with `--resource-id` likewise means you drop
   not permitted` at an approval step). Both resolve the current step like
   `approve` and send the id that read returns, so a numeric task id works;
   with `--policy-step-id` nothing is read and the 27-character id is needed.
+- `tasks approve` on a policy step that requires step-up exits 1 and prints the
+  task URL. C1's refusal is HTTP 400, gRPC code 9, with a
+  `google.rpc.ErrorInfo` of domain `stepup`, reason `step_up_required`.
+  Complete the step-up in C1.ai. The task page may already have applied the
+  approval on load, so run `c1i tasks get <id>` first, and only if the step is
+  still open re-run
+  `tasks approve <id> --policy-step-id <step-id> --step-up-transaction-id <step_up_txn>`
+  (the value in the page URL); a retry after the page applied it gets 400
+  `requested policy step ID doesn't match current step`. A 400 C1 does not
+  mark `step_up_required` stays exit 2.
 - The API describes `tasks update-request-data <task-id> --data-file <json>`
   as submitting the request form of a task at a form step (keys:
   `.policy.current.form.form.fields[].name`). Success was not observed: an
@@ -905,8 +960,7 @@ resource with `--resource-id` likewise means you drop
   `.currentState`, `.created`, `.userId` and one event key such as `.comment`
   or `.stateChange`. `--comments-only`/`--exclude-comments` filter comments
   (both together exit 2). The task is read first, so an unknown id exits 4 (the
-  audit endpoint alone returns an empty list) and a numeric id works. `approve-with-step-up` is not
-  wrapped: it hands back a browser `redirectUrl`; use `c1i api`.
+  audit endpoint alone returns an empty list) and a numeric id works.
 - `requests create action --action-id` (request action; `--description`,
   `--form-values-file`, `--group-only`) and `requests create resource-action
   --action-id` (connector resource-create, e.g. a group template;
@@ -1089,8 +1143,12 @@ resource with `--resource-id` likewise means you drop
   siblings; `automations delete` prints `{}`.
 - `automations create` takes `--display-name`, `--description`, `--enabled`,
   `--steps-file` (array, sent as `automationSteps`) and `--triggers-file` (array,
-  sent as `triggers`). `--body-file` sends the full request and excludes every
-  other flag. It prints the automation unwrapped (`jq -er .id`).
+  sent as `triggers`). Each step needs a non-empty `stepName` and one step kind;
+  durations are protobuf strings (`5s`, `7200s`); Go-style values such as `2h`
+  are rejected. Use `c1i docs schema AutomationStep` for the component schema.
+  `--body-file` sends the full request and excludes every other flag. An
+  enabled creation with no steps exits `2` instead of reaching the server's
+  500 "steps cannot be nil". It prints the automation unwrapped (`jq -er .id`).
   `automations create|update` refuse a step naming `evaluateExpressions` or
   `createRevokeTasks` in `automationSteps`/`draftAutomationSteps` (any
   spelling, `--steps-file` or `--body-file`), exit `2` before sending
@@ -1101,8 +1159,17 @@ resource with `--resource-id` likewise means you drop
   longer allowed. It is replaced by CreateRevokeTasksV2").
   `automations execute <automation-id>` starts a run, even of a disabled
   automation, and prints `{"executionId"}`. `--context-file` is a JSON object
-  sent as the run's context. With `--wait`, an end state of ERROR or TERMINATE,
-  or a circuit-breaker pause, exits `1` with `applied: true`; so does a timeout.
+  sent as the run's context; `--body-file` is the full request, verbatim
+  (`{"context":{"context":{...}}}`), but its `id` must be absent or equal the
+  positional, and a plain context object is refused with a pointer to
+  `--context-file`; the two flags are mutually exclusive.
+  With `--wait`, an end state of ERROR or TERMINATE, or a circuit-breaker
+  pause, exits `1` with `applied: true`; so does a timeout.
+  `automations executions list [--state STATE] [--automation-id ID]` streams
+  execution history; `--automation-id` and `--template-id` both filter by
+  automation ID (the API field is `automation_template_id`); they are
+  interchangeable, but supplying both with different values exits `2`. State
+  and ID filters are applied client-side.
   `automations executions get <execution-id>` reads one execution (`.state`);
   `executions terminate` prints `{}`, and the state becomes
   `AUTOMATION_EXECUTION_STATE_TERMINATE` shortly after. `automations
@@ -1212,6 +1279,15 @@ resource with `--resource-id` likewise means you drop
 - `policies delete <policy-id>` is soft: the policy leaves `policies list` and
   the default `search`, but `policies get` still returns it at exit `0` with
   `deletedAt` set (`search --include-deleted` also finds it).
+- `decoys delete <decoy-id>` is soft but has no `deletedAt` projection:
+  `list`/`search` omit it and a repeat delete exits `0`, while `get` still
+  returns it (disabled keeps its pre-delete value) and `update`/`rotate` still
+  succeed; `rotate` returns fresh material. The API's delete also disables the
+  paired credential; the decoy projection does not show it, so `get`'s
+  `disabled: false` is not evidence it is live. A workload-federation decoy
+  cannot be deleted (the API would answer 404; c1i refuses before sending,
+  exit 2); remove its service-principal trust instead. Every delete reads the
+  decoy first (even with `--dry-run`), so it needs decoy read access.
 - `users list` with no `--origin` returns directory-origin users only, so
   local-origin users (service principals among them) and system users are
   missing. Pass `--origin all` for every user, or `--origin local` for
@@ -1228,13 +1304,16 @@ exits 0 without replacing anything for a source build, which prints the
 channel's current release, or a non-standalone install, which prints that
 command (Windows and system installs get a hint but no `upgrade_command`). Without a terminal it needs `-y`/`--yes`. `stable` is the
 default channel; `latest` and `preview` are separate channels. `--dry-run`
-fetches and verifies the release (index, manifest, signature, TUF root) and
+fetches and verifies the release (index, manifest, signature bundle, TUF root) and
 checks the install directory is writable, then prints a JSON preview (see "Before you mutate"); it takes no lock, doesn't prompt, and installs nothing.
 
 Exit codes treat the distribution center as a system beyond C1: a dist `404`,
 `429`, or `5xx` exits 4, 5, or 6, but any other
-dist `4xx`, a refused redirect, a redirect loop, a non-JSON `200`, or a TUF, signature, or
-checksum failure exits 8.
+dist `4xx`, a refused redirect, a redirect loop, a non-JSON `200`, or a signature
+or checksum failure exits 8. Trust-root download failures keep the same HTTP
+exit codes; other trust-root failures exit 8. Manifest verification accepts the
+older cosign bundle encoding and Sigstore v0.3 message-signature bundles without
+the detached signature/certificate pair.
 
 ## Carry forward
 

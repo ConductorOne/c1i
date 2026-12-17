@@ -22,9 +22,14 @@ composes directly:
     https://your-tenant.conductor.one/api/v1/...
 
 Use --json to also see the token type and absolute expiry (RFC3339).
+--fields is rejected: the default output is a raw token, not a JSON object to
+project.
 
 The token is not written to disk; a new one is minted on each invocation.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if err := refuseMutationFields(cmd); err != nil {
+			return err
+		}
 		baseURL, err := GetBaseURL()
 		if err != nil {
 			return err

@@ -298,3 +298,42 @@ func TestTokenSource_RetryFailsClosedOnBodyLengthChange(t *testing.T) {
 		t.Errorf("requests = %d, want 1 (the retry must not be sent)", hits)
 	}
 }
+
+// C1 answers a token request from a deleted client with 400 invalid_client
+// (RFC 6749 §5.2 allows 400 or 401), so the code, not the status, decides.
+func TestTokenSource_TokenErrorCarriesTheOAuthCode(t *testing.T) {
+	const deleted = `{"error":"invalid_client","error_description":"client authentication failed (16)","error_details":{"code":16,"message":"client authentication failed"}}`
+	tests := []struct {
+		status        int
+		body          string
+		code          string
+		invalidClient bool
+	}{
+		{http.StatusBadRequest, deleted, "invalid_client", true},
+		{http.StatusUnauthorized, `{"error":"invalid_client"}`, "invalid_client", true},
+		{http.StatusUnauthorized, ``, "", true},
+		{http.StatusBadRequest, `{"error":"invalid_scope"}`, "invalid_scope", false},
+		{http.StatusBadRequest, `{"error":"invalid_request"}`, "invalid_request", false},
+		{http.StatusBadRequest, `<html>blocked</html>`, "", false},
+		{http.StatusBadRequest, `{"error":"invalid client\u001b[2J"}`, "", false},
+		{http.StatusForbidden, `{"error":"invalid_client"}`, "invalid_client", false},
+	}
+	for _, tt := range tests {
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(tt.status)
+			_, _ = w.Write([]byte(tt.body))
+		}))
+		_, err := newTestTokenSource(t, srv).Token()
+		srv.Close()
+		var tokErr *TokenError
+		if !errors.As(err, &tokErr) {
+			t.Fatalf("%d %s: error = %T (%v), want *TokenError", tt.status, tt.body, err, err)
+		}
+		if tokErr.Code != tt.code || tokErr.InvalidClient() != tt.invalidClient {
+			t.Errorf("%d %s: Code=%q InvalidClient=%v, want %q %v", tt.status, tt.body, tokErr.Code, tokErr.InvalidClient(), tt.code, tt.invalidClient)
+		}
+		if msg := tokErr.Error(); strings.Contains(msg, "client authentication failed") || strings.ContainsRune(msg, 0x1b) {
+			t.Errorf("%d: message %q echoes the response body", tt.status, msg)
+		}
+	}
+}

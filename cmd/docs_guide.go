@@ -940,8 +940,8 @@ checking once immediately.
 
 ## Common failures
 
-- action not permitted on tasks approve/tasks deny — the exit code
-  follows the API's status for the refusal, which is not recorded here; the
+- action not permitted on tasks approve/tasks deny — normally exit 2, except
+  the step-up refusal below, which exits 1; the
   authenticated identity isn't on the task's current policy step,
   confirmed ahead of time by actions in step 2 omitting
   TASK_ACTION_TYPE_APPROVE/_DENY.
@@ -954,6 +954,14 @@ checking once immediately.
   unknown task id) — every task action that resolves a step reads the task
   first, deny and restart included, so a bad id fails before any action is
   sent.
+- this approval needs step-up authentication (exit 1) — the policy step
+  requires step-up. The message prints the task URL and a retry command.
+  Complete the step-up at that URL; C1 may already apply the approval when you
+  return. If the task is still open, re-read it with "c1i tasks get <task-id>", then
+  retry with "tasks approve <canonical-task-id> --policy-step-id <step>
+  --step-up-transaction-id <step_up_txn>" using the transaction id from the
+  page URL. A legacy numeric id also works on this retry (c1i canonicalizes
+  it); the 27-character API task id is the safe form.
 - Entitlement-level grantPolicyId/revokePolicyId reading empty is normal,
   not a bug — it means the entitlement inherits the app's default policy.
   Read the task's embedded policy.policy, not the entitlement, to see

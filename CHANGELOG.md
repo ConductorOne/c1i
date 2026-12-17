@@ -7,6 +7,97 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Added
+
+- Released binaries show an update notice after successful terminal commands
+  when a newer stable release is available, with release notes and the right
+  upgrade command for the install method, at most once per 24 hours (concurrent
+  processes may duplicate it). The anonymous background check never waits at
+  command completion, and an aborted or failed check is retried after one hour.
+  `CI`, `C1I_NO_UPDATE_NOTIFIER`, or `NO_UPDATE_NOTIFIER` disables both the
+  check and the notice when set.
+
+### Changed
+
+- `c1i upgrade` verifies either the older cosign manifest bundle or a new
+  Sigstore v0.3 message-signature bundle, without downloading detached signature
+  and certificate files. The release-workflow identity checks remain unchanged.
+  A verified transparency-log integrated time or a trusted timestamp-authority
+  timestamp establishes signing time; inclusion proof alone does not.
+- Trust-root download responses now use the same HTTP exit codes as release
+  downloads: `404` exits `4`, `429` exits `5`, and `5xx` exits `6` (previously
+  all trust-root failures exited `8`). Other trust-root failures still exit `8`.
+  Download failures advise retrying; invalid signed metadata does not.
+- This is the first version that can update itself after release signing moves
+  to cosign v3. Update now: run `c1i upgrade` for standalone installs, or use
+  Homebrew, `go install`, or the container-image command for your install method.
+  After signing changes, an older copy exits `8` with
+  `release "<version>" carries incomplete signature material` when detached
+  files are no longer listed, or `rekor bundle signature does not match manifest
+  signature` when they are still listed. Download the current platform build
+  from https://dist.conductorone.com/ConductorOne/c1i and replace the binary,
+  or use the method in the README's Installation section. Updating now avoids
+  this manual reinstall.
+
+## [0.13.0] - 2026-12-08
+
+### Upgrading from 0.12.0
+
+- Browser `auth login` credentials expire after 30 days by default. Re-run
+  `auth login` periodically, or pass `--no-expiry` for an offline install.
+- `auth logout`, `auth login`, and `auth rotate` revoke the personal client
+  c1i created **and recorded** at login. A credential stored by c1i 0.12.0 or
+  earlier has no recorded metadata, so c1i cannot revoke it: it is left active
+  with a warning. Delete it under personal clients in C1.ai, or log in again
+  and remove the old client.
+- Revocation stops new token mints. An access token minted before the revoke
+  is rejected on its next request once C1's session credential cache
+  refreshes - typically within about a minute. It does not stay valid for the
+  token's full lifetime; a host that copied the credential can use it only for
+  that short window.
+- `auth logout` can now exit non-zero. It exits `1` when nothing is stored and
+  the OS keyring is unavailable (0.12.0 exited `0`). A failed revoke keeps the
+  credential and exits with that error's mapped code: commonly `3`/`4`/`6`,
+  `5` when rate limited, or `1` for a transport failure. Teardown scripts that
+  run `auth logout` under `set -e` must tolerate this.
+- `auth status` mints a fresh bearer for its identity check instead of using
+  the token cache, so a status check can write one `client_credentials` audit
+  event. An unavailable keyring is a recovery, not a refusal: login and rotate
+  verify the new credential (one audit event) before storing it in the file
+  store. A keyring that fails only as the new credential is stored is refused
+  rather than shadowed. A genuinely unreadable stored credential (a
+  permission-denied store) still stops rotate before it creates a replacement.
+- `tasks approve` on a step that requires step-up exits `1` instead of `2`;
+  scripts that branch on exit `2` must update. The message prints the task URL;
+  after completing the step-up, retry with `--policy-step-id` and
+  `--step-up-transaction-id`.
+- `auth token` now rejects an explicit `--fields` with exit `2` instead of
+  ignoring it and printing the token; `C1I_FIELDS` alone is unaffected because
+  a raw token is never projected. See Fixed.
+- `api --path` with a control character exits `2` before any request (0.12.0
+  reported a generic exit-`1` error). See Fixed.
+- `automations create` refuses an enabled automation with no steps locally
+  (exit `2`); the API answered `500`, which exited `6`. See Fixed.
+- `automations executions list` prints `duration: null` for a non-terminal
+  execution instead of a negative duration from some server builds. See Fixed.
+
+### Added
+- `docs schema <component-name>` prints a `components/schemas` object from the
+  public OpenAPI spec, accepting the bare name, `components/schemas/...`, or
+  `#/components/schemas/...` and preferring a unique dot-suffix, then a unique
+  `x-speakeasy-name-override`. It expands local `$refs` where
+  the resolver reaches them; repeated refs may remain pointers. It closes the
+  gap where a POST request body names a component schema by `$ref`; for example,
+  `docs schema AutomationStep`.
+- `automations execute --body-file` sends the full ExecuteAutomation request,
+  dropping an id equal to the positional; a context goes under
+  `{"context":{"context":{...}}}`. The automation id comes from the positional,
+  so a body id must be absent or equal it; a plain
+  context object passed to `--body-file` exits `2` with a pointer to
+  `--context-file`. The two flags are mutually exclusive.
+- `automations executions list` now accepts `--automation-id` as an alias for
+  `--template-id`. Both flags filter by the automation's ID (the API field is
+  `automation_template_id`). Supplying both with the same value is accepted;
+  supplying different values exits `2`.
 - `access-profiles bundle-automation create|set` now accept the API's `cel`
   conditions object in the `--body-file` body:
   `{"cel":{"expression":"<CEL>"}}`. `cel` and `entitlements` are mutually
@@ -39,14 +130,16 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   doesn't define is a usage error listing the methods it does define. Default
   behavior (every method) is unchanged when `--method` is omitted.
 - `findings routing-rules|transformation-rules create --insert-at N` puts the
-  new rule at priority/evaluation_order N, shifting every existing rule at or
-  after N down one first (highest order first, so none collide mid-move)
-  instead of 400ing on `create`'s own collision. `--insert-at` overrides any
+  new rule at priority/evaluation_order N, shifting the contiguous run of
+  existing rules at N, N+1, ... down one first (highest order first, so none
+  collide mid-move) instead of 400ing on `create`'s own collision. A gap below
+  999 stops the shift, so rules after the gap stay put. Duplicate orders in the
+  shifted run are refused before any move. `--insert-at` overrides any
   `priority`/`evaluationOrder` already in `--body-file`; a failure part-way
   through names exactly which rules already shifted (nothing is rolled
   back). It reads the rule list first (authenticated, even with `--dry-run`);
-  a list that returns another page exits `6`, and a rule already at 999 blocks
-  the shift. N is 1-999, the server's order range.
+  a list that returns another page exits `6`, and a rule at 999 blocks the
+  insert only when the shifting run reaches it. N is 1-999, the server's order range.
 - `findings list`, `findings audits list`, and `findings shadow-mcp-occurrences
   list` are aliases for their `search` commands (same flags and endpoint); the
   aliases are hidden from their parents' command lists (they appear under
@@ -66,11 +159,99 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   runs under `--dry-run` too and needs decoy read access. `update`'s
   `--annotation key=value` follows the server's per-key PATCH semantics
   (overwrite, leave unchanged, or delete with `key=`); `delete` is soft — the
-  decoy is marked and its paired credential row disabled, not erased. `search`
+  decoy leaves `list`/`search` and a repeat delete exits 0, while `get` still
+  returns it with no `deletedAt` field (`disabled` keeps its pre-delete value)
+  and `update`/`rotate` still succeed on it; the API's delete also disables the
+  paired credential, but that state is not exposed. Every delete reads the
+  decoy first (even `--dry-run`), so it needs decoy read access. A
+  workload-federation decoy cannot be deleted: the API would answer 404, but
+  c1i refuses before sending (exit 2). `search`
   filters by `--query`, `--kind`, `--status`, and `--has-been-used`.
+- `c1i auth rotate` replaces the stored credential and revokes the previous
+  personal client.
+- `c1i auth login --expires` / `--no-expiry`; browser-login credentials expire
+  after 30 days by default instead of never.
+- Browser `c1i auth login` and `c1i auth rotate` print the issued credential's
+  expiry, or explicitly say that it does not expire, after storing it.
+- `c1i auth status` reports the credential class (personal client or supplied
+  credentials) and its expiry.
+- `C1I_REFUSE_FILE_CREDENTIAL=1` fails instead of storing a user credential in
+  the 0600 file fallback.
+
+### Changed
+
+- Token-mint errors now include the OAuth error code in the message (for
+  example, `token request failed with status 400 (invalid_client)`); scripts
+  matching the old text must update.
+- `c1i tasks approve` on a policy step that requires step-up now exits `1` with
+  the task URL instead of a bare `400` usage error (C1's refusal carries an
+  ErrorInfo with domain `stepup`, reason `step_up_required`), and
+  `--step-up-transaction-id` with `--policy-step-id` retries through
+  approve-with-step-up. The task page may already have applied the approval
+  on load, so check `c1i tasks get <id>` before retrying.
+- `c1i auth logout` revokes the personal client c1i created and recorded, not just the local
+  copy. A failed revoke removes nothing and exits with the API error's code
+  (for example `3` or `6`), so a rerun can still revoke it; an expired or
+  deleted credential (its token request answers 400 `invalid_client` or 401,
+  or a call answers 401) is removed as already invalid, with a note. A
+  personal client the credential cannot find (404) is kept and logout exits
+  `4`. Logout does not revoke the client `C1I_CLIENT_ID` names.
+- A browser `c1i auth login` over a personal client c1i created revokes that
+  client once the new credential is stored, instead of leaving it active.
+  `--keep-previous` keeps it, as does a `C1I_CLIENT_ID` naming it; a failed
+  revoke warns with the old client id and the login still succeeds. A client
+  the approving user cannot find (404) is reported as possibly still active,
+  not as revoked.
+- `c1i auth rotate` exits `1` when the approving user cannot find the previous
+  client (404: deleted, or a different user approved), since it may still be
+  active; a client already revoked (`deletedAt`) is noted and exits `0`. It
+  does not revoke the client `C1I_CLIENT_ID` names.
+- Login and rotate recover from an OS keyring that is already unavailable when
+  the command starts: the new credential is stored in the 0600 file store and
+  the recorded previous client is revoked by id. Metadata records the file backend, so the new credential remains in
+  use when the keyring recovers; the old keyring entry stays until it is
+  reachable. `auth logout` refuses to claim success while a residual keyring
+  copy cannot be cleared. A host with no keyring at all stores to the file as
+  before. A permission-denied store still fails rotate rather than skipping its
+  revoke. A corrupt file is removed with a warning, and rotate then proceeds
+  without revoking the client it could not read.
+- Logout, login and rotate treat `C1I_CLIENT_ID` as the credential in use only
+  when `C1I_CLIENT_SECRET` is set too.
+- `c1i mcp gateway` re-mints its bearer once when the gateway answers 401, so a
+  long session survives the API token's TTL.
 
 ### Fixed
 
+- `auth login`/`auth rotate` warn when a metadata-less credential may be in an
+  unreachable keyring instead of claiming that nothing was stored; `auth status`
+  reports the class and expiry of the credential it actually used.
+- `automations execute --body-file` drops an equal body-level automation id
+  instead of sending a field the execute request does not define.
+- `findings ... create --insert-at` refuses duplicate rule orders before moving
+  anything, rather than failing part-way with two rules on one order.
+- `automations executions list` reports `duration: null` for a non-terminal
+  execution, matching `completed_at`. Some server builds return a negative
+  duration for a PENDING row; c1i no longer prints it.
+- `automations create` refuses an enabled creation with no steps locally with
+  exit `2` instead of sending it for the API's `500 "steps cannot be nil"`.
+  Its help now documents the required `stepName`, the one-step-kind rule, and
+  protobuf duration strings.
+- `api --path` rejects a control character as a usage error (exit `2`) before
+  any request, instead of reaching the URL parser and surfacing as a generic
+  API error (exit `1`).
+- `auth token` rejects an explicit `--fields`: the default output is a raw
+  token, not a JSON object to project.
+- Access-profile help now names the wire values behind
+  `catalog`/`birthright`/`hybrid`, warns that `visible-to-everyone` blocks
+  visibility additions but may still accept requestable additions, and no
+  longer claims a blank `--display-name` can be sent. `auth status` and
+  `auth logout` help now state their text-only/no-op and keyring-unavailable
+  behavior.
+- A failed credential store leaves the previous credential and its metadata
+  intact, instead of dropping the metadata (file store) or half of the
+  id/secret pair (OS keyring).
+- An unparseable or incomplete credential file under an older key name no
+  longer blocks `auth logout` and `auth rotate`; it is removed with a warning.
 - `mcp gateway call` now puts a short summary of the tool's first non-empty
   text content block on stderr for either exit-7 case (`isError: true` or a
   malformed non-null `isError`), so a script that captures stderr separately
@@ -3325,7 +3506,8 @@ First changelog entry; releases through v0.1.5 predate this file (see the
 
 - CI enforces `gofmt` via golangci-lint; module-wide formatting normalized.
 
-[Unreleased]: https://github.com/ConductorOne/c1i/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/ConductorOne/c1i/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/ConductorOne/c1i/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/ConductorOne/c1i/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/ConductorOne/c1i/compare/v0.10.1...v0.11.0
 [0.10.1]: https://github.com/ConductorOne/c1i/releases/tag/v0.10.1

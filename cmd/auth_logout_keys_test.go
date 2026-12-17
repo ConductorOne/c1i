@@ -115,12 +115,15 @@ func TestStatusReportsTheMigratedKeyFile(t *testing.T) {
 	// The real credential load (and its migration) runs ahead of the stubbed
 	// client, as it does in client.New.
 	r := runCLI(t, func() {
-		orig := newClient
+		orig, origCred := newClient, newCredentialClient
 		newClient = func(_ *cobra.Command, u string) (*client.Client, error) {
 			client.ClearCachedToken(u)
 			return client.NewForTesting(srv.srv.URL, srv.srv.Client()), nil
 		}
-		t.Cleanup(func() { newClient = orig })
+		newCredentialClient = func(_ *cobra.Command, _, _, _ string) (*client.Client, error) {
+			return client.NewForTesting(srv.srv.URL, srv.srv.Client()), nil
+		}
+		t.Cleanup(func() { newClient, newCredentialClient = orig, origCred })
 	}, nil, "auth", "status")
 	if r.err != nil {
 		t.Fatalf("status: %v", r.err)

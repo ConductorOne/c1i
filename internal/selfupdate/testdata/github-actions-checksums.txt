@@ -1,0 +1,6 @@
+f44c2da249d8325d656529a1fa879f56c243162c1a8696c5a47e99cdfd1b382f  baton-github-test-v0.0.1-test.wave1.gw3.1-darwin-amd64.zip
+1bf1ae1679aaa83f9bcdf5bd7f5043dc7088b42ef3d6a5358f56c6244da1cfdd  baton-github-test-v0.0.1-test.wave1.gw3.1-darwin-arm64.zip
+16089963f2ae9c834fd1fb3c19d3bfb93ec87d42846947399ddd0a5494440e5a  baton-github-test-v0.0.1-test.wave1.gw3.1-linux-amd64.tar.gz
+64bc9dcd282acda3574b877123976cc8d96caa6da77b00bb095172d849008f28  baton-github-test-v0.0.1-test.wave1.gw3.1-linux-arm64.tar.gz
+5017872ad34f562a144db679cf99458fa1349fbb0fe6c49bb89189423f702d72  baton-github-test-v0.0.1-test.wave1.gw3.1-windows-amd64.zip
+c4a1c34a5163cf580f30ffaaa34244c52353ef6fc895c734e940e1818796b65d  baton-github-test_v0.0.1-test.wave1.gw3.1_windows_amd64.msi

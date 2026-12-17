@@ -1,24 +1,19 @@
 package selfupdate
 
 import (
-	"bytes"
 	"crypto/sha256"
-	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"time"
 
 	bundlepb "github.com/sigstore/protobuf-specs/gen/pb-go/bundle/v1"
 	commonpb "github.com/sigstore/protobuf-specs/gen/pb-go/common/v1"
 	rekorpb "github.com/sigstore/protobuf-specs/gen/pb-go/rekor/v1"
 	"github.com/sigstore/sigstore-go/pkg/bundle"
-	"github.com/sigstore/sigstore-go/pkg/root"
-	"github.com/sigstore/sigstore-go/pkg/verify"
 )
 
-// legacyRekorBundle is the cosign bundle format dist publishes beside each manifest.
+// legacyRekorBundle is the older cosign encoding of a manifest bundle.
 type legacyRekorBundle struct {
 	Base64Signature string `json:"base64Signature"`
 	Cert            string `json:"cert"`
@@ -33,37 +28,34 @@ type legacyRekorBundle struct {
 	} `json:"rekorBundle"`
 }
 
-func verifyRekorBundle(manifest, signature []byte, leaf *x509.Certificate, rawBundle []byte, trustedRoot root.TrustedMaterial) (time.Time, error) {
+func readLegacyBundle(manifest, rawBundle []byte) (*bundle.Bundle, error) {
 	var legacy legacyRekorBundle
 	if err := json.Unmarshal(rawBundle, &legacy); err != nil {
-		return time.Time{}, fmt.Errorf("parsing Rekor bundle: %w", err)
+		return nil, fmt.Errorf("parsing Rekor bundle: %w", err)
 	}
 
 	bundleSignature, err := base64.StdEncoding.DecodeString(legacy.Base64Signature)
 	if err != nil {
-		return time.Time{}, fmt.Errorf("decoding Rekor bundle signature: %w", err)
-	}
-	if !bytes.Equal(bundleSignature, signature) {
-		return time.Time{}, fmt.Errorf("rekor bundle signature does not match manifest signature")
+		return nil, fmt.Errorf("decoding Rekor bundle signature: %w", err)
 	}
 	bundleCertificate, err := decodeCertificate([]byte(legacy.Cert))
 	if err != nil {
-		return time.Time{}, fmt.Errorf("rekor bundle: %w", err)
-	}
-	if !bytes.Equal(bundleCertificate.Raw, leaf.Raw) {
-		return time.Time{}, fmt.Errorf("rekor bundle certificate does not match manifest certificate")
+		return nil, fmt.Errorf("rekor bundle: %w", err)
 	}
 	body, err := base64.StdEncoding.DecodeString(legacy.RekorBundle.Payload.Body)
 	if err != nil {
-		return time.Time{}, fmt.Errorf("decoding Rekor bundle entry: %w", err)
+		return nil, fmt.Errorf("decoding Rekor bundle entry: %w", err)
+	}
+	if err := validateLogEntryBody(body, "hashedrekord", "0.0.1"); err != nil {
+		return nil, err
 	}
 	logID, err := hex.DecodeString(legacy.RekorBundle.Payload.LogID)
 	if err != nil {
-		return time.Time{}, fmt.Errorf("decoding Rekor log ID: %w", err)
+		return nil, fmt.Errorf("decoding Rekor log ID: %w", err)
 	}
 	set, err := base64.StdEncoding.DecodeString(legacy.RekorBundle.SignedEntryTimestamp)
 	if err != nil {
-		return time.Time{}, fmt.Errorf("decoding Rekor signed entry timestamp: %w", err)
+		return nil, fmt.Errorf("decoding Rekor signed entry timestamp: %w", err)
 	}
 
 	digest := sha256.Sum256(manifest)
@@ -71,10 +63,10 @@ func verifyRekorBundle(manifest, signature []byte, leaf *x509.Certificate, rawBu
 		MediaType: "application/vnd.dev.sigstore.bundle+json;version=0.1",
 		Content: &bundlepb.Bundle_MessageSignature{MessageSignature: &commonpb.MessageSignature{
 			MessageDigest: &commonpb.HashOutput{Algorithm: commonpb.HashAlgorithm_SHA2_256, Digest: digest[:]},
-			Signature:     signature,
+			Signature:     bundleSignature,
 		}},
 		VerificationMaterial: &bundlepb.VerificationMaterial{
-			Content: &bundlepb.VerificationMaterial_Certificate{Certificate: &commonpb.X509Certificate{RawBytes: leaf.Raw}},
+			Content: &bundlepb.VerificationMaterial_Certificate{Certificate: &commonpb.X509Certificate{RawBytes: bundleCertificate.Raw}},
 			TlogEntries: []*rekorpb.TransparencyLogEntry{{
 				LogIndex:       legacy.RekorBundle.Payload.LogIndex,
 				LogId:          &commonpb.LogId{KeyId: logID},
@@ -88,14 +80,7 @@ func verifyRekorBundle(manifest, signature []byte, leaf *x509.Certificate, rawBu
 		},
 	})
 	if err != nil {
-		return time.Time{}, fmt.Errorf("building Rekor bundle: %w", err)
+		return nil, fmt.Errorf("building Rekor bundle: %w", err)
 	}
-	timestamps, err := verify.VerifyTlogEntry(entity, trustedRoot, 1, true)
-	if err != nil {
-		return time.Time{}, fmt.Errorf("verifying Rekor bundle: %w", err)
-	}
-	if len(timestamps) != 1 {
-		return time.Time{}, fmt.Errorf("verifying Rekor bundle: expected one verified timestamp, got %d", len(timestamps))
-	}
-	return timestamps[0].Time, nil
+	return entity, nil
 }

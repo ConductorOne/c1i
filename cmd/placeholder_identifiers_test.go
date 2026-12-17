@@ -30,10 +30,13 @@ const productClientID = login.C1iClientID
 // across apps is expected, not a data error.
 const sharedAccessEntitlementID = "287oY0rG4UirjDNFEYguMBvxyim"
 
-// Fragments of Sigstore's public keys in the snapshot trust root
-// (internal/selfupdate/testdata/trusted_root.json): public key material that
-// merely matches the id shape.
-var sigstoreKeyFragments = []string{"stJ5TfcLLeABLE4BNJOsQ4vnBHJ", "RJudXscgRBRpKX1XFDy3PyudDxz"}
+// Public key/signature fragments in the byte-exact Sigstore fixtures merely
+// match the object-id shape; they are not tenant identifiers.
+var sigstorePublicFragments = []string{
+	"stJ5TfcLLeABLE4BNJOsQ4vnBHJ",
+	"RJudXscgRBRpKX1XFDy3PyudDxz",
+	"T082kdHSwq8YVUP3aH3zTY1HztQ",
+}
 
 // objectIDLen is the length of a C1 object id.
 const objectIDLen = 27
@@ -52,7 +55,7 @@ var (
 
 func TestFixturesAndDocsUsePlaceholders(t *testing.T) {
 	allowedID := map[string]bool{productClientID: true, sharedAccessEntitlementID: true}
-	for _, id := range sigstoreKeyFragments {
+	for _, id := range sigstorePublicFragments {
 		allowedID[id] = true
 	}
 

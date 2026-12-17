@@ -106,6 +106,8 @@ func TestDotSegmentBodyCarriedIDsRefused(t *testing.T) {
 		{"functions usage dot-dot matrix", []string{"functions", "usage", "..;x"}},
 		{"automations executions list template-id dot", []string{"automations", "executions", "list", "--template-id", "."}},
 		{"automations executions list template-id dot-dot", []string{"automations", "executions", "list", "--template-id", ".."}},
+		{"automations executions list automation-id dot", []string{"automations", "executions", "list", "--automation-id", "."}},
+		{"automations executions list automation-id dot-dot", []string{"automations", "executions", "list", "--automation-id", ".."}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -173,6 +175,18 @@ func TestDottedBodyIDValuesStillAccepted(t *testing.T) {
 		t.Setenv("C1I_URL", mutTestURL)
 		srv := newMutServer(t, fixedReply(200, `{"list":[],"nextPageToken":""}`))
 		res := runListCLI(t, srv.srv, "automations", "executions", "list", "--template-id", "tmpl.1")
+		if res.exit != 0 {
+			t.Fatalf("exit = %d, err = %v; want 0", res.exit, res.err)
+		}
+		if got := srv.requests(); len(got) != 1 {
+			t.Errorf("requests sent: %v, want 1", got)
+		}
+	})
+
+	t.Run("automations executions list automation-id", func(t *testing.T) {
+		t.Setenv("C1I_URL", mutTestURL)
+		srv := newMutServer(t, fixedReply(200, `{"list":[],"nextPageToken":""}`))
+		res := runListCLI(t, srv.srv, "automations", "executions", "list", "--automation-id", "tmpl.1")
 		if res.exit != 0 {
 			t.Fatalf("exit = %d, err = %v; want 0", res.exit, res.err)
 		}

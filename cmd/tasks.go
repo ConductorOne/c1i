@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/url"
+	"strings"
 
 	"github.com/ConductorOne/c1i/internal/client"
 	"github.com/spf13/cobra"
@@ -212,4 +214,43 @@ func fetchCurrentPolicyStep(ctx context.Context, c *client.Client, taskID string
 		return "", nil, &usageError{fmt.Errorf("task %s has no current policy step to target; re-read it with \"c1i tasks get %s\" (pass --policy-step-id only if you already know the step)", taskID, taskID)}
 	}
 	return stepID, data, nil
+}
+
+// taskWebURL builds the C1 web link for a task. The SPA routes by the numeric
+// id (T-123), so prefer it when the API returns one; fall back to the id the
+// caller used.
+func taskWebURL(baseURL string, data []byte, taskID string) string {
+	if baseURL == "" {
+		return ""
+	}
+	numeric := ""
+	var resp struct {
+		TaskView struct {
+			Task struct {
+				NumericID any `json:"numericId"`
+			} `json:"task"`
+		} `json:"taskView"`
+	}
+	if json.Unmarshal(data, &resp) == nil {
+		switch v := resp.TaskView.Task.NumericID.(type) {
+		case float64:
+			if v > 0 {
+				numeric = fmt.Sprintf("%.0f", v)
+			}
+		case string:
+			numeric = v
+		}
+	}
+	if numeric == "" || numeric == "0" {
+		// The task page accepts the canonical API id too; without a numeric
+		// id, link the id the caller used.
+		numeric = taskID
+	}
+	// Both ids are untrusted: keep each one path segment, and a dot segment
+	// from resolving away.
+	segment := url.PathEscape(numeric)
+	if segment == "." || segment == ".." {
+		segment = strings.ReplaceAll(segment, ".", "%2E")
+	}
+	return strings.TrimRight(baseURL, "/") + "/task/" + segment
 }

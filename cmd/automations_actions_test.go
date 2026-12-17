@@ -85,6 +85,9 @@ func TestAutomationsExecuteWait(t *testing.T) {
 		if r.exit != exitServer || r.errorObject(t)["applied"] != true {
 			t.Errorf("exit %d stderr %s, want 6 and applied:true", r.exit, r.stderr)
 		}
+		if r.err == nil || !strings.Contains(r.err.Error(), "executions list --automation-id a-1") {
+			t.Errorf("err = %v, want the executions list --automation-id hint", r.err)
+		}
 		if got := s.requests(); len(got) != 1 {
 			t.Errorf("requests = %+v, want only the POST", got)
 		}
@@ -138,10 +141,17 @@ func TestAutomationsActionBodies(t *testing.T) {
 			`{"automationSteps":[{"waitForDuration":{"duration":"1s"}}],"displayName":"zz","triggers":[]}`},
 		{"create sends an explicit --enabled=false", created, []string{"automations", "create", "--display-name", "zz", "--enabled=false"},
 			`{"displayName":"zz","enabled":false}`},
+		{"create enabled with steps", created, []string{"automations", "create", "--display-name", "zz", "--enabled",
+			"--steps-file", writeTempFile(t, `[{"stepName":"wait","waitForDuration":{"duration":"1s"}}]`)},
+			`{"automationSteps":[{"stepName":"wait","waitForDuration":{"duration":"1s"}}],"displayName":"zz","enabled":true}`},
 		{"create from --body-file verbatim", created, []string{"automations", "create", "--body-file", writeTempFile(t, `{"displayName":"zz","circuitBreakerMax":3}`)},
 			`{"circuitBreakerMax":3,"displayName":"zz"}`},
 		{"execute without context", `{"executionId":"7"}`, []string{"automations", "execute", "a-1"}, `{}`},
 		{"execute with context", `{"executionId":"7"}`, []string{"automations", "execute", "a-1", "--context-file", writeTempFile(t, `{"k":1}`)},
+			`{"context":{"context":{"k":1}}}`},
+		{"execute from --body-file verbatim", `{"executionId":"7"}`, []string{"automations", "execute", "a-1", "--body-file", writeTempFile(t, `{"context":{"context":{"k":1}}}`)},
+			`{"context":{"context":{"k":1}}}`},
+		{"execute --body-file drops an equal id", `{"executionId":"7"}`, []string{"automations", "execute", "a-1", "--body-file", writeTempFile(t, `{"id":"a-1","context":{"context":{"k":1}}}`)},
 			`{"context":{"context":{"k":1}}}`},
 		{"clear without a decision", `{}`, []string{"automations", "circuit-breaker", "clear", "a-1"}, `{}`},
 		{"clear with the API enum spelling", `{}`, []string{"automations", "circuit-breaker", "clear", "a-1", "--decision", "PAUSED_EXECUTION_DECISION_CANCEL", "--reason", "r"},
@@ -167,10 +177,15 @@ func TestAutomationsActionUsageErrors(t *testing.T) {
 		want string
 	}{
 		{"create without a name", []string{"automations", "create"}, "--display-name is required"},
+		{"create enabled without steps", []string{"automations", "create", "--display-name", "zz", "--enabled"}, "at least one step"},
+		{"create enabled body without steps", []string{"automations", "create", "--body-file", writeTempFile(t, `{"displayName":"zz","enabled":true}`)}, "at least one step"},
 		{"create mixes --body-file with a field flag", []string{"automations", "create", "--body-file", writeTempFile(t, `{}`), "--enabled"}, "mutually exclusive with --enabled"},
 		{"create reads stdin twice", []string{"automations", "create", "--display-name", "zz", "--steps-file", "-", "--triggers-file", "-"}, "only one of"},
 		{"create --steps-file not an array", []string{"automations", "create", "--display-name", "zz", "--steps-file", writeTempFile(t, `{}`)}, "--steps-file"},
 		{"execute --context-file not an object", []string{"automations", "execute", "a-1", "--context-file", writeTempFile(t, `[]`)}, "--context-file"},
+		{"execute --body-file not an object", []string{"automations", "execute", "a-1", "--body-file", writeTempFile(t, `[]`)}, "parsing --body-file"},
+		{"execute --body-file with --context-file", []string{"automations", "execute", "a-1", "--context-file", writeTempFile(t, `{"a":1}`), "--body-file", writeTempFile(t, `{"context":{"context":{"b":2}}}`)}, "--body-file is mutually exclusive with --context-file"},
+		{"execute --body-file with a context object", []string{"automations", "execute", "a-1", "--body-file", writeTempFile(t, `{"k":1}`)}, "for a context object use --context-file"},
 		{"resolve-paused without --decision", []string{"automations", "circuit-breaker", "resolve-paused", "a-1"}, "decision"},
 		{"unknown --decision", []string{"automations", "circuit-breaker", "clear", "a-1", "--decision", "later"}, "invalid --decision"},
 		{"unspecified is not a decision", []string{"automations", "circuit-breaker", "resolve-paused", "a-1", "--decision", "PAUSED_EXECUTION_DECISION_UNSPECIFIED"}, "invalid --decision"},

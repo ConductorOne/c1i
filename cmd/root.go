@@ -38,6 +38,7 @@ For raw API exploration, also with no authentication required:
   c1i docs search "access reviews"     Search documentation by keyword
   c1i docs endpoints --filter task      List API endpoints matching a pattern
   c1i docs endpoint /api/v1/tasks/{id}  Show full request/response schema
+  c1i docs schema AutomationStep        Show a named component schema
   c1i docs page product/admin/campaigns Fetch a documentation page`,
 	SilenceUsage:  true,
 	SilenceErrors: true,
@@ -477,7 +478,7 @@ func init() {
 	pf.String("error-format", "text", "Error output format: "+errorFormatFlag.usage())
 	allowEmpty(rootCmd, emptyOverridesEnv, "fields", "error-format")
 	pf.Bool("debug", false, "Trace HTTP requests (method, URL, status, timing) to stderr")
-	pf.Bool("dry-run", false, "Preview C1 REST mutations (method, path, body) without sending; mcp gateway call, auth login and auth logout reject it")
+	pf.Bool("dry-run", false, "Preview C1 REST mutations (method, path, body) without sending; mcp gateway call, auth login, auth logout and auth rotate reject it")
 	bindGlobalEnvSettings()
 }
 

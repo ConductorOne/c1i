@@ -103,7 +103,8 @@ type mutationOpts struct {
 	waitEnabled     bool
 	printWaitResult bool
 	secret          secretKind
-	mapErr          func(error) error
+	mapErr          func(baseURL string, err error) error
+	validate        func(baseURL string, resp []byte) error
 	batchVerb       string
 	batchNoun       string
 }
@@ -147,10 +148,17 @@ func withWaitResultOutput() mutationOpt {
 	return func(o *mutationOpts) { o.printWaitResult = true }
 }
 
+// withResponseValidation runs before a successful write is printed, for a 2xx
+// whose body shows the change was not confirmed. The applied state is unknown:
+// the server may have acted, so callers must re-read before retrying.
+func withResponseValidation(f func(baseURL string, resp []byte) error) mutationOpt {
+	return func(o *mutationOpts) { o.validate = f }
+}
+
 // withErrorMap lets a command reclassify the server's refusal of the send. A
 // returned error replaces it as is; the applied state still comes from the
 // original.
-func withErrorMap(f func(error) error) mutationOpt {
+func withErrorMap(f func(baseURL string, err error) error) mutationOpt {
 	return func(o *mutationOpts) { o.mapErr = f }
 }
 
@@ -207,11 +215,16 @@ func sendMutation(cmd *cobra.Command, m mutation, opts ...mutationOpt) error {
 	if err != nil {
 		wrapped := fmt.Errorf("API error: %w", err)
 		if o.mapErr != nil {
-			if mapped := o.mapErr(err); mapped != nil {
+			if mapped := o.mapErr(baseURL, err); mapped != nil {
 				wrapped = mapped
 			}
 		}
 		return &mutationError{err: wrapped, applied: classifyApplied(err)}
+	}
+	if o.validate != nil {
+		if verr := o.validate(baseURL, data); verr != nil {
+			return &mutationError{err: verr, applied: appliedUnknown}
+		}
 	}
 	if o.respond == nil {
 		return writeMutationResult(cmd, m, data, o.secret, false)
@@ -954,8 +967,8 @@ func notApplied(err error) error {
 }
 
 // sendRuleInsertSequence builds and sends a findings rule family's
-// --insert-at sequence: list path's existing rules, shift every one whose
-// orderField is >= insertAt down by one (highest order first, so no two
+// --insert-at sequence: list path's existing rules, shift the contiguous run
+// at insertAt, insertAt+1, ... down by one (highest order first, so no two
 // rules ever collide mid-move), then create newRule at insertAt. It lives
 // here, not in the command file, because the list read decides how many
 // steps there are — something sendMutationSequence's caller-built, static
@@ -996,18 +1009,15 @@ func sendRuleInsertSequence(cmd *cobra.Command, path, key, orderField string, in
 		order int
 		body  map[string]any
 	}
-	var shifting []shiftingRule
+	var rules []shiftingRule
 	for _, raw := range items {
 		var item map[string]any
 		if err := json.Unmarshal(raw, &item); err != nil {
 			return unreadablePage(fmt.Errorf("failed to parse a rule in the list: %w", err))
 		}
 		order, ok := jsonInt(item[orderField])
-		if !ok || order < insertAt {
+		if !ok {
 			continue
-		}
-		if order >= 999 {
-			return &usageError{fmt.Errorf("rule %s is already at the server's maximum %s 999; --insert-at cannot shift it to 1000", item["id"], orderField)}
 		}
 		id, _ := item["id"].(string)
 		if id == "" {
@@ -1015,7 +1025,36 @@ func sendRuleInsertSequence(cmd *cobra.Command, path, key, orderField string, in
 		}
 		delete(item, "createdAt")
 		delete(item, "updatedAt")
-		shifting = append(shifting, shiftingRule{id: id, order: order, body: item})
+		rules = append(rules, shiftingRule{id: id, order: order, body: item})
+	}
+	// Only the contiguous run starting at insertAt has to move. Shifting
+	// everything at or after N makes a rule parked at 999 (a common catch-all)
+	// block an insert even when there is a free gap at N.
+	sort.SliceStable(rules, func(i, j int) bool { return rules[i].order < rules[j].order })
+	var shifting []shiftingRule
+	expected := insertAt
+	for i := 0; i < len(rules); {
+		order := rules[i].order
+		if order < expected {
+			i++
+			continue
+		}
+		if order > expected {
+			break // a gap: nothing to move for N
+		}
+		j := i
+		for j < len(rules) && rules[j].order == order {
+			j++
+		}
+		if j-i > 1 {
+			return unreadablePage(fmt.Errorf("%d rules share %s %d (e.g. %s); --insert-at cannot shift them apart in one run; free one order with \"update\" first", j-i, orderField, order, rules[i].id))
+		}
+		if order >= 999 {
+			return &usageError{fmt.Errorf("rule %s is already at the server's maximum %s 999; --insert-at cannot shift it to 1000", rules[i].id, orderField)}
+		}
+		shifting = append(shifting, rules[i:j]...)
+		expected = order + 1
+		i = j
 	}
 	sort.Slice(shifting, func(i, j int) bool { return shifting[i].order > shifting[j].order })
 
