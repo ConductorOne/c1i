@@ -209,19 +209,60 @@ func TestAPIPositionalErrors(t *testing.T) {
 			name:    "path not starting with slash",
 			args:    []string{"api", "GET", "api/v1/apps"},
 			wantErr: "must start with '/'",
-			notWant: "not a supported method",
+			notWant: `METHOD "api/v1`,
+		},
+		{
+			name:    "slashless positional path redacts its query credential",
+			args:    []string{"api", "GET", "api/v1/x?token=s3cret"},
+			wantErr: "must start with '/'",
+			notWant: "s3cret",
+		},
+		{
+			name:    "lone slashless path redacts its query credential",
+			args:    []string{"api", "api/v1/x?token=s3cret"},
+			wantErr: "unexpected argument",
+			notWant: "s3cret",
 		},
 		{
 			name:    "extra argument after positional path",
 			args:    []string{"api", "/api/v1/apps", "extra"},
 			wantErr: "after PATH",
-			notWant: "not a supported method",
+			notWant: `METHOD "/api`,
 		},
 		{
-			name:    "body-like argument after positional path",
-			args:    []string{"api", "/api/v1/search/users", `{"pageSize":10}`},
+			name:    "body-like argument after positional path is not echoed",
+			args:    []string{"api", "/api/v1/search/users", `{"secret":"s3cret"}`},
 			wantErr: "after PATH",
-			notWant: "not a supported method",
+			notWant: "s3cret",
+		},
+		{
+			name:    "three positionals get c1i's message, not cobra's",
+			args:    []string{"api", "GET", "/api/v1/apps", "extra"},
+			wantErr: "at most two positional arguments (METHOD PATH); got 3",
+			notWant: "accepts at most",
+		},
+		{
+			name:    "control character in positional path names PATH",
+			args:    []string{"api", "/api/v1/x\x01"},
+			wantErr: "invalid PATH: path has control character",
+			notWant: "--path",
+		},
+		{
+			name:    "positional GET with a body names METHOD",
+			args:    []string{"api", "GET", "/api/v1/x", "--body", "{}"},
+			wantErr: "METHOD GET does not take a request body",
+			notWant: "--method",
+		},
+		{
+			name:    "positional DELETE with a body names METHOD",
+			args:    []string{"api", "DELETE", "/api/v1/x", "--body", "{}"},
+			wantErr: "METHOD DELETE does not take a request body",
+			notWant: "--method DELETE",
+		},
+		{
+			name:    "positional method with neither PATH nor --path",
+			args:    []string{"api", "POST", "--body", "{}"},
+			wantErr: "requires a PATH argument or --path",
 		},
 		{
 			name:    "unknown positional argument",
@@ -307,6 +348,24 @@ func TestAPIPositionalSuccess(t *testing.T) {
 			wantMethod: "DELETE",
 			wantPath:   "/api/v1/apps/x",
 		},
+		{
+			name:       "method positional with --path flag",
+			args:       []string{"api", "POST", "--path", "/api/v1/search/users", "--body", "{}"},
+			wantMethod: "POST",
+			wantPath:   "/api/v1/search/users",
+		},
+		{
+			name:       "path positional with --body defaults to POST",
+			args:       []string{"api", "/api/v1/search/users", "--body", `{"pageSize":5}`},
+			wantMethod: "POST",
+			wantPath:   "/api/v1/search/users",
+		},
+		{
+			name:       "path positional with --body-file defaults to POST",
+			args:       []string{"api", "/api/v1/search/users", "--body-file", "BODYFILE"},
+			wantMethod: "POST",
+			wantPath:   "/api/v1/search/users",
+		},
 	}
 
 	for _, tc := range cases {
@@ -328,7 +387,13 @@ func TestAPIPositionalSuccess(t *testing.T) {
 			restoreCmdWriters(t)
 			apiCmd.SetOut(&out)
 			apiCmd.SetErr(&out)
-			rootCmd.SetArgs(tc.args)
+			args := append([]string(nil), tc.args...)
+			for i, a := range args {
+				if a == "BODYFILE" {
+					args[i] = writeTempJSON(t, "body.json", `{"pageSize":5}`)
+				}
+			}
+			rootCmd.SetArgs(args)
 
 			if err := executeRoot(); err != nil {
 				b, _ := io.ReadAll(&out)
@@ -341,5 +406,38 @@ func TestAPIPositionalSuccess(t *testing.T) {
 				t.Errorf("server saw path %q, want %q", gotPath, tc.wantPath)
 			}
 		})
+	}
+}
+
+// TestAPIPositionalDryRunSendsNothing pins that a positional mutating METHOD
+// previews under --dry-run exactly as --method does, without sending.
+func TestAPIPositionalDryRunSendsNothing(t *testing.T) {
+	called := false
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called = true
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+
+	resetCmdFlags(t, apiCmd)
+	stubNewAPIClient(t, srv)
+	t.Setenv("C1I_URL", "https://example.invalid")
+	clearViperOverrides(t, "dry_run")
+	viper.Set("dry_run", true)
+
+	var out bytes.Buffer
+	restoreCmdWriters(t)
+	apiCmd.SetOut(&out)
+	apiCmd.SetErr(&out)
+	rootCmd.SetArgs([]string{"api", "DELETE", "/api/v1/apps/x"})
+
+	if err := executeRoot(); err != nil {
+		t.Fatalf("executeRoot: %v", err)
+	}
+	if called {
+		t.Fatal("--dry-run sent a request to the server; it must not")
+	}
+	if got := out.String(); !strings.Contains(got, "DELETE") || !strings.Contains(got, "/api/v1/apps/x") {
+		t.Errorf("dry-run preview = %q, want it to name method and path", got)
 	}
 }

@@ -212,7 +212,7 @@ applies either way.
 `c1i api /api/v1/apps` (method defaults to GET, or POST when `--body` is set)
 or `c1i api POST /api/v1/search/users --body '...'`. The flag forms `--path` and
 `--method` are equivalent; using both a positional and its corresponding flag is
-a usage error (exit `2`).
+a usage error (exit `2`). A positional method may pair with `--path`.
 
 Two families need a workflow entry point rather than id lookup alone:
 `findings` (13 verbs) mutates through `--body-file` JSON; its `bulk-state` and
