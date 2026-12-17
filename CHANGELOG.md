@@ -39,6 +39,10 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   from https://dist.conductorone.com/ConductorOne/c1i and replace the binary,
   or use the method in the README's Installation section. Updating now avoids
   this manual reinstall.
+- `connectors update` help, the README and the agent guide now warn that in the
+  runs checked C1 reset omitted checkbox fields to `false` while keeping
+  omitted string and secret fields; keep checkbox fields from `connectors get`
+  in the update body.
 
 ### Fixed
 
@@ -51,8 +55,9 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (redacted) and an empty value sent for a secret string field deletes that
   secret, so the documented round-trip could clear secrets; c1i cannot tell
   secret fields from others, so it refuses any empty value unless
-  `--allow-empty-secrets` is passed. The `--help` recipe now drops those values
-  with `jq`.
+  `--allow-empty-secrets` is passed. This also refuses clearing a non-secret
+  string field by sending `""`; pass `--allow-empty-secrets` to clear it. The
+  `--help` recipe now drops those values with `jq`.
 
 ## [0.13.0] - 2026-12-08
 

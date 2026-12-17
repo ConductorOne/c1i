@@ -692,8 +692,8 @@ resource with `--resource-id` likewise means you drop
   a `null` entry, a `stringValue`/`string_value` of `""`, or an entry that sets
   none of `stringValue`, `keyValues`, `stringMap` and `intValue` to a non-null
   value (`null` counts as unset). `--allow-empty-secrets` sends such values
-  as-is. An omitted
-  non-checkbox field is kept; an omitted checkbox field is reset to `false`.
+  as-is. In the runs checked, an omitted string or secret field was kept; an
+  omitted checkbox field was reset to `false`.
   Update ignored a displayName/description mask in the runs checked.
   `connectors delete` refuses a connector backing an MCP server (exit 2; use
   `mcp servers delete`, which also removes its toolsets).

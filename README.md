@@ -1692,8 +1692,8 @@ update` refuses (exit `2`, before any request, `--dry-run` included) an empty
 `string_value`) of `""`, or an entry that sets none of `stringValue`,
 `keyValues`, `stringMap` and `intValue` to a non-null value (`null` counts as
 unset). `--allow-empty-secrets` sends such values as-is. The `jq` step above
-drops them. An omitted non-checkbox field is kept; an
-omitted checkbox field is reset to `false`.
+drops them. In the runs checked, an omitted string or secret field was kept;
+an omitted checkbox field was reset to `false`.
 In the runs checked, Update required the object to carry
 `config` and `catalogId`, and a mask of `displayName` or `description` returned
 200 without changing either. `connectors delete` reads the connector first (an

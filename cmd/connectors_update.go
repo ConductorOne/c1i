@@ -35,8 +35,9 @@ c1i cannot tell secret fields from others, so whatever the mask it refuses
 (exit 2) an empty config.configuration value: a null entry, a stringValue (or
 string_value) of "", or an entry that sets none of stringValue, keyValues,
 stringMap and intValue to a non-null value (null counts as unset).
---allow-empty-secrets sends such values as-is. The jq step above drops them. An omitted non-checkbox field is kept; an
-omitted checkbox field is reset to false.
+--allow-empty-secrets sends such values as-is. The jq step above drops them.
+In the runs checked, an omitted string or secret field was kept; an omitted
+checkbox field was reset to false.
 
 In the runs checked, the server required the object to carry "config" (else
 400, "connector: config is required") and "catalogId" (else 500, "cannot

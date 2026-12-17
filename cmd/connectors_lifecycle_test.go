@@ -398,6 +398,29 @@ func TestConnectorsUpdateConfigSecretGuard(t *testing.T) {
 	}
 }
 
+// TestConnectorsUpdateDocsPinGuardAndRecipe keeps help, README and agents.md aligned.
+func TestConnectorsUpdateDocsPinGuardAndRecipe(t *testing.T) {
+	phrases := []string{
+		"--allow-empty-secrets",
+		"empty value sent for a secret string field deletes that secret",
+		"with_entries(select(.value",
+		"omitted checkbox field was reset to",
+	}
+	check := func(fn func(string) bool, where string) {
+		t.Helper()
+		for _, phrase := range phrases {
+			if !fn(phrase) {
+				t.Errorf("%s must contain %q", where, phrase)
+			}
+		}
+	}
+	check(func(p string) bool { return strings.Contains(flatten(connectorsUpdateCmd.Long), p) }, "connectors update --help")
+	for _, doc := range []string{"../README.md", "agents.md"} {
+		text := flatten(readDocFile(t, doc))
+		check(func(p string) bool { return strings.Contains(text, p) }, doc)
+	}
+}
+
 func TestConnectorsCreateBody(t *testing.T) {
 	userOK := func(r *http.Request, _ int) mutReply {
 		if r.Method == http.MethodGet {
