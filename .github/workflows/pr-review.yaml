@@ -49,7 +49,7 @@ jobs:
     # Pinned by SHA: a review whose behaviour can change between two runs of
     # the same PR is not a control. Bump with the other pins (CLAUDE.md,
     # Dependency scan).
-    uses: ConductorOne/github-workflows/.github/workflows/general-pr-review.yaml@57082aafd78e29ca0bf0494b170143b1805eee5e # v4.5.4
+    uses: ConductorOne/github-workflows/.github/workflows/general-pr-review.yaml@1d844678ae5cc20d223f26463e58f356952e5bc4 # v4.6.6
     # One named secret, never `inherit`: the release signing secrets must not
     # reach a model.
     secrets:
