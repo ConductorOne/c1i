@@ -11,6 +11,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/ConductorOne/c1i/internal/client"
 	"github.com/ConductorOne/c1i/internal/redact"
@@ -560,6 +561,12 @@ func isOtherHTTPMethod(s string) bool {
 	return false
 }
 
+// looksLikeJSONBody reports whether a positional is a JSON object or array.
+func looksLikeJSONBody(s string) bool {
+	t := strings.TrimLeftFunc(s, unicode.IsSpace)
+	return strings.HasPrefix(t, "{") || strings.HasPrefix(t, "[")
+}
+
 // parseAPIPositionals extracts an optional METHOD and PATH from positional
 // arguments: none, "/path", "METHOD" (RunE then needs --path), or
 // "METHOD /path". An echoed argument goes through redact.URL, as --path does:
@@ -568,7 +575,12 @@ func parseAPIPositionals(args []string) (posMethod, posPath string, err error) {
 	unsupported := func(m string) error {
 		return &usageError{fmt.Errorf("c1i api does not support method %q; use %s", m, httpMethodFlag.usage())}
 	}
+	// A body may hold a credential redact.URL cannot mask, so it is never echoed.
+	bodyArg := &usageError{errors.New("positional argument looks like a request body; pass it with --body or --body-file, and the path as PATH or --path")}
 	unexpected := func(a string) error {
+		if looksLikeJSONBody(a) {
+			return bodyArg
+		}
 		return &usageError{fmt.Errorf("unexpected argument %q; want METHOD (%s) or a PATH starting with '/'", redact.URL(a), httpMethodFlag.usage())}
 	}
 	switch len(args) {
@@ -593,9 +605,18 @@ func parseAPIPositionals(args []string) (posMethod, posPath string, err error) {
 			if isAPIMethod(args[1]) || isOtherHTTPMethod(args[1]) {
 				return "", "", &usageError{fmt.Errorf("got two methods %q and %q; pass METHOD then PATH (e.g. c1i api %s /api/v1/path)", args[0], args[1], strings.ToUpper(args[0]))}
 			}
+			if looksLikeJSONBody(args[1]) {
+				return "", "", bodyArg
+			}
 			p := redact.URL(args[1])
 			return "", "", &usageError{fmt.Errorf("positional PATH %q must start with '/'; did you mean: c1i api %s /%s?", p, strings.ToUpper(args[0]), p)}
 		case strings.HasPrefix(args[0], "/"):
+			if isAPIMethod(args[1]) {
+				return "", "", &usageError{fmt.Errorf("METHOD goes before PATH: c1i api %s %s", strings.ToUpper(args[1]), redact.URL(args[0]))}
+			}
+			if isOtherHTTPMethod(args[1]) {
+				return "", "", unsupported(args[1])
+			}
 			// Not echoed: this slot is where a body (possibly a secret) lands.
 			return "", "", &usageError{fmt.Errorf("unexpected second argument after PATH; pass a body with --body or --body-file")}
 		case isOtherHTTPMethod(args[0]):

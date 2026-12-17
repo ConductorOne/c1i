@@ -236,6 +236,35 @@ func TestAPIPositionalErrors(t *testing.T) {
 			notWant: "s3cret",
 		},
 		{
+			name:    "body in the PATH slot after a method is not echoed",
+			args:    []string{"api", "POST", `{"password":"s3cret"}`},
+			wantErr: "looks like a request body",
+			notWant: "s3cret",
+		},
+		{
+			name:    "lone body positional is not echoed",
+			args:    []string{"api", ` [{"password":"s3cret"}]`},
+			wantErr: "looks like a request body",
+			notWant: "s3cret",
+		},
+		{
+			name:    "body before a path is not echoed",
+			args:    []string{"api", `{"password":"s3cret"}`, "/api/v1/x"},
+			wantErr: "looks like a request body",
+			notWant: "s3cret",
+		},
+		{
+			name:    "method after path is named, not called a body",
+			args:    []string{"api", "/api/v1/apps/x?token=s3cret", "delete"},
+			wantErr: "METHOD goes before PATH: c1i api DELETE /api/v1/apps/x",
+			notWant: "s3cret",
+		},
+		{
+			name:    "unsupported method after path",
+			args:    []string{"api", "/api/v1/apps", "HEAD"},
+			wantErr: "does not support method",
+		},
+		{
 			name:    "three positionals get c1i's message, not cobra's",
 			args:    []string{"api", "GET", "/api/v1/apps", "extra"},
 			wantErr: "at most two positional arguments (METHOD PATH); got 3",

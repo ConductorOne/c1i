@@ -209,8 +209,8 @@ errors and the same exit codes as any other command, so the table below
 applies either way.
 
 `c1i api` accepts the path and method as positional arguments as well as flags:
-`c1i api /api/v1/apps` (method defaults to GET, or POST when `--body` is set)
-or `c1i api POST /api/v1/search/users --body '...'`. The flag forms `--path` and
+`c1i api /api/v1/apps` (method defaults to GET, or POST when `--body` or
+`--body-file` is set) or `c1i api POST /api/v1/search/users --body '...'`. The flag forms `--path` and
 `--method` are equivalent; using both a positional and its corresponding flag is
 a usage error (exit `2`). A positional method may pair with `--path`.
 
