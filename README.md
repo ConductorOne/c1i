@@ -3299,11 +3299,13 @@ validation paths); the rest follows the API description.
 ### Raw API
 
 ```sh
-# GET request
+# GET request (flag or positional path)
 c1i api --path /api/v1/apps
+c1i api /api/v1/apps
 
-# POST request
+# POST request (flag or positional path and method)
 c1i api --path /api/v1/search/users --body '{"pageSize":10}'
+c1i api POST /api/v1/search/users --body '{"pageSize":10}'
 
 # Other methods — --method takes GET, POST, PUT, PATCH, or DELETE
 c1i api --path /api/v1/apps/<app>/connectors/<conn>/mcp_tools/<id> --method DELETE

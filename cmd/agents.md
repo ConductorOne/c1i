@@ -208,6 +208,12 @@ Both share the same error classification: `c1i api` surfaces the same typed
 errors and the same exit codes as any other command, so the table below
 applies either way.
 
+`c1i api` accepts the path and method as positional arguments as well as flags:
+`c1i api /api/v1/apps` (method defaults to GET, or POST when `--body` is set)
+or `c1i api POST /api/v1/search/users --body '...'`. The flag forms `--path` and
+`--method` are equivalent; using both a positional and its corresponding flag is
+a usage error (exit `2`).
+
 Two families need a workflow entry point rather than id lookup alone:
 `findings` (13 verbs) mutates through `--body-file` JSON; its `bulk-state` and
 `bulk-create-tasks` are asynchronous and print a `bulkActionId` c1i cannot read

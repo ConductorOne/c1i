@@ -36,7 +36,7 @@ var newAPIClient = func(cmd *cobra.Command, baseURL string) (apiRequester, error
 }
 
 var apiCmd = &cobra.Command{
-	Use:   "api",
+	Use:   "api [<method>] [<path>]",
 	Short: "Make a raw C1 API request and pretty-print the JSON response",
 	Long: `Use this raw escape hatch only when no first-class command covers the endpoint.
 First-class list commands auto-paginate; api returns one response unless
@@ -44,9 +44,30 @@ First-class list commands auto-paginate; api returns one response unless
 warning on stderr. With --paginate, a pageToken in the body (or page_token in
 --query) is the first page's cursor, and later pages replace it; pageSize is
 sent as given. You supply the request method and body; use --dry-run before an
-intended non-GET REST write.`,
+intended non-GET REST write.
+
+The path and method may be supplied as positional arguments instead of flags:
+  c1i api /api/v1/apps
+  c1i api POST /api/v1/search/users --body '{"pageSize":10}'
+Using both a positional and its corresponding flag (--path or --method) is a
+usage error. Method defaults to GET, or POST when a body is set.`,
+	Args: cobra.MaximumNArgs(2),
 	RunE: func(cmd *cobra.Command, args []string) error {
+		posMethod, posPath, err := parseAPIPositionals(args)
+		if err != nil {
+			return err
+		}
+
 		path, _ := cmd.Flags().GetString("path")
+		if posPath != "" && path != "" {
+			return &usageError{fmt.Errorf("positional PATH and --path are mutually exclusive; use one or the other")}
+		}
+		if posPath != "" {
+			path = posPath
+		}
+		if path == "" {
+			return &usageError{fmt.Errorf("PATH is required: use c1i api /api/v1/path or c1i api --path /api/v1/path")}
+		}
 		if err := checkNoControl("--path", "", "path", path, false); err != nil {
 			return &usageError{fmt.Errorf("%w (path: %s)", err, redact.URL(path))}
 		}
@@ -61,9 +82,15 @@ intended non-GET REST write.`,
 		// "hostapi", not "host") and fails as a DNS lookup error that never
 		// names the real problem: the path itself.
 		if !strings.HasPrefix(path, "/") {
+			// Positional paths without a slash are caught in parseAPIPositionals;
+			// reaching here means --path was set without a leading slash.
 			return &usageError{fmt.Errorf("--path %q must start with a leading slash (e.g. \"/api/v1/users\")", redact.URL(path))}
 		}
-		method, _ := cmd.Flags().GetString("method")
+		methodFlag, _ := cmd.Flags().GetString("method")
+		if posMethod != "" && methodFlag != "" {
+			return &usageError{fmt.Errorf("positional METHOD and --method are mutually exclusive; use one or the other")}
+		}
+		method := posMethod
 		body, _ := cmd.Flags().GetString("body")
 		bodyFile, _ := cmd.Flags().GetString("body-file")
 		paginate, _ := cmd.Flags().GetBool("paginate")
@@ -110,10 +137,11 @@ intended non-GET REST write.`,
 		}
 
 		switch {
-		case method != "":
-			if method, err = httpMethodFlag.parse(method); err != nil {
+		case methodFlag != "":
+			if method, err = httpMethodFlag.parse(methodFlag); err != nil {
 				return err
 			}
+		case method != "": // posMethod already upper-cased by parseAPIPositionals
 		case body != "":
 			method = "POST"
 		default:
@@ -277,8 +305,8 @@ intended non-GET REST write.`,
 }
 
 func init() {
-	apiCmd.Flags().String("path", "", "API path (e.g. /api/v1/search/app_users)")
-	apiCmd.Flags().String("method", "", "HTTP method: "+httpMethodFlag.usage()+" (default: get, or post if a body is set)")
+	apiCmd.Flags().String("path", "", "API path (e.g. /api/v1/apps); also accepted as a positional: c1i api [METHOD] /api/v1/...")
+	apiCmd.Flags().String("method", "", "HTTP method: "+httpMethodFlag.usage()+" (default: get, or post if a body is set); also accepted as a positional before PATH")
 	apiCmd.Flags().String("body", "", "JSON request body (implies POST)")
 	apiCmd.Flags().String("body-file", "", "Read the JSON request body from a file (\"-\" for stdin); mutually exclusive with --body")
 	apiCmd.Flags().Bool("allow-delete-body", false, "Allow --body/--body-file with --method DELETE (some C1 endpoints, e.g. remove-membership, require a body on DELETE; without this flag such a request is refused)")
@@ -287,7 +315,6 @@ func init() {
 	apiCmd.Flags().Bool("paginate", false, "Automatically follow pagination to fetch all pages")
 	apiCmd.Flags().String("list-key", "", "Force the response field name to drain as the list (default: auto-detect the first array-valued field, e.g. 'list', 'automationExecutions', 'automations')")
 	allowEmpty(apiCmd, emptyIsOmitted, "method", "body", "body-file", "list-key")
-	markRequired(apiCmd, "path")
 	addLimitFlag(apiCmd)
 	rootCmd.AddCommand(apiCmd)
 }
@@ -500,3 +527,67 @@ var httpMethodFlag = enumFlag{flag: "method", unknown: enumReject, values: []enu
 	{name: "patch", api: "PATCH"},
 	{name: "delete", api: "DELETE"},
 }}
+
+// isAPIMethod reports whether s is a supported c1i api HTTP method (case-insensitive).
+func isAPIMethod(s string) bool {
+	switch strings.ToUpper(s) {
+	case "GET", "POST", "PUT", "PATCH", "DELETE":
+		return true
+	}
+	return false
+}
+
+// isOtherHTTPMethod reports whether s is a recognized HTTP method c1i api does not support.
+func isOtherHTTPMethod(s string) bool {
+	switch strings.ToUpper(s) {
+	case "HEAD", "OPTIONS", "TRACE", "CONNECT":
+		return true
+	}
+	return false
+}
+
+// parseAPIPositionals extracts an optional METHOD and PATH from positional arguments.
+//
+// Accepted forms:
+//
+//	(none)       -> "", "", nil        (use --path/--method flags)
+//	/path        -> "", "/path", nil
+//	METHOD /path -> "METHOD", "/path", nil
+//
+// All other combinations return a usage error.
+func parseAPIPositionals(args []string) (posMethod, posPath string, err error) {
+	switch len(args) {
+	case 0:
+		return "", "", nil
+	case 1:
+		if isAPIMethod(args[0]) {
+			return "", "", &usageError{fmt.Errorf("positional METHOD %q requires a PATH argument (e.g. c1i api %s /api/v1/path)", args[0], strings.ToUpper(args[0]))}
+		}
+		if strings.HasPrefix(args[0], "/") {
+			return "", args[0], nil
+		}
+		if isOtherHTTPMethod(args[0]) {
+			return "", "", &usageError{fmt.Errorf("c1i api does not support method %q; use get, post, put, patch, or delete", args[0])}
+		}
+		return "", "", &usageError{fmt.Errorf("unexpected argument %q; c1i api takes flags: c1i api --path /api/v1/... [--method get]", args[0])}
+	case 2:
+		if isAPIMethod(args[0]) {
+			if strings.HasPrefix(args[1], "/") {
+				return strings.ToUpper(args[0]), args[1], nil
+			}
+			if isAPIMethod(args[1]) || isOtherHTTPMethod(args[1]) {
+				return "", "", &usageError{fmt.Errorf("got two methods %q and %q; pass METHOD then PATH (e.g. c1i api %s /api/v1/path)", args[0], args[1], strings.ToUpper(args[0]))}
+			}
+			return "", "", &usageError{fmt.Errorf("positional PATH %q must start with '/'; did you mean: c1i api %s /%s?", args[1], strings.ToUpper(args[0]), args[1])}
+		}
+		if strings.HasPrefix(args[0], "/") {
+			return "", "", &usageError{fmt.Errorf("unexpected argument %q after PATH; pass a body with --body or --body-file", args[1])}
+		}
+		if isOtherHTTPMethod(args[0]) {
+			return "", "", &usageError{fmt.Errorf("c1i api does not support method %q; use get, post, put, patch, or delete", args[0])}
+		}
+		return "", "", &usageError{fmt.Errorf("unexpected argument %q; c1i api takes flags: c1i api --path /api/v1/... [--method get]", args[0])}
+	default:
+		return "", "", &usageError{fmt.Errorf("c1i api takes at most two positional arguments (METHOD PATH); got %d", len(args))}
+	}
+}

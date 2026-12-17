@@ -2,8 +2,10 @@ package cmd
 
 import (
 	"bytes"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/spf13/viper"
@@ -64,7 +66,6 @@ func TestAPIGuardsExitUsage(t *testing.T) {
 	}
 
 	for _, tc := range cases {
-		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			resetCmdFlags(t, apiCmd)
 			t.Setenv("C1I_URL", "https://example.invalid")
@@ -166,4 +167,179 @@ func TestAPIInvalidJSONBodyExitsUsage(t *testing.T) {
 			t.Errorf("exitCode(%v) = %d, want %d (exitUsage)", err, got, want)
 		}
 	})
+}
+
+// TestAPIPositionalErrors pins all the error cases for positional METHOD/PATH
+// parsing: each case must exit 2 (usage error) and produce a message that
+// names the problem. notWant entries pin what the error must NOT say (the main
+// guard against misclassifying the first arg).
+func TestAPIPositionalErrors(t *testing.T) {
+	cases := []struct {
+		name    string
+		args    []string
+		wantErr string // substring that must appear in the error
+		notWant string // substring that must NOT appear (empty = no check)
+	}{
+		{
+			name:    "method without path",
+			args:    []string{"api", "GET"},
+			wantErr: "requires a PATH argument",
+		},
+		{
+			name:    "unsupported method positional HEAD",
+			args:    []string{"api", "HEAD", "/api/v1/apps"},
+			wantErr: "does not support method",
+		},
+		{
+			name:    "unsupported method alone HEAD",
+			args:    []string{"api", "HEAD"},
+			wantErr: "does not support method",
+		},
+		{
+			name:    "two supported methods",
+			args:    []string{"api", "GET", "POST"},
+			wantErr: "two methods",
+		},
+		{
+			name:    "supported method then unsupported method",
+			args:    []string{"api", "GET", "HEAD"},
+			wantErr: "two methods",
+		},
+		{
+			name:    "path not starting with slash",
+			args:    []string{"api", "GET", "api/v1/apps"},
+			wantErr: "must start with '/'",
+			notWant: "not a supported method",
+		},
+		{
+			name:    "extra argument after positional path",
+			args:    []string{"api", "/api/v1/apps", "extra"},
+			wantErr: "after PATH",
+			notWant: "not a supported method",
+		},
+		{
+			name:    "body-like argument after positional path",
+			args:    []string{"api", "/api/v1/search/users", `{"pageSize":10}`},
+			wantErr: "after PATH",
+			notWant: "not a supported method",
+		},
+		{
+			name:    "unknown positional argument",
+			args:    []string{"api", "notamethod"},
+			wantErr: "unexpected argument",
+		},
+		{
+			name:    "no path at all",
+			args:    []string{"api"},
+			wantErr: "PATH is required",
+		},
+		{
+			name:    "positional path conflicts with --path flag",
+			args:    []string{"api", "/api/v1/apps", "--path", "/api/v1/users"},
+			wantErr: "mutually exclusive",
+		},
+		{
+			name:    "positional method conflicts with --method flag",
+			args:    []string{"api", "GET", "/api/v1/apps", "--method", "POST"},
+			wantErr: "mutually exclusive",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			resetCmdFlags(t, apiCmd)
+			t.Setenv("C1I_URL", "https://example.invalid")
+
+			var out bytes.Buffer
+			restoreCmdWriters(t)
+			apiCmd.SetOut(&out)
+			apiCmd.SetErr(&out)
+			rootCmd.SetArgs(tc.args)
+
+			err := executeRoot()
+			if err == nil {
+				t.Fatal("expected an error, got nil")
+			}
+			if got, want := exitCode(err), exitUsage; got != want {
+				t.Errorf("exitCode(%v) = %d, want %d (exitUsage)", err, got, want)
+			}
+			if tc.wantErr != "" && !strings.Contains(err.Error(), tc.wantErr) {
+				t.Errorf("error = %q, want it to contain %q", err.Error(), tc.wantErr)
+			}
+			if tc.notWant != "" && strings.Contains(err.Error(), tc.notWant) {
+				t.Errorf("error = %q, must NOT contain %q", err.Error(), tc.notWant)
+			}
+		})
+	}
+}
+
+// TestAPIPositionalSuccess proves that positional METHOD and PATH actually
+// reach the wire with the correct method and path. It uses stubNewAPIClient so
+// no OAuth credentials are needed.
+func TestAPIPositionalSuccess(t *testing.T) {
+	cases := []struct {
+		name       string
+		args       []string
+		wantMethod string
+		wantPath   string
+	}{
+		{
+			name:       "path only defaults to GET",
+			args:       []string{"api", "/api/v1/apps"},
+			wantMethod: "GET",
+			wantPath:   "/api/v1/apps",
+		},
+		{
+			name:       "explicit POST method and path",
+			args:       []string{"api", "POST", "/api/v1/search/users", "--body", `{"pageSize":5}`},
+			wantMethod: "POST",
+			wantPath:   "/api/v1/search/users",
+		},
+		{
+			name:       "lowercase method is normalized",
+			args:       []string{"api", "delete", "/api/v1/apps/x"},
+			wantMethod: "DELETE",
+			wantPath:   "/api/v1/apps/x",
+		},
+		{
+			name:       "path positional with --method flag",
+			args:       []string{"api", "/api/v1/apps/x", "--method", "DELETE"},
+			wantMethod: "DELETE",
+			wantPath:   "/api/v1/apps/x",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var gotMethod, gotPath string
+			srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				gotMethod = r.Method
+				gotPath = r.URL.Path
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"ok":true}`))
+			}))
+			defer srv.Close()
+
+			resetCmdFlags(t, apiCmd)
+			stubNewAPIClient(t, srv)
+			t.Setenv("C1I_URL", srv.URL)
+
+			var out bytes.Buffer
+			restoreCmdWriters(t)
+			apiCmd.SetOut(&out)
+			apiCmd.SetErr(&out)
+			rootCmd.SetArgs(tc.args)
+
+			if err := executeRoot(); err != nil {
+				b, _ := io.ReadAll(&out)
+				t.Fatalf("unexpected error: %v (output: %s)", err, b)
+			}
+			if gotMethod != tc.wantMethod {
+				t.Errorf("server saw method %q, want %q", gotMethod, tc.wantMethod)
+			}
+			if gotPath != tc.wantPath {
+				t.Errorf("server saw path %q, want %q", gotPath, tc.wantPath)
+			}
+		})
+	}
 }
