@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -137,5 +138,84 @@ func TestDryRunIntoAClosedPipeExitsOne(t *testing.T) {
 	var bpe *brokenPipeError
 	if !errors.As(r.err, &bpe) || r.exit != exitError {
 		t.Errorf("exit = %d (err %v), want %d from a closed pipe", r.exit, r.err, exitError)
+	}
+}
+
+// An api write that lands and then hits a closed pipe exits 1 with applied:
+// true; a read (GET or a read-only POST) exits 0.
+func TestAPIIntoAClosedPipeExitDependsOnTheMethod(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		args    []string
+		want    int
+		applied bool
+	}{
+		{"POST", []string{"--path", "/api/v1/things", "--method", "POST", "--body", `{"a":1}`}, exitError, true},
+		{"DELETE", []string{"--path", "/api/v1/things/1", "--method", "DELETE"}, exitError, true},
+		{"PATCH paginated", []string{"--path", "/api/v1/things/1", "--method", "PATCH", "--body", `{}`, "--paginate"}, exitError, true},
+		{"GET", []string{"--path", "/api/v1/things/1"}, exitOK, false},
+		{"read-only POST", []string{"--path", "/api/v1/search/things", "--body", `{}`}, exitOK, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var requests int
+			// TLS: the base URL is always coerced to https.
+			srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests++
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = fmt.Fprint(w, `{"list":[{"id":"t1"}]}`)
+			}))
+			defer srv.Close()
+			stubNewAPIClient(t, srv)
+			t.Setenv("C1I_URL", srv.URL)
+
+			out := &failAfterWriter{err: syscall.EPIPE}
+			args := append([]string{"--error-format", "json", "api"}, tc.args...)
+			r := runCLI(t, nil, out, args...)
+			if requests != 1 {
+				t.Fatalf("made %d requests, want 1 (exit %d, err %v)", requests, r.exit, r.err)
+			}
+			if r.exit != tc.want {
+				t.Errorf("exit = %d (err %v), want %d", r.exit, r.err, tc.want)
+			}
+			if gotApplied := strings.Contains(r.stderr, `"applied":true`); gotApplied != tc.applied {
+				t.Errorf("stderr = %q, want applied: true %v", r.stderr, tc.applied)
+			}
+			if tc.want == exitOK && r.stderr != "" {
+				t.Errorf("stderr = %q, want nothing", r.stderr)
+			}
+		})
+	}
+}
+
+// api's --dry-run sends nothing, so a closed pipe on its preview exits 0.
+func TestAPIDryRunIntoAClosedPipeExitsZero(t *testing.T) {
+	t.Setenv("C1I_URL", "https://example.invalid")
+	out := &failAfterWriter{err: syscall.EPIPE}
+	r := runCLI(t, nil, out, "--dry-run", "api", "--path", "/api/v1/things", "--method", "POST", "--body", `{"a":1}`)
+	if !errors.Is(r.err, syscall.EPIPE) || r.exit != exitOK || r.stderr != "" {
+		t.Errorf("exit = %d stderr = %q (err %v), want 0 from a closed pipe", r.exit, r.stderr, r.err)
+	}
+}
+
+// A tool call cannot be known to be read-only, so a closed pipe exits 1; a
+// tool that reported isError still exits 7.
+func TestGatewayCallIntoAClosedPipe(t *testing.T) {
+	for _, tc := range []struct {
+		result string
+		want   int
+	}{
+		{`{"isError":true,"content":[{"type":"text","text":"boom"}]}`, exitToolError},
+		{`{"isError":false,"content":[]}`, exitError},
+	} {
+		cmd := &cobra.Command{}
+		restoreCmdWriters(t)
+		cmd.SetOut(&failAfterWriter{err: syscall.EPIPE})
+		err := renderCallResult(cmd, "my_tool", []byte(tc.result))
+		if !errors.Is(err, syscall.EPIPE) {
+			t.Errorf("%s: err = %v, want the EPIPE write failure", tc.result, err)
+		}
+		if got := runExitCode(mcpGatewayCallCmd, err); got != tc.want {
+			t.Errorf("%s: exit = %d (err %v), want %d", tc.result, got, err, tc.want)
+		}
 	}
 }

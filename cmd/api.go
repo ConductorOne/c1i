@@ -14,6 +14,7 @@ import (
 
 	"github.com/ConductorOne/c1i/internal/client"
 	"github.com/ConductorOne/c1i/internal/redact"
+	"github.com/ConductorOne/c1i/internal/transport"
 	"github.com/spf13/cobra"
 )
 
@@ -256,9 +257,12 @@ intended non-GET REST write.`,
 				return err
 			}
 			warnPartialResult(cmd, data, path)
+			if apiWrites(method, path) {
+				return appliedAfter(method+" "+redact.URL(path)+" succeeded", writeObject(cmd, data))
+			}
 			return writeObject(cmd, data)
 		}
-		return runPages(cmd, nil, pageSpec[json.RawMessage]{
+		err = runPages(cmd, nil, pageSpec[json.RawMessage]{
 			Route: method + " " + redact.URL(path),
 			Fetch: fetch,
 			Parse: apiPageParser(listKey),
@@ -273,7 +277,19 @@ intended non-GET REST write.`,
 			Enc:   newEmitter(cmd),
 			Limit: limit,
 		})
+		// A closed pipe means a page was fetched, so a write already landed.
+		if bpe := (*brokenPipeError)(nil); apiWrites(method, path) && errors.As(err, &bpe) {
+			return appliedAfter(method+" "+redact.URL(path)+" succeeded", err)
+		}
+		return err
 	},
+}
+
+// apiWrites reports whether an api request may change state: any method but
+// GET, except a POST to a read-only route.
+func apiWrites(method, path string) bool {
+	route, _, _ := strings.Cut(path, "?")
+	return method != "GET" && (method != "POST" || !transport.ReadOnlyPOST(route))
 }
 
 func init() {

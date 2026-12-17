@@ -823,12 +823,15 @@ mutation the message is `<METHOD> <path> succeeded but writing its response
 failed`: the change was applied, so verify before retrying a mutation. On Unix,
 a reader that closes stdout early (`head`, `jq`, a pager) is exit `0` with
 nothing on stderr for a read-only command; a command that changes state (any
-mutation, `auth login`, `auth rotate`, `auth logout`, `upgrade`) exits `1`
-instead. The rule is per command, so a mutation's or `upgrade`'s `--dry-run`,
-and `upgrade --check`, also exit `1`. A write that fails after the change (a mutation's request, `auth
-login`/`auth rotate` storing the new credential, `auth logout` removing or
-revoking it, `upgrade` replacing the binary) reports `applied: true` with
-`--error-format json`.
+mutation, `auth login`, `auth rotate`, `auth logout`, `upgrade`, `mcp gateway
+call`) exits `1` instead. The rule is per command, so a mutation's or
+`upgrade`'s `--dry-run`, and `upgrade --check`, also exit `1`. `api` decides
+by request: a method other than GET, except a POST to a read-only route such
+as a search, exits `1` once sent (its `--dry-run` exits `0`). A tool that
+reported `isError` still exits `7`. A write that fails after the change (a
+mutation's or `api` write's request, `auth login`/`auth rotate` storing the
+new credential, `auth logout` removing or revoking it, `upgrade` replacing the
+binary) reports `applied: true` with `--error-format json`.
 
 `6` and `8` are both "something remote broke," but they call for different
 responses. `6` means C1 itself is failing, so retrying later is reasonable and

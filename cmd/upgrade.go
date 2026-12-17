@@ -334,8 +334,9 @@ func isReleaseVersion(v string) bool {
 	return ok
 }
 
-// upgradeProgress prints a step that precedes the result; a dead stdout
-// still fails the run at the result line, so its error is not needed here.
+// upgradeProgress prints a step that precedes the result and ignores its
+// error: with --yes, a closed stdout fails the run only at the result line,
+// after the binary is replaced (exit 1, applied: true).
 func upgradeProgress(out io.Writer, format string, args ...any) {
 	_, _ = fmt.Fprintf(out, format, args...)
 }

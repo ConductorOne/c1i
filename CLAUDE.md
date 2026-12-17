@@ -450,9 +450,10 @@ reader closed the pipe before c1i finished writing (EPIPE on Unix with SIGPIPE
 ignored). It exits 0, silently, only when it is the whole error and the
 command changes no state (`runExitCode`); joined with any other failure, that
 failure's code wins. A command that changes state outside the mutation helpers
-calls `markChangesState` in its `init` (auth login/rotate/logout, `upgrade`),
-so its closed pipe exits 1 (a mutation's or upgrade's `--dry-run`,
-`upgrade --check`); cobra's `completion` scripts go through `wrapOutputErr`
+calls `markChangesState` in its `init` (auth login/rotate/logout, `upgrade`,
+`mcp gateway call`), so its closed pipe exits 1 (a mutation's or upgrade's
+`--dry-run`, `upgrade --check`); `api` decides per request (`apiWrites`) and
+wraps a write's output failure with `appliedAfter`; cobra's `completion` scripts go through `wrapOutputErr`
 via `wrapCompletionOutput`; a
 write after its change wraps the failure with
 `appliedAfter` (`mutationError{applied: appliedTrue}`).
