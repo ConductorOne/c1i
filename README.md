@@ -1631,7 +1631,7 @@ stderr (`Resolved policy step: <id>`), never in the document.
 ### Connectors
 
 ```sh
-c1i connectors list --app-id <id> [--page-size N] [--page-token TOKEN] [--limit N]
+c1i connectors list [--app-id <id>] [--page-size N] [--page-token TOKEN] [--limit N]
 c1i connectors get <connector-id> --app-id <id>
 c1i connectors create --app-id <id> --catalog-id <id> [--display-name NAME] [--description TEXT] [--user-id <id>]...
 c1i connectors create --app-id <id> --body-file <file>

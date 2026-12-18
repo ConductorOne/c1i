@@ -677,6 +677,11 @@ resource with `--resource-id` likewise means you drop
   (a list read right after register can omit it for a second or two; a timeout
   exits 1). A register response with no server id exits 6, with or without
   `--wait`.
+- `connectors list [--app-id <id>]` lists connectors. Without `--app-id`, it
+  pages through every application and streams all connectors tenant-wide; each
+  row includes `app_id`. Per-app errors go to stderr and listing continues.
+  `--page-token` requires `--app-id` (exit 2 without it). For a faster
+  permission-filtered view with sync metadata only, use `connectors debuggable`.
 - `connectors create` reads the app first (unknown `4`, deleted `2`) and
   refuses a `--body-file` that sets `appId` (the path owns it). It makes a
   connector with an empty config; set it with

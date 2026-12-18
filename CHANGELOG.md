@@ -18,6 +18,12 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- `connectors list` no longer requires `--app-id`. Without it, c1i pages
+  through every application and streams all connectors tenant-wide; each row
+  includes `app_id`. Per-app errors are reported to stderr and the listing
+  continues with remaining apps. `--page-token` now requires `--app-id` (exit
+  2 without it). `connectors debuggable` remains the faster alternative for a
+  permission-filtered view with sync metadata only.
 - `c1i upgrade` verifies either the older cosign manifest bundle or a new
   Sigstore v0.3 message-signature bundle, without downloading detached signature
   and certificate files. The release-workflow identity checks remain unchanged.
