@@ -1137,16 +1137,17 @@ resource with `--resource-id` likewise means you drop
   `currentVersion`; `isDraft` and `draftTriggers` are left as they were.
   `--update-mask automationSteps` updates only the published steps;
   `draftAutomationSteps` stays as it was. A manual `execute` uses
-  `draftAutomationSteps` whenever the automation has any draft steps or draft
-  triggers, so masking only `automationSteps` leaves the draft stale. To make
-  the draft match the published steps, pass `--update-mask
+  `draftAutomationSteps` when either `draftAutomationSteps` or `draftTriggers`
+  is a non-empty list (not `isDraft`), so masking only `automationSteps`
+  leaves any existing draft stale for manual executes. To make the draft
+  match the published steps, pass `--update-mask
   automationSteps,draftAutomationSteps` and set both fields to the same array
   in the `--body-file` object
   (`{"automationSteps":[...],"draftAutomationSteps":[...same...]}`); a masked
   path the object omits is cleared, and this replaces any unpublished draft.
   When triggers change, mask `triggers,draftTriggers` too, with both set to
-  the same array. `isDraft` stays as it was; a draft automation is not
-  eligible for trigger-based execution. An
+  the same array. `isDraft` stays as it was; trigger-fired runs use the
+  published `triggers` and `automationSteps`. An
   unknown camelCase mask path is a `400`, `invalid update_mask`; a snake_case
   one is a `400`, `FieldMask.paths contains invalid path`. A malformed id is a
   `400` (`value does not match regex pattern "^[a-zA-Z0-9]{27}$"`, exit `2`),
@@ -1171,15 +1172,17 @@ resource with `--resource-id` likewise means you drop
   longer allowed. It is replaced by CreateRevokeTasksV2").
   `automations execute <automation-id>` starts a run, even of a disabled
   automation, and prints `{"executionId"}`. A manual execute uses
-  `draftAutomationSteps` when the automation has any draft steps or draft
-  triggers, and `automationSteps` otherwise; trigger-fired runs use
-  `automationSteps`. A `create` that omits `draftAutomationSteps` and
-  `draftTriggers` gets drafts equal to the published ones, so `execute` runs
-  the new steps right after it. `--context-file` is a JSON object sent as the
-  run's context; `--body-file` is the full request, verbatim
-  (`{"context":{"context":{...}}}`), but its `id` must be absent or equal the
-  positional, and a plain context object is refused with a pointer to
-  `--context-file`; the two flags are mutually exclusive.
+  `draftAutomationSteps` when either `draftAutomationSteps` or `draftTriggers`
+  is a non-empty list (not `isDraft`), and `automationSteps` otherwise;
+  trigger-fired runs use the published `automationSteps`. At `create`, the
+  server copies `automationSteps` to `draftAutomationSteps` (and `triggers` to
+  `draftTriggers`) when the draft is omitted or empty and the published field
+  is non-empty, so a `create` that omits both draft fields gets matching
+  drafts and `execute` runs the new steps right after it. `--context-file` is
+  a JSON object sent as the run's context; `--body-file` is the full request,
+  verbatim (`{"context":{"context":{...}}}`), but its `id` must be absent or
+  equal the positional, and a plain context object is refused with a pointer
+  to `--context-file`; the two flags are mutually exclusive.
   With `--wait`, an end state of ERROR or TERMINATE, or a circuit-breaker
   pause, exits `1` with `applied: true`; so does a timeout.
   `automations executions list [--state STATE] [--automation-id ID]` streams

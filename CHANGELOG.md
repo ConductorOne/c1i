@@ -20,9 +20,11 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - `automations execute --help`, `automations update --help`, README.md, and
   `cmd/agents.md` now document that a manual `execute` runs
-  `draftAutomationSteps` when the automation has any draft steps or draft
-  triggers, and `automationSteps` (the published version) otherwise. They also
-  document that masking only `automationSteps` on `update` leaves
+  `draftAutomationSteps` when either `draftAutomationSteps` or `draftTriggers`
+  is a non-empty list (not `isDraft`), and `automationSteps` (the published
+  version) otherwise, while trigger-fired runs use the published steps. They
+  also document how `create` seeds omitted drafts from the published fields,
+  that masking only `automationSteps` on `update` leaves any existing
   `draftAutomationSteps` unchanged, and show how to make the draft match the
   published steps: `--update-mask automationSteps,draftAutomationSteps` with
   both fields set to the same array in the `--body-file` object (likewise
