@@ -49,6 +49,7 @@ func TestBrokenPipeExitDependsOnTheCommand(t *testing.T) {
 		{authRotateCmd, exitError},
 		{authLogoutCmd, exitError},
 		{upgradeCmd, exitError},
+		{mcpGatewayCallCmd, exitError},
 		{servicePrincipalsCreateCmd, exitError},
 	} {
 		if got := runExitCode(tc.cmd, err); got != tc.want {
@@ -157,6 +158,15 @@ func TestUpgradeCheckIntoAClosedPipeExitsZero(t *testing.T) {
 	}
 }
 
+// upgrade --dry-run replaces nothing, so a closed pipe exits 0.
+func TestUpgradeDryRunIntoAClosedPipeExitsZero(t *testing.T) {
+	resetCmdFlags(t, upgradeCmd)
+	t.Setenv("C1I_DRY_RUN", "true")
+	if got := runExitCode(upgradeCmd, wrapOutputErr(syscall.EPIPE)); got != exitOK {
+		t.Errorf("upgrade --dry-run: exit = %d, want %d", got, exitOK)
+	}
+}
+
 // An api write that lands and then hits a closed pipe exits 1 with applied:
 // true; a read (GET or a read-only POST) exits 0.
 func TestAPIIntoAClosedPipeExitDependsOnTheMethod(t *testing.T) {
@@ -195,6 +205,9 @@ func TestAPIIntoAClosedPipeExitDependsOnTheMethod(t *testing.T) {
 			}
 			if gotApplied := strings.Contains(r.stderr, `"applied":true`); gotApplied != tc.applied {
 				t.Errorf("stderr = %q, want applied: true %v", r.stderr, tc.applied)
+			}
+			if tc.applied && !strings.Contains(r.stderr, " succeeded but writing its response failed: ") {
+				t.Errorf("stderr = %q, want the mutation's write-failure wording", r.stderr)
 			}
 			if tc.want == exitOK && r.stderr != "" {
 				t.Errorf("stderr = %q, want nothing", r.stderr)

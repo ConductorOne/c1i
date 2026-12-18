@@ -40,7 +40,7 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- On Unix, read-only commands now exit 0 with nothing on stderr instead of
+- On Unix, read-only commands now exit 0 without reporting an error instead of
   dying with 141 (SIGPIPE) when a downstream reader (`head`, `jq`, a pager)
   closes stdout early. A command that changes state (any mutation, `auth
   login`, `auth rotate`, `auth logout`, `upgrade`, `mcp gateway call`) exits 1
@@ -51,14 +51,18 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   a search, exits 1 with `applied: true` under `--error-format json` once sent.
   A tool that reported `isError` still exits 7. On Windows a closed pipe still
   exits 1.
-- `api --paginate` with a write method reports `applied: true` under
-  `--error-format json` when any failure follows the first request (a full
-  disk, a later page's error), as it already did without `--paginate`.
+- `api` with a write method (any method but GET, except a POST to a read-only
+  route) reports `applied: true` under `--error-format json` when a failure
+  follows a sent request: a full disk, a closed pipe, or, with `--paginate`, a
+  later page's error. A failed stdout write reads
+  `<METHOD> <path> succeeded but writing its response failed`, as on a
+  mutation.
 - `auth login` and `auth rotate` stop before polling when the device-flow
   prompt cannot be written, so no credential is created that the user never
   saw a code for (exit 1). A write that fails after the new credential is
-  stored still finishes replacing the previous personal client, then exits 1
-  with `applied: true` under `--error-format json`; previously login ignored
+  stored still goes on to replace the previous personal client, then exits
+  non-zero (1 unless the replacement itself failed) with `applied: true`
+  under `--error-format json`; previously login ignored
   most of these failures and exited 0.
 - `auth logout` after removing or revoking the credential, and `upgrade` after
   replacing the binary, report a failed write with `applied: true` under

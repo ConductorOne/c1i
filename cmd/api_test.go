@@ -1493,9 +1493,10 @@ func TestAPIPaginatedWriteFailureReportsApplied(t *testing.T) {
 		second   bool // serve a next page whose fetch fails
 		out      io.Writer
 		requests int
+		msg      string
 	}{
-		{"full disk", false, &failAfterWriter{}, 1},
-		{"later page fails", true, &bytes.Buffer{}, 2},
+		{"full disk", false, &failAfterWriter{}, 1, "PATCH /api/v1/things/1 succeeded but writing its response failed: "},
+		{"later page fails", true, &bytes.Buffer{}, 2, "PATCH /api/v1/things/1 succeeded but "},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var requests int
@@ -1524,6 +1525,9 @@ func TestAPIPaginatedWriteFailureReportsApplied(t *testing.T) {
 			}
 			if r.exit == exitOK || !strings.Contains(r.stderr, `"applied":true`) {
 				t.Errorf("exit = %d stderr = %q, want a failure with applied: true", r.exit, r.stderr)
+			}
+			if !strings.Contains(r.stderr, tc.msg) {
+				t.Errorf("stderr = %q, want it to contain %q", r.stderr, tc.msg)
 			}
 		})
 	}

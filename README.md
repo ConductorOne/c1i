@@ -819,11 +819,11 @@ branch on without parsing text:
 | `8` | a system beyond C1, or the MCP protocol layer, failed — an upstream connector was unreachable or errored, the gateway itself was unreachable (DNS failure, refused connection), `mcp servers test-connection` reported an EXTERNAL server unreachable (its JSON is still printed), or the gateway returned another protocol-level JSON-RPC error (`invalid params`, `-32602`, is exit `2`) |
 
 Exit `1` with `writing output:` means stdout failed (e.g. a full disk). On a
-mutation the message is `<METHOD> <path> succeeded but writing its response
-failed`: the change was applied, so verify before retrying a mutation. On Unix,
-a reader that closes stdout early (`head`, `jq`, a pager) is exit `0` with
-nothing on stderr for a read-only command; a command that changes state (any
-mutation, `auth login`, `auth rotate`, `auth logout`, `upgrade`, `mcp gateway
+mutation or an `api` write the message is
+`<METHOD> <path> succeeded but writing its response failed`: the change was
+applied, so verify before retrying a mutation. On Unix, a reader that closes
+stdout early (`head`, `jq`, a pager) is exit `0` with no error on stderr for
+a read-only command; a command that changes state (any mutation, `auth login`, `auth rotate`, `auth logout`, `upgrade`, `mcp gateway
 call`) exits `1` instead. A preview sends nothing, so a mutation's or
 `upgrade`'s `--dry-run`, and `upgrade --check`, exit `0`. `api` decides by
 request: a method other than GET, except a POST to a read-only route such as

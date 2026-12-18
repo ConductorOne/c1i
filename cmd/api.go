@@ -260,7 +260,7 @@ intended non-GET REST write.`,
 			}
 			warnPartialResult(cmd, data, path)
 			if apiWrites(method, path) {
-				return appliedAfter(method+" "+redact.URL(path)+" succeeded", writeObject(cmd, data))
+				return appliedAfter(method+" "+redact.URL(path)+" succeeded", responseWriteFailed(writeObject(cmd, data)))
 			}
 			return writeObject(cmd, data)
 		}
@@ -281,10 +281,23 @@ intended non-GET REST write.`,
 		})
 		// Once any request succeeded, a write landed: every later failure is applied.
 		if apiWrites(method, path) && sent {
-			return appliedAfter(method+" "+redact.URL(path)+" succeeded", err)
+			return appliedAfter(method+" "+redact.URL(path)+" succeeded", responseWriteFailed(err))
 		}
 		return err
 	},
+}
+
+// responseWriteFailed words a failed stdout write after a write as
+// sendMutation does; any other error is returned as is.
+func responseWriteFailed(err error) error {
+	inner := err
+	if bp, ok := err.(*brokenPipeError); ok {
+		inner = bp.err
+	}
+	if oe, ok := inner.(*outputWriteError); ok {
+		return fmt.Errorf("writing its response failed: %w", oe.err)
+	}
+	return err
 }
 
 // apiWrites reports whether an api request may change state: any method but

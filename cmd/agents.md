@@ -464,7 +464,7 @@ write the message is
 `<METHOD> <path> succeeded but writing its response failed` and `applied` is
 `true`: the change landed, so verify before retrying a mutation. A batch (`mcp tools approve`) can exit non-zero after applying
 some ids; its summary's `notAttempted` lists the ids never sent. On Unix, a
-reader that closes stdout early (`head`, `jq`) is exit 0 with nothing on
+reader that closes stdout early (`head`, `jq`) is exit 0 with no error on
 stderr for a read-only command; a command that changes state (any mutation,
 `auth login`, `auth rotate`, `auth logout`, `upgrade`, `mcp gateway call`)
 exits 1 instead. A preview sends nothing, so a mutation's or `upgrade`'s

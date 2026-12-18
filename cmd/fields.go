@@ -494,13 +494,19 @@ type brokenPipeError struct{ err error }
 func (e *brokenPipeError) Error() string { return e.err.Error() }
 func (e *brokenPipeError) Unwrap() error { return e.err }
 
+// outputWriteError is a failed stdout write, typed so a caller can reword it.
+type outputWriteError struct{ err error }
+
+func (e *outputWriteError) Error() string { return "writing output: " + e.err.Error() }
+func (e *outputWriteError) Unwrap() error { return e.err }
+
 // wrapOutputErr wraps a failed stdout write (ENOSPC, EIO, EPIPE, ...). It
 // exits 1, except a closed pipe on a read-only command (runExitCode).
 func wrapOutputErr(err error) error {
 	if err == nil {
 		return nil
 	}
-	wrapped := fmt.Errorf("writing output: %w", err)
+	wrapped := &outputWriteError{err}
 	if isBrokenPipeError(err) {
 		return &brokenPipeError{wrapped}
 	}
