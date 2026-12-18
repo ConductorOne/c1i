@@ -1806,7 +1806,18 @@ steps, draft or circuit-breaker fields, pass an Automation object with
 `--body-file` and list the camelCase fields to change in `--update-mask` (see
 [Update masks](#update-masks)). Masking `triggers` replaces the published
 triggers and increments `currentVersion`; `draftTriggers` and `isDraft` are
-left as they were.
+left as they were. Masking `automationSteps` updates only the published steps;
+`draftAutomationSteps` stays as it was. A manual `execute` uses
+`draftAutomationSteps` when either `draftAutomationSteps` or `draftTriggers` is
+a non-empty list (not based on `isDraft`), so masking only `automationSteps`
+leaves any existing draft stale for manual executes. To make the draft match
+the published steps, pass `--update-mask automationSteps,draftAutomationSteps`
+and set both fields to the same array in the `--body-file` object
+(`{"automationSteps":[...],"draftAutomationSteps":[...same...]}`). A masked
+path the object omits is cleared, and this replaces any unpublished draft.
+When triggers change, mask `triggers,draftTriggers` too, with both set to the
+same array. `isDraft` is not in either mask, so it stays as it was;
+trigger-fired runs use the published `triggers` and `automationSteps`.
 
 `automations delete` is a soft delete (see [Soft delete](#soft-delete)) and
 prints `{}`. `automations update` prints the automation unwrapped
@@ -1836,11 +1847,20 @@ spelling, `--steps-file` or `--body-file`) before sending anything,
 "CreateRevokeTasks step is deprecated and no longer allowed. It is replaced
 by CreateRevokeTasksV2") rather than running them.
 
-`automations execute` prints `{"executionId": "..."}`; `--context-file` is a
-JSON object sent as the execution's context. `--body-file` instead sends the
-full request (`{"context":{"context":{...}}}`), dropping an id equal to the
-positional; the automation id comes from the positional argument, so a body id
-must be absent or equal it (otherwise exit `2`), and a plain context object passed to `--body-file` exits `2` with a
+`automations execute` prints `{"executionId": "..."}`; a manual execute uses
+`draftAutomationSteps` when either `draftAutomationSteps` or `draftTriggers` is
+a non-empty list (not based on `isDraft`), and `automationSteps` (the
+published version) otherwise. Trigger-fired runs use the published
+`automationSteps`. At `create`, the server copies `automationSteps` to
+`draftAutomationSteps` (and `triggers` to `draftTriggers`) when the draft is
+omitted or empty and the published field is non-empty, so a `create` that
+omits both draft fields gets matching drafts and `execute` runs the new steps
+right after `create`.
+`--context-file` is a JSON object sent as the execution's context.
+`--body-file` instead sends the full request (`{"context":{"context":{...}}}`),
+dropping an id equal to the positional; the automation id comes from the
+positional argument, so a body id must be absent or equal it (otherwise exit
+`2`), and a plain context object passed to `--body-file` exits `2` with a
 pointer to `--context-file`. Giving both flags exits `2`. `--wait` polls
 `automations executions get` until the execution ends, printing the id first
 and progress on stderr. An execution that ends in `AUTOMATION_EXECUTION_STATE_ERROR`

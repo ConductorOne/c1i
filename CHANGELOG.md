@@ -18,6 +18,17 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- `automations execute --help`, `automations update --help`, README.md, and
+  `cmd/agents.md` now document that a manual `execute` runs
+  `draftAutomationSteps` when either `draftAutomationSteps` or `draftTriggers`
+  is a non-empty list (not `isDraft`), and `automationSteps` (the published
+  version) otherwise, while trigger-fired runs use the published steps. They
+  also document how `create` seeds omitted drafts from the published fields,
+  that masking only `automationSteps` on `update` leaves any existing
+  `draftAutomationSteps` unchanged, and show how to make the draft match the
+  published steps: `--update-mask automationSteps,draftAutomationSteps` with
+  both fields set to the same array in the `--body-file` object (likewise
+  `triggers,draftTriggers` when triggers change).
 - `c1i upgrade` verifies either the older cosign manifest bundle or a new
   Sigstore v0.3 message-signature bundle, without downloading detached signature
   and certificate files. The release-workflow identity checks remain unchanged.

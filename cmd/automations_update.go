@@ -36,6 +36,20 @@ draftAutomationSteps exits 2 before anything is sent (a JSON "null" value
 means unset, not a use): the server 400s both as no longer supported, the
 latter in favor of createRevokeTasksV2.
 
+Masking "automationSteps" updates only the published steps;
+draftAutomationSteps stays as it was. A manual execute runs
+draftAutomationSteps when either draftAutomationSteps or draftTriggers is a
+non-empty list (see "automations execute --help"), so masking only
+automationSteps leaves any existing draft stale for manual executes. To make
+the draft match the published steps, use
+--update-mask automationSteps,draftAutomationSteps and set both fields to the
+same array in the --body-file object, for example
+{"automationSteps":[...],"draftAutomationSteps":[...same...]}. A masked path
+the object omits is cleared, and this replaces any unpublished draft. When
+triggers change, mask triggers,draftTriggers too, with both set to the same
+array. isDraft is not in either mask, so it stays as it was; trigger-fired
+runs use the published automationSteps and triggers.
+
 Prints the automation as pretty JSON, unwrapped like "automations get": the
 id is .id. The response's webhookCapabilityUrl and webhookHmacSecret stay
 top-level siblings.`,
