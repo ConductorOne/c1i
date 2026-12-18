@@ -38,6 +38,12 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   or use the method in the README's Installation section. Updating now avoids
   this manual reinstall.
 
+### Security
+
+- Builds with Go 1.27.5 and updates `golang.org/x/net` to v0.64.0, fixing
+  GO-2026-7052, GO-2026-7051, GO-2026-7049 and GO-2026-7038 (net/http,
+  httputil and encoding/json issues reachable from the transport and CLI).
+
 ## [0.13.0] - 2026-12-08
 
 ### Upgrading from 0.12.0
