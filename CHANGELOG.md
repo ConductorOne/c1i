@@ -13,8 +13,8 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   body and adds its path (`automationSteps` or `triggers`) to the update mask
   automatically. The flags can be combined with `--display-name`,
   `--description`, and `--enabled`; they are mutually exclusive with
-  `--body-file`. Only the published steps and triggers are updated;
-  `draftAutomationSteps` and `draftTriggers` are left unchanged.
+  `--body-file`. Neither flag adds `draftAutomationSteps` or `draftTriggers`
+  to the mask; use `--body-file` with `--update-mask` for those.
 
 - Released binaries show an update notice after successful terminal commands
   when a newer stable release is available, with release notes and the right

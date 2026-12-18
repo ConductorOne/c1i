@@ -1804,10 +1804,10 @@ Each `automations list` row includes `function_ids` (every distinct function the
 `--enabled=false` disables; a blank `--display-name` is refused).
 `--steps-file` and `--triggers-file` are JSON arrays sent as `automationSteps`
 and `triggers`; each adds its path to the update mask automatically and can be
-combined with `--display-name`, `--description`, and `--enabled`. Masking
-`automationSteps` replaces the published steps; masking `triggers` replaces
-the published triggers and increments `currentVersion`; `isDraft`,
-`draftAutomationSteps` and `draftTriggers` are left as they were. For draft
+combined with `--display-name`, `--description`, and `--enabled`. Neither
+adds `draftAutomationSteps` or `draftTriggers` to the mask. Masking `triggers`
+replaces the published triggers and increments `currentVersion`;
+`draftTriggers` and `isDraft` are left as they were. For draft
 steps and triggers, circuit-breaker or other fields, pass an Automation object
 with `--body-file` and list the camelCase fields to change in `--update-mask`
 (see [Update masks](#update-masks)).

@@ -61,6 +61,18 @@ func TestAutomationsRefuseDeprecatedSteps(t *testing.T) {
 				"--update-mask", "automationSteps"},
 			[]string{"automationSteps[1]", "evaluateExpressions"},
 		},
+		{
+			"update --steps-file evaluateExpressions",
+			[]string{"automations", "update", "a-1",
+				"--steps-file", writeTempFile(t, `[{"evaluateExpressions":{}}]`)},
+			[]string{"automationSteps[0]", "evaluateExpressions", "no longer accepted"},
+		},
+		{
+			"update --steps-file createRevokeTasks",
+			[]string{"automations", "update", "a-1",
+				"--steps-file", writeTempFile(t, `[{"createRevokeTasks":{}}]`)},
+			[]string{"automationSteps[0]", "createRevokeTasks", "createRevokeTasksV2"},
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

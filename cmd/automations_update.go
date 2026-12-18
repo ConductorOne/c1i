@@ -23,11 +23,12 @@ required").
 --steps-file is a JSON array sent as automationSteps; --triggers-file a JSON
 array sent as triggers. Each sets its path in the update mask automatically
 and can be combined with --display-name, --description, and --enabled.
-Masking automationSteps replaces the published steps; masking triggers
-replaces the published triggers and increments currentVersion; isDraft,
-draftAutomationSteps and draftTriggers stay as they were. For draft steps
-and triggers use --body-file with --update-mask. Only one of --steps-file
-and --triggers-file can read stdin ("-"). A step naming evaluateExpressions
+Neither adds draftAutomationSteps or draftTriggers to the mask. Masking
+triggers replaces the published triggers and increments currentVersion;
+isDraft and draftTriggers stay as they were. Each step needs stepName;
+durations are protobuf strings such as "5s"; see "c1i docs schema
+AutomationStep". Only one of --steps-file and --triggers-file can read
+stdin ("-"). A step naming evaluateExpressions
 or createRevokeTasks (either spelling) exits 2 before anything is sent (a
 JSON "null" value means unset, not a use): the server 400s both as no longer
 supported, the latter in favor of createRevokeTasksV2. The server accepts
@@ -125,7 +126,7 @@ func init() {
 	f.String("description", "", `New description; "" is sent as an empty value (omit to leave unchanged)`)
 	allowEmpty(automationsUpdateCmd, emptyIsSent, "description")
 	f.Bool("enabled", false, "Enable (--enabled) or disable (--enabled=false) the automation (omit to leave unchanged)")
-	f.String("steps-file", "", "JSON array of AutomationStep objects, sent as automationSteps; adds automationSteps to the mask (file, or \"-\" for stdin)")
+	f.String("steps-file", "", "JSON array of AutomationStep objects, sent as automationSteps; adds automationSteps to the mask (each needs stepName; durations are protobuf strings such as 5s, not 2h; file, or \"-\" for stdin)")
 	f.String("triggers-file", "", "JSON array of AutomationTrigger objects, sent as triggers; adds triggers to the mask (file, or \"-\" for stdin)")
 	allowEmpty(automationsUpdateCmd, emptyIsOmitted, "steps-file", "triggers-file")
 	f.String("body-file", "", "Automation JSON object, sent verbatim (file, or \"-\" for stdin); requires --update-mask; mutually exclusive with the flags above")

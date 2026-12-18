@@ -1135,11 +1135,11 @@ resource with `--resource-id` likewise means you drop
   with `isDraft: true`, and `isDraft` stays `true`. `--steps-file` and
   `--triggers-file` are JSON arrays sent as `automationSteps` and `triggers`;
   each adds its path to the update mask automatically and can be combined with
-  `--display-name`, `--description`, and `--enabled`. Masking
-  `automationSteps` replaces the published steps; masking `triggers` replaces
-  the published triggers and increments `currentVersion`; `isDraft`,
-  `draftAutomationSteps` and `draftTriggers` are left as they were. For draft
-  steps and triggers, use `--body-file` with `--update-mask`. An unknown
+  `--display-name`, `--description`, and `--enabled`; neither adds
+  `draftAutomationSteps` or `draftTriggers` to the mask (for those, use
+  `--body-file` with `--update-mask`). `--body-file` with `--update-mask
+  triggers` replaces the published `triggers` and increments
+  `currentVersion`; `isDraft` and `draftTriggers` are left as they were. An unknown
   camelCase mask path is a `400`, `invalid update_mask`; a snake_case one is a
   `400`, `FieldMask.paths contains invalid path`. A malformed id is a `400`
   (`value does not match regex pattern "^[a-zA-Z0-9]{27}$"`, exit `2`), not a
