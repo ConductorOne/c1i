@@ -1,7 +1,10 @@
 package cmd
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"net/http"
 
 	"github.com/ConductorOne/c1i/internal/client"
 	"github.com/spf13/cobra"
@@ -33,20 +36,52 @@ func connectorRow(item connectorListItem) map[string]any {
 	}
 }
 
+// connectorsFanOutError reports a fan-out in which some apps' connectors
+// could not be listed. It wraps the first failure so the exit code keeps that
+// failure's class.
+type connectorsFanOutError struct {
+	failed, total int
+	firstApp      string
+	first         error
+}
+
+func (e *connectorsFanOutError) Error() string {
+	return fmt.Sprintf("connectors list: results are INCOMPLETE: %d of %d apps failed; first (app %s): %v",
+		e.failed, e.total, e.firstApp, e.first)
+}
+
+func (e *connectorsFanOutError) Unwrap() error { return e.first }
+
+// fanOutStops reports whether err means later apps cannot succeed either.
+func fanOutStops(err error) bool {
+	var apiErr *client.APIError
+	if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusUnauthorized {
+		return true
+	}
+	var authErr *client.AuthError
+	return errors.As(err, &authErr) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+}
+
 var connectorsListCmd = &cobra.Command{
 	Use:   "list",
 	Short: "List connectors for an app or across all apps (NDJSON output)",
 	Long: `List connectors for one app (--app-id) or all apps (omit --app-id).
 
-Without --app-id, c1i pages through every application and lists its connectors
-in turn; each row includes app_id. Per-app errors are reported to stderr and
-the listing continues with remaining apps. --page-token requires --app-id.
+Rows carry id, app_id, display_name, status and deleted_at (null for a live
+connector). For the full connector object, use
+"connectors get <connector-id> --app-id <id>".
 
-"connectors debuggable" lists connectors across all apps from a single
-endpoint, but it only returns connectors the caller is authorized to manage,
-with sync metadata only (appId, connectorId, displayName, catalogId, authored,
-syncStatus, lastCompletedAt). Use "connectors list" for the full connector
-object including config.`,
+Without --app-id, c1i pages through every application the caller can list and
+lists each one's connectors in turn; app_id falls back to the app being listed
+when the connector omits it. An app whose connectors cannot be listed is
+reported on stderr and the listing continues with the remaining apps, then
+exits non-zero with the first failure's exit code. A 401, a stdout write
+error or a canceled run stops at once. --page-token requires --app-id.
+
+"connectors debuggable" makes one paged call to a single tenant-wide endpoint
+instead. It covers only connectors the caller is authorized to manage, and its
+rows carry appId, connectorId, displayName, catalogId, authored, syncStatus
+and lastCompletedAt.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		appID, _ := cmd.Flags().GetString("app-id")
 
@@ -70,45 +105,82 @@ object including config.`,
 				Rows:  rowFn(connectorRow),
 			})
 		}
+		return listConnectorsAcrossApps(cmd, c)
+	},
+}
 
-		apps, err := collectPages(c, pageSpec[appListItem]{
-			Route: "GET /api/v1/apps",
-			Fetch: getPage(cmd.Context(), "/api/v1/apps", nil),
-			Parse: parseList[appListItem],
-			ID:    func(a appListItem) string { return a.ID },
-		})
-		if err != nil {
+// listConnectorsAcrossApps lists every app's connectors, continuing past a
+// per-app failure and returning a connectorsFanOutError at the end.
+func listConnectorsAcrossApps(cmd *cobra.Command, c *client.Client) error {
+	apps, err := collectPages(c, pageSpec[appListItem]{
+		Route: "GET /api/v1/apps",
+		Fetch: getPage(cmd.Context(), "/api/v1/apps", nil),
+		Parse: parseList[appListItem],
+		ID:    func(a appListItem) string { return a.ID },
+	})
+	if err != nil {
+		return err
+	}
+	var ids []string
+	for _, app := range apps {
+		if app.ID != "" {
+			ids = append(ids, app.ID)
+		}
+	}
+
+	enc := newEmitter(cmd)
+	limit := getIntFlag(cmd, "limit")
+	pageSize := pageSizeFlag(cmd)
+	// A stdout write error fails every later app too, so it ends the run.
+	var sinkErr error
+	sink := func(row any) error {
+		if err := enc.Encode(row); err != nil {
+			sinkErr = err
 			return err
 		}
-
-		enc := newEmitter(cmd)
-		limit := getIntFlag(cmd, "limit")
-		pageSize := pageSizeFlag(cmd)
-
-		for _, app := range apps {
-			if app.ID == "" {
-				continue
-			}
-			if limit > 0 && enc.Written() >= limit {
-				break
-			}
-			path := client.Path("/api/v1/apps/%s/connectors", app.ID)
-			s := pageSpec[connectorListItem]{
-				Route:    "GET " + path,
-				Fetch:    getPage(cmd.Context(), path, nil),
-				Parse:    parseList[connectorListItem],
-				ID:       func(it connectorListItem) string { return it.Connector.ID },
-				Rows:     rowFn(connectorRow),
-				Enc:      enc,
-				Limit:    limit,
-				PageSize: pageSize,
-			}
-			if err := runPages(cmd, c, s); err != nil {
-				notice(cmd, noticeInfo, fmt.Sprintf("Warning: connectors list --app-id %s: %v", app.ID, err), nil)
-			}
-		}
 		return nil
-	},
+	}
+
+	var fanErr *connectorsFanOutError
+	// No --limit check here: runPages sends nothing once enc has met it.
+	for _, id := range ids {
+		if err := cmd.Context().Err(); err != nil {
+			return err
+		}
+		path := client.Path("/api/v1/apps/%s/connectors", id)
+		err := runPages(cmd, c, pageSpec[connectorListItem]{
+			Route: "GET " + path,
+			Fetch: getPage(cmd.Context(), path, nil),
+			Parse: parseList[connectorListItem],
+			ID:    func(it connectorListItem) string { return it.Connector.ID },
+			Rows: func(it connectorListItem) []any {
+				if it.Connector.AppID == "" {
+					it.Connector.AppID = id
+				}
+				return []any{connectorRow(it)}
+			},
+			Sink:     sink,
+			Enc:      enc,
+			Limit:    limit,
+			PageSize: pageSize,
+		})
+		if err == nil {
+			continue
+		}
+		if sinkErr != nil || fanOutStops(err) {
+			return err
+		}
+		notice(cmd, noticeInfo, fmt.Sprintf("Warning: connectors list --app-id %s: %v", id, err),
+			map[string]any{"app_id": id})
+		if fanErr == nil {
+			fanErr = &connectorsFanOutError{total: len(ids), firstApp: id, first: err}
+		}
+		fanErr.failed++
+	}
+	if fanErr != nil {
+		return fanErr
+	}
+	return nil
 }
 
 func init() {

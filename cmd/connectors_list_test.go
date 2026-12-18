@@ -1,8 +1,11 @@
 package cmd
 
 import (
+	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -45,10 +48,10 @@ func TestConnectorRowDeletedAtIsNullNotEmptyString(t *testing.T) {
 
 // connectorsListServer builds a test server for connectors list fan-out tests.
 // It serves /api/v1/apps (returning apps) and /api/v1/apps/{id}/connectors
-// (returning connectors per app). route handles everything else.
-func connectorsListServer(t *testing.T, apps []string, connectors map[string]string, route func(*http.Request, int) mutReply) *mutServer {
+// (returning connectors per app); anything else is a 404.
+func connectorsListServer(t *testing.T, apps []string, connectors map[string]string) *mutServer {
 	t.Helper()
-	return newMutServer(t, func(r *http.Request, n int) mutReply {
+	return newMutServer(t, func(r *http.Request, _ int) mutReply {
 		p := r.URL.EscapedPath()
 		if p == "/api/v1/apps" {
 			parts := make([]string, len(apps))
@@ -66,17 +69,14 @@ func connectorsListServer(t *testing.T, apps []string, connectors map[string]str
 				return mutReply{body: body}
 			}
 		}
-		if route != nil {
-			return route(r, n)
-		}
 		return mutReply{status: 404, body: `{}`}
 	})
 }
 
 // stubListAndMut points both newClient and newListClient at srv.
-func stubListAndMut(t *testing.T, srv *mutServer) {
+func stubListAndMut(t *testing.T, srv *httptest.Server) {
 	t.Helper()
-	stubMutationClient(t, srv.srv, 0)
+	stubMutationClient(t, srv, 0)
 	orig := newListClient
 	newListClient = newClient
 	t.Cleanup(func() { newListClient = orig })
@@ -92,8 +92,8 @@ func TestConnectorsListFanOut(t *testing.T) {
 		map[string]string{
 			"a1": `{"list":[{"connector":{"id":"c1","appId":"a1","displayName":"Conn1"}}]}`,
 			"a2": `{"list":[{"connector":{"id":"c2","appId":"a2","displayName":"Conn2"}}]}`,
-		}, nil)
-	r := runCLI(t, func() { stubListAndMut(t, srv) }, nil, "connectors", "list")
+		})
+	r := runCLI(t, func() { stubListAndMut(t, srv.srv) }, nil, "connectors", "list")
 	if r.exit != 0 {
 		t.Fatalf("exit %d (%v), stderr: %s", r.exit, r.err, r.stderr)
 	}
@@ -115,8 +115,8 @@ func TestConnectorsListFanOutHonorsLimit(t *testing.T) {
 		map[string]string{
 			"a1": `{"list":[{"connector":{"id":"c1","appId":"a1"}},{"connector":{"id":"c1b","appId":"a1"}}]}`,
 			"a2": `{"list":[{"connector":{"id":"c2","appId":"a2"}}]}`,
-		}, nil)
-	r := runCLI(t, func() { stubListAndMut(t, srv) }, nil, "connectors", "list", "--limit", "1")
+		})
+	r := runCLI(t, func() { stubListAndMut(t, srv.srv) }, nil, "connectors", "list", "--limit", "1")
 	if r.exit != 0 {
 		t.Fatalf("exit %d (%v)", r.exit, r.err)
 	}
@@ -127,10 +127,16 @@ func TestConnectorsListFanOutHonorsLimit(t *testing.T) {
 	if !strings.Contains(r.stdout, `"id":"c1"`) {
 		t.Errorf("first row should be c1: %s", r.stdout)
 	}
+	for _, req := range srv.requests() {
+		if req.rawPath == "/api/v1/apps/a2/connectors" {
+			t.Errorf("fetched a2 after --limit was met")
+		}
+	}
 }
 
 // TestConnectorsListFanOutContinuesOnPerAppError verifies that a per-app error
-// is reported on stderr and the listing continues with remaining apps.
+// is reported on stderr, the listing continues with remaining apps, and the
+// run still exits with the failure's class.
 func TestConnectorsListFanOutContinuesOnPerAppError(t *testing.T) {
 	t.Setenv("C1I_URL", mutTestURL)
 	clearViperOverrides(t, "fields")
@@ -146,15 +152,239 @@ func TestConnectorsListFanOutContinuesOnPerAppError(t *testing.T) {
 		}
 		return mutReply{status: 404, body: `{}`}
 	})
-	r := runCLI(t, func() { stubListAndMut(t, srv) }, nil, "connectors", "list")
-	if r.exit != 0 {
-		t.Fatalf("exit %d (%v)", r.exit, r.err)
+	r := runCLI(t, func() { stubListAndMut(t, srv.srv) }, nil, "connectors", "list")
+	if r.exit != exitServer {
+		t.Fatalf("exit %d (%v), want %d", r.exit, r.err, exitServer)
 	}
-	if !strings.Contains(r.stderr, "Warning:") {
-		t.Errorf("expected warning on stderr for bad app, got: %s", r.stderr)
+	if !strings.Contains(r.stderr, "Warning:") || !strings.Contains(r.stderr, "1 of 2 apps failed") {
+		t.Errorf("expected warning and failure count on stderr, got: %s", r.stderr)
 	}
 	if !strings.Contains(r.stdout, `"id":"c2"`) {
 		t.Errorf("expected c2 from healthy app a2: %s", r.stdout)
+	}
+}
+
+// TestConnectorsListFanOutNoticeCarriesAppID pins app_id as a field of the
+// per-app JSON notice, not only inside its text.
+func TestConnectorsListFanOutNoticeCarriesAppID(t *testing.T) {
+	t.Setenv("C1I_URL", mutTestURL)
+	clearViperOverrides(t, "fields", "error_format")
+	srv := newMutServer(t, func(r *http.Request, _ int) mutReply {
+		switch r.URL.EscapedPath() {
+		case "/api/v1/apps":
+			return mutReply{body: `{"list":[{"id":"bad"}]}`}
+		case "/api/v1/apps/bad/connectors":
+			return mutReply{status: 500, body: `{"message":"internal error"}`}
+		}
+		return mutReply{status: 404, body: `{}`}
+	})
+	r := runCLI(t, func() { stubListAndMut(t, srv.srv) }, nil, "connectors", "list", "--error-format", "json")
+	var found bool
+	for _, line := range strings.Split(strings.TrimSpace(r.stderr), "\n") {
+		var obj map[string]any
+		if json.Unmarshal([]byte(line), &obj) == nil && obj["notice"] != nil && obj["app_id"] == "bad" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("no notice with app_id field on stderr: %s", r.stderr)
+	}
+}
+
+// TestConnectorsListFanOutAllAppsFail pins that a fan-out where every app
+// fails exits with the API's class, not 0.
+func TestConnectorsListFanOutAllAppsFail(t *testing.T) {
+	t.Setenv("C1I_URL", mutTestURL)
+	clearViperOverrides(t, "fields")
+	srv := newMutServer(t, func(r *http.Request, _ int) mutReply {
+		if r.URL.EscapedPath() == "/api/v1/apps" {
+			return mutReply{body: `{"list":[{"id":"a1"},{"id":"a2"}]}`}
+		}
+		return mutReply{status: 403, body: `{"message":"forbidden"}`}
+	})
+	r := runCLI(t, func() { stubListAndMut(t, srv.srv) }, nil, "connectors", "list")
+	if r.exit != exitAuth {
+		t.Fatalf("exit %d (%v), want %d", r.exit, r.err, exitAuth)
+	}
+	if r.stdout != "" {
+		t.Errorf("stdout = %q, want empty", r.stdout)
+	}
+	if !strings.Contains(r.stderr, "2 of 2 apps failed") {
+		t.Errorf("stderr lacks failure count: %s", r.stderr)
+	}
+}
+
+// TestConnectorsListFanOutStopsOn401 pins that a 401 ends the fan-out: later
+// apps would fail the same way.
+func TestConnectorsListFanOutStopsOn401(t *testing.T) {
+	t.Setenv("C1I_URL", mutTestURL)
+	clearViperOverrides(t, "fields")
+	srv := newMutServer(t, func(r *http.Request, _ int) mutReply {
+		if r.URL.EscapedPath() == "/api/v1/apps" {
+			return mutReply{body: `{"list":[{"id":"a1"},{"id":"a2"},{"id":"a3"}]}`}
+		}
+		return mutReply{status: 401, body: `{"message":"unauthenticated"}`}
+	})
+	r := runCLI(t, func() { stubListAndMut(t, srv.srv) }, nil, "connectors", "list")
+	if r.exit != exitAuth {
+		t.Fatalf("exit %d (%v), want %d", r.exit, r.err, exitAuth)
+	}
+	if reqs := srv.requests(); len(reqs) != 2 {
+		t.Errorf("requests: %+v, want apps list plus one per-app call", reqs)
+	}
+}
+
+// TestConnectorsListFanOutStopsOnWriteError pins that a stdout write error
+// ends the fan-out instead of fetching every remaining app.
+func TestConnectorsListFanOutStopsOnWriteError(t *testing.T) {
+	t.Setenv("C1I_URL", mutTestURL)
+	clearViperOverrides(t, "fields")
+	srv := connectorsListServer(t,
+		[]string{"a1", "a2"},
+		map[string]string{
+			"a1": `{"list":[{"connector":{"id":"c1","appId":"a1"}}]}`,
+			"a2": `{"list":[{"connector":{"id":"c2","appId":"a2"}}]}`,
+		})
+	r := runCLI(t, func() { stubListAndMut(t, srv.srv) }, failingWriter{}, "connectors", "list")
+	if r.exit == 0 {
+		t.Fatalf("exit 0, want a failure")
+	}
+	if reqs := srv.requests(); len(reqs) != 2 {
+		t.Errorf("requests: %+v, want apps list plus one per-app call", reqs)
+	}
+}
+
+// TestConnectorsListFanOutFillsMissingAppID pins that a connector without
+// appId still names the app it was listed under.
+func TestConnectorsListFanOutFillsMissingAppID(t *testing.T) {
+	t.Setenv("C1I_URL", mutTestURL)
+	clearViperOverrides(t, "fields")
+	srv := connectorsListServer(t,
+		[]string{"a1"},
+		map[string]string{"a1": `{"list":[{"connector":{"id":"c1"}},{"connector":{"id":"c2","appId":"other"}}]}`})
+	r := runCLI(t, func() { stubListAndMut(t, srv.srv) }, nil, "connectors", "list")
+	if r.exit != 0 {
+		t.Fatalf("exit %d (%v)", r.exit, r.err)
+	}
+	if !strings.Contains(r.stdout, `"app_id":"a1","deleted_at":null,"display_name":null,"id":"c1"`) {
+		t.Errorf("c1 row lacks app_id a1: %s", r.stdout)
+	}
+	if !strings.Contains(r.stdout, `"app_id":"other"`) {
+		t.Errorf("c2 row should keep its own appId: %s", r.stdout)
+	}
+}
+
+// TestConnectorsListFanOutPagesAppsList pins that every page of the apps list
+// is fanned out over, not only the first.
+func TestConnectorsListFanOutPagesAppsList(t *testing.T) {
+	t.Setenv("C1I_URL", mutTestURL)
+	clearViperOverrides(t, "fields")
+	srv := newMutServer(t, func(r *http.Request, _ int) mutReply {
+		switch r.URL.EscapedPath() {
+		case "/api/v1/apps":
+			if r.URL.Query().Get("page_token") == "p2" {
+				return mutReply{body: `{"list":[{"id":"a2"}]}`}
+			}
+			return mutReply{body: `{"list":[{"id":"a1"}],"nextPageToken":"p2"}`}
+		case "/api/v1/apps/a1/connectors":
+			return mutReply{body: `{"list":[{"connector":{"id":"c1","appId":"a1"}}]}`}
+		case "/api/v1/apps/a2/connectors":
+			return mutReply{body: `{"list":[{"connector":{"id":"c2","appId":"a2"}}]}`}
+		}
+		return mutReply{status: 404, body: `{}`}
+	})
+	r := runCLI(t, func() { stubListAndMut(t, srv.srv) }, nil, "connectors", "list")
+	if r.exit != 0 {
+		t.Fatalf("exit %d (%v)", r.exit, r.err)
+	}
+	if !strings.Contains(r.stdout, `"id":"c1"`) || !strings.Contains(r.stdout, `"id":"c2"`) {
+		t.Errorf("want rows from both apps pages: %s", r.stdout)
+	}
+}
+
+// TestConnectorsListFanOutAppsListFailure pins that a failed apps list exits
+// with its class and fans out over nothing.
+func TestConnectorsListFanOutAppsListFailure(t *testing.T) {
+	t.Setenv("C1I_URL", mutTestURL)
+	clearViperOverrides(t, "fields")
+	srv := newMutServer(t, fixedReply(500, `{"message":"internal error"}`))
+	r := runCLI(t, func() { stubListAndMut(t, srv.srv) }, nil, "connectors", "list")
+	if r.exit != exitServer {
+		t.Fatalf("exit %d (%v), want %d", r.exit, r.err, exitServer)
+	}
+	for _, req := range srv.requests() {
+		if req.rawPath != "/api/v1/apps" {
+			t.Errorf("unexpected request %s after apps list failed", req.rawPath)
+		}
+	}
+}
+
+// TestConnectorsListFanOutPagesPerApp pins per-app pagination and that
+// --page-size is sent as page_size on every per-app request.
+func TestConnectorsListFanOutPagesPerApp(t *testing.T) {
+	t.Setenv("C1I_URL", mutTestURL)
+	clearViperOverrides(t, "fields")
+	var mu sync.Mutex
+	var sizes []string
+	srv := newMutServer(t, func(r *http.Request, _ int) mutReply {
+		q := r.URL.Query()
+		switch r.URL.EscapedPath() {
+		case "/api/v1/apps":
+			return mutReply{body: `{"list":[{"id":"a1"},{"id":"a2"}]}`}
+		case "/api/v1/apps/a1/connectors":
+			mu.Lock()
+			sizes = append(sizes, q.Get("page_size"))
+			mu.Unlock()
+			if q.Get("page_token") == "t2" {
+				return mutReply{body: `{"list":[{"connector":{"id":"c1b","appId":"a1"}}]}`}
+			}
+			return mutReply{body: `{"list":[{"connector":{"id":"c1","appId":"a1"}}],"nextPageToken":"t2"}`}
+		case "/api/v1/apps/a2/connectors":
+			mu.Lock()
+			sizes = append(sizes, q.Get("page_size"))
+			mu.Unlock()
+			return mutReply{body: `{"list":[{"connector":{"id":"c2","appId":"a2"}}]}`}
+		}
+		return mutReply{status: 404, body: `{}`}
+	})
+	r := runCLI(t, func() { stubListAndMut(t, srv.srv) }, nil, "connectors", "list", "--page-size", "7")
+	if r.exit != 0 {
+		t.Fatalf("exit %d (%v)", r.exit, r.err)
+	}
+	for _, id := range []string{"c1", "c1b", "c2"} {
+		if !strings.Contains(r.stdout, `"id":"`+id+`"`) {
+			t.Errorf("missing %s: %s", id, r.stdout)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(sizes) != 3 {
+		t.Fatalf("per-app requests = %d, want 3", len(sizes))
+	}
+	for _, s := range sizes {
+		if s != "7" {
+			t.Errorf("page_size = %q, want 7 on every per-app request", s)
+		}
+	}
+}
+
+// TestConnectorsListFanOutProjectsFields pins --fields across the fan-out.
+func TestConnectorsListFanOutProjectsFields(t *testing.T) {
+	t.Setenv("C1I_URL", mutTestURL)
+	clearViperOverrides(t, "fields")
+	srv := connectorsListServer(t,
+		[]string{"a1", "a2"},
+		map[string]string{
+			"a1": `{"list":[{"connector":{"id":"c1","appId":"a1","displayName":"Conn1"}}]}`,
+			"a2": `{"list":[{"connector":{"id":"c2","appId":"a2","displayName":"Conn2"}}]}`,
+		})
+	r := runCLI(t, func() { stubListAndMut(t, srv.srv) }, nil, "connectors", "list", "--fields", "id,app_id")
+	if r.exit != 0 {
+		t.Fatalf("exit %d (%v)", r.exit, r.err)
+	}
+	want := `{"app_id":"a1","id":"c1"}` + "\n" + `{"app_id":"a2","id":"c2"}` + "\n"
+	if r.stdout != want {
+		t.Errorf("stdout = %q, want %q", r.stdout, want)
 	}
 }
 
@@ -182,7 +412,7 @@ func TestConnectorsListWithAppIDUsesPerAppPath(t *testing.T) {
 		}
 		return mutReply{status: 500, body: `{"message":"unexpected request"}`}
 	})
-	r := runCLI(t, func() { stubListAndMut(t, srv) }, nil, "connectors", "list", "--app-id", "a1")
+	r := runCLI(t, func() { stubListAndMut(t, srv.srv) }, nil, "connectors", "list", "--app-id", "a1")
 	if r.exit != 0 {
 		t.Fatalf("exit %d (%v), stderr: %s", r.exit, r.err, r.stderr)
 	}

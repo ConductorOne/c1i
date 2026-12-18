@@ -165,12 +165,7 @@ func TestConnectorsDebuggablePaginatesThroughEmptyPage(t *testing.T) {
 			return mutReply{body: `{"connectors":[{"appId":"a2","connectorId":"c2","authored":true}]}`}
 		}
 	})
-	r := runCLI(t, func() {
-		stubMutationClient(t, srv, 0)
-		orig := newListClient
-		newListClient = newClient
-		t.Cleanup(func() { newListClient = orig })
-	}, nil, "connectors", "debuggable", "--page-size", "500")
+	r := runCLI(t, func() { stubListAndMut(t, srv) }, nil, "connectors", "debuggable", "--page-size", "500")
 	if r.exit != 0 {
 		t.Fatalf("exit %d (%v)", r.exit, r.err)
 	}
