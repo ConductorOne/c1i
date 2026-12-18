@@ -216,6 +216,22 @@ func TestAPIIntoAClosedPipeExitDependsOnTheMethod(t *testing.T) {
 	}
 }
 
+// register --print-config-template sends nothing, so a closed pipe exits 0,
+// and a full disk keeps the "writing output:" prefix.
+func TestRegisterConfigTemplateIntoAClosedPipeExitsZero(t *testing.T) {
+	t.Setenv("C1I_URL", "https://example.invalid")
+	args := []string{"mcp", "servers", "register", "--print-config-template", "--auth", "oauth2"}
+	r := runCLI(t, nil, &failAfterWriter{err: syscall.EPIPE}, args...)
+	var bpe *brokenPipeError
+	if !errors.As(r.err, &bpe) || r.exit != exitOK || strings.Contains(r.stderr, "Error") {
+		t.Errorf("exit = %d stderr = %q (err %v), want 0 from a closed pipe", r.exit, r.stderr, r.err)
+	}
+	r = runCLI(t, nil, &failAfterWriter{err: syscall.ENOSPC}, args...)
+	if r.exit != exitError || !strings.Contains(r.stderr, "writing output:") {
+		t.Errorf("ENOSPC: exit = %d stderr = %q, want 1 with \"writing output:\"", r.exit, r.stderr)
+	}
+}
+
 // api's --dry-run sends nothing, so a closed pipe on its preview exits 0.
 func TestAPIDryRunIntoAClosedPipeExitsZero(t *testing.T) {
 	t.Setenv("C1I_URL", "https://example.invalid")

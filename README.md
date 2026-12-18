@@ -823,11 +823,13 @@ mutation or an `api` write the message is
 `<METHOD> <path> succeeded but writing its response failed`: the change was
 applied, so verify before retrying a mutation. On Unix, a reader that closes
 stdout early (`head`, `jq`, a pager) is exit `0` with no error on stderr for
-a read-only command; a command that changes state (any mutation, `auth login`, `auth rotate`, `auth logout`, `upgrade`, `mcp gateway
-call`) exits `1` instead. A preview sends nothing, so a mutation's or
-`upgrade`'s `--dry-run`, and `upgrade --check`, exit `0`. `api` decides by
-request: a method other than GET, except a POST to a read-only route such as
-a search, exits `1` once sent (its `--dry-run` exits `0`). A tool that
+a read-only command; a command that changes state (any mutation, `auth
+login`, `auth rotate`, `auth logout`, `upgrade`, `mcp gateway call`) exits
+`1` instead. A preview sends nothing, so a mutation's or `upgrade`'s
+`--dry-run`, `upgrade --check` and `mcp servers register
+--print-config-template` exit `0`. `api` decides by request: a method other
+than GET, except a POST to a read-only route such as a search, exits `1` once
+sent (its `--dry-run` exits `0`). A tool that
 reported `isError` still exits `7`. A write that fails after the change (a
 mutation's or `api` write's request, `--paginate` included, `auth
 login`/`auth rotate` storing the new credential, `auth logout` removing or

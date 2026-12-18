@@ -46,10 +46,9 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   login`, `auth rotate`, `auth logout`, `upgrade`, `mcp gateway call`) exits 1
   instead, and `mcp gateway call` reports `applied: "unknown"` under
   `--error-format json`. A preview sends nothing, so a mutation's or
-  `upgrade`'s `--dry-run`, and `upgrade --check`, exit 0. `api` decides by
-  request: a method other than GET, except a POST to a read-only route such as
-  a search, exits 1 with `applied: true` under `--error-format json` once sent.
-  A tool that reported `isError` still exits 7. On Windows a closed pipe still
+  `upgrade`'s `--dry-run`, `upgrade --check` and `mcp servers register
+  --print-config-template` exit 0. `api` decides by request (see below). A
+  tool that reported `isError` still exits 7. On Windows a closed pipe still
   exits 1.
 - `api` with a write method (any method but GET, except a POST to a read-only
   route) reports `applied: true` under `--error-format json` when a failure
