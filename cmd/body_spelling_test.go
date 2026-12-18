@@ -416,6 +416,8 @@ var spellingExempt = map[string]string{
 	"automations execute --body-file":                           "owned id key is checked by the positional automation-id",
 	"automations execute --context-file":                        "free-form context map: its keys are data",
 	"automations update --body-file":                            "sent verbatim; the owned id key is covered by findings state",
+	"automations update --steps-file":                           "sent verbatim, no guard reads it",
+	"automations update --triggers-file":                        "sent verbatim, no guard reads it",
 	"connectors sync-compare --body-file":                       "sent verbatim, no guard reads it",
 	"decoys create --body-file":                                 "sent verbatim, no guard reads it",
 	"connectors update --body-file":                             "sent verbatim; the owned id key is covered by findings state",

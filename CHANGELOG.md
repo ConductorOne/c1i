@@ -8,6 +8,14 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `automations update` now accepts `--steps-file` and `--triggers-file` (JSON
+  arrays), matching `automations create`. Each flag sets its field in the update
+  body and adds its path (`automationSteps` or `triggers`) to the update mask
+  automatically. The flags can be combined with `--display-name`,
+  `--description`, and `--enabled`; they are mutually exclusive with
+  `--body-file`. Only the published steps and triggers are updated;
+  `draftAutomationSteps` and `draftTriggers` are left unchanged.
+
 - Released binaries show an update notice after successful terminal commands
   when a newer stable release is available, with release notes and the right
   upgrade command for the install method, at most once per 24 hours (concurrent

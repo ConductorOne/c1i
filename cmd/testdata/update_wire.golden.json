@@ -785,6 +785,9 @@
   "automations update --body-file {dir}/auto.json --update-mask description --enabled": {
     "exit": 2
   },
+  "automations update --body-file {dir}/auto.json --update-mask description --steps-file {dir}/steps.json": {
+    "exit": 2
+  },
   "automations update --description ": {
     "exit": 0,
     "method": "POST",
@@ -870,6 +873,98 @@
         "id": "au-1"
       },
       "updateMask": "enabled"
+    }
+  },
+  "automations update --steps-file {dir}/steps.json": {
+    "exit": 0,
+    "method": "POST",
+    "path": "/api/v1/automations/au-1",
+    "body": {
+      "automation": {
+        "automationSteps": [
+          {
+            "approval": {
+              "users": {
+                "userIds": [
+                  "u1"
+                ]
+              }
+            }
+          }
+        ],
+        "id": "au-1"
+      },
+      "updateMask": "automationSteps"
+    }
+  },
+  "automations update --steps-file {dir}/steps.json --enabled": {
+    "exit": 0,
+    "method": "POST",
+    "path": "/api/v1/automations/au-1",
+    "body": {
+      "automation": {
+        "automationSteps": [
+          {
+            "approval": {
+              "users": {
+                "userIds": [
+                  "u1"
+                ]
+              }
+            }
+          }
+        ],
+        "enabled": true,
+        "id": "au-1"
+      },
+      "updateMask": "enabled,automationSteps"
+    }
+  },
+  "automations update --steps-file {dir}/steps.json --triggers-file {dir}/trig.json": {
+    "exit": 0,
+    "method": "POST",
+    "path": "/api/v1/automations/au-1",
+    "body": {
+      "automation": {
+        "automationSteps": [
+          {
+            "approval": {
+              "users": {
+                "userIds": [
+                  "u1"
+                ]
+              }
+            }
+          }
+        ],
+        "id": "au-1",
+        "triggers": [
+          {
+            "userCreated": {
+              "condition": "true"
+            }
+          }
+        ]
+      },
+      "updateMask": "automationSteps,triggers"
+    }
+  },
+  "automations update --triggers-file {dir}/trig.json": {
+    "exit": 0,
+    "method": "POST",
+    "path": "/api/v1/automations/au-1",
+    "body": {
+      "automation": {
+        "id": "au-1",
+        "triggers": [
+          {
+            "userCreated": {
+              "condition": "true"
+            }
+          }
+        ]
+      },
+      "updateMask": "triggers"
     }
   },
   "bridges update ": {

@@ -1132,15 +1132,20 @@ resource with `--resource-id` likewise means you drop
   on a match/pass and `1` otherwise; `test-cel` exits `2` when the API reports
   an evaluation error.
 - `automations update <automation-id> --enabled` succeeds on an automation
-  with `isDraft: true`, and `isDraft` stays `true`. `--body-file` with
-  `--update-mask triggers` replaces the published `triggers` and increments
-  `currentVersion`; `isDraft` and `draftTriggers` are left as they were. An
-  unknown camelCase mask path is a `400`, `invalid update_mask`; a snake_case
-  one is a `400`, `FieldMask.paths contains invalid path`. A malformed id is a
-  `400` (`value does not match regex pattern "^[a-zA-Z0-9]{27}$"`, exit `2`),
-  not a `404`. `automations update` prints the automation unwrapped
-  (`jq -er .id`) with `webhookCapabilityUrl`/`webhookHmacSecret` as top-level
-  siblings; `automations delete` prints `{}`.
+  with `isDraft: true`, and `isDraft` stays `true`. `--steps-file` and
+  `--triggers-file` are JSON arrays sent as `automationSteps` and `triggers`;
+  each adds its path to the update mask automatically and can be combined with
+  `--display-name`, `--description`, and `--enabled`. Masking
+  `automationSteps` replaces the published steps; masking `triggers` replaces
+  the published triggers and increments `currentVersion`; `isDraft`,
+  `draftAutomationSteps` and `draftTriggers` are left as they were. For draft
+  steps and triggers, use `--body-file` with `--update-mask`. An unknown
+  camelCase mask path is a `400`, `invalid update_mask`; a snake_case one is a
+  `400`, `FieldMask.paths contains invalid path`. A malformed id is a `400`
+  (`value does not match regex pattern "^[a-zA-Z0-9]{27}$"`, exit `2`), not a
+  `404`. `automations update` prints the automation unwrapped (`jq -er .id`)
+  with `webhookCapabilityUrl`/`webhookHmacSecret` as top-level siblings;
+  `automations delete` prints `{}`.
 - `automations create` takes `--display-name`, `--description`, `--enabled`,
   `--steps-file` (array, sent as `automationSteps`) and `--triggers-file` (array,
   sent as `triggers`). Each step needs a non-empty `stepName` and one step kind;

@@ -23,6 +23,7 @@ const updateWireGolden = "testdata/update_wire.golden.json"
 var updateWireFiles = map[string]string{
 	"mapper.json": testMapperJSON,
 	"steps.json":  `[{"approval":{"users":{"userIds":["u1"]}}}]`,
+	"trig.json":   `[{"userCreated":{"condition":"true"}}]`,
 	"rules.json":  `[{"condition":"true","policyKey":"k"}]`,
 	"policy.json": `{"displayName":"n"}`,
 	"auto.json":   `{"description":"d"}`,
@@ -112,9 +113,14 @@ func updateWireCases() []updateWireCase {
 		[]string{"--enabled=false"},
 		[]string{"--enabled", "--display-name", "N"},
 		[]string{"--description", "", "--enabled=false", "--display-name", "N"},
+		[]string{"--steps-file", "{dir}/steps.json"},
+		[]string{"--triggers-file", "{dir}/trig.json"},
+		[]string{"--steps-file", "{dir}/steps.json", "--triggers-file", "{dir}/trig.json"},
+		[]string{"--steps-file", "{dir}/steps.json", "--enabled"},
 		[]string{"--body-file", "{dir}/auto.json", "--update-mask", "description"},
 		[]string{"--body-file", "{dir}/auto.json"},
 		[]string{"--body-file", "{dir}/auto.json", "--update-mask", "description", "--enabled"},
+		[]string{"--body-file", "{dir}/auto.json", "--update-mask", "description", "--steps-file", "{dir}/steps.json"},
 	)
 	add("access-reviews templates update", []string{"t-1"},
 		none,

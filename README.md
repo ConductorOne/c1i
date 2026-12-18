@@ -1784,7 +1784,7 @@ which pages correctly, and keeps the same guard as a backstop.
 ```sh
 c1i automations list [--enabled-only] [--calls-function <fid>] [--page-size N] [--page-token TOKEN] [--limit N]
 c1i automations get <automation-id>
-c1i automations update <automation-id> [--display-name NAME] [--description TEXT] [--enabled[=false]]
+c1i automations update <automation-id> [--display-name NAME] [--description TEXT] [--enabled[=false]] [--steps-file steps.json] [--triggers-file triggers.json]
 c1i automations update <automation-id> --body-file automation.json --update-mask triggers
 c1i automations delete <automation-id>
 c1i automations create --display-name NAME [--description TEXT] [--enabled[=false]] [--steps-file steps.json] [--triggers-file triggers.json]
@@ -1801,12 +1801,16 @@ c1i automations executions terminate <execution-id>
 Each `automations list` row includes `function_ids` (every distinct function the automation invokes), so `--calls-function` can answer "which automations call function X?". `executions list --state` accepts the short forms (`done`, `error`, `pending`, ...) or the full `AUTOMATION_EXECUTION_STATE_*` enum. `--automation-id` and `--template-id` both filter by the automation's ID (the API field is `automation_template_id`); they are interchangeable. Supplying both with the same value is accepted; supplying different values exits `2`. State and ID filtering are applied client-side, so pair a narrow filter with `--limit` to bound the work.
 
 `automations update` sends only the fields you pass (an explicit
-`--enabled=false` disables; a blank `--display-name` is refused). For triggers,
-steps, draft or circuit-breaker fields, pass an Automation object with
-`--body-file` and list the camelCase fields to change in `--update-mask` (see
-[Update masks](#update-masks)). Masking `triggers` replaces the published
-triggers and increments `currentVersion`; `draftTriggers` and `isDraft` are
-left as they were.
+`--enabled=false` disables; a blank `--display-name` is refused).
+`--steps-file` and `--triggers-file` are JSON arrays sent as `automationSteps`
+and `triggers`; each adds its path to the update mask automatically and can be
+combined with `--display-name`, `--description`, and `--enabled`. Masking
+`automationSteps` replaces the published steps; masking `triggers` replaces
+the published triggers and increments `currentVersion`; `isDraft`,
+`draftAutomationSteps` and `draftTriggers` are left as they were. For draft
+steps and triggers, circuit-breaker or other fields, pass an Automation object
+with `--body-file` and list the camelCase fields to change in `--update-mask`
+(see [Update masks](#update-masks)).
 
 `automations delete` is a soft delete (see [Soft delete](#soft-delete)) and
 prints `{}`. `automations update` prints the automation unwrapped
