@@ -682,8 +682,19 @@ resource with `--resource-id` likewise means you drop
   connector with an empty config; set it with
   `connectors update <id> --app-id A --body-file <file> --update-mask config`,
   the file being `connectors get` output with `.config` edited and `expanded`,
-  `appPath`, `capabilitiesPath`, `usersPath` deleted (else 400). Update ignored
-  a displayName/description mask in the runs checked. `connectors delete` refuses a connector backing an MCP
+  `appPath`, `capabilitiesPath`, `usersPath` deleted (else 400) and every
+  empty-string entry dropped: `c1i connectors get <id> --app-id A | jq
+  'del(.expanded, .appPath, .capabilitiesPath, .usersPath) |
+  del(.config.configuration[]? | select(.stringValue == ""))' > conn.json`.
+  In the runs checked, `connectors get` returned a secret field with an empty
+  stringValue (`"stringValue": ""`), which is not the stored secret, so
+  sending it back would send `""` as the secret's value; the output does
+  not mark which fields are secret, and omitted string fields were kept in the
+  runs checked, so drop the empty ones and add back any you set. **Since every
+  update carries `config`, in the runs checked C1 reset every checkbox
+  (true/false) field omitted from `.config.configuration` to `"false"`; omitted
+  string and secret fields were kept.** Keep every checkbox field. Update
+  ignored a displayName/description mask in the runs checked. `connectors delete` refuses a connector backing an MCP
   server (exit 2; use `mcp servers delete`, which also removes its toolsets).
   `connectors sync` only queues a sync; poll `connectors sync-status`, or pass
   `connectors sync --wait [--wait-timeout 15m]` to block until a sync started

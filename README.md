@@ -1670,9 +1670,25 @@ the catalog lacks can be a 500 (exit 6), and an MCP catalog id is a 400 — use
 `4` and a deleted one `2`, and a `--body-file` must not set `appId`/`app_id`
 (the path owns it). Set the config with `connectors update --body-file <file>
 --update-mask config`, where the file is a `connectors get` output with
-`.config` edited and the view keys removed (`jq 'del(.expanded, .appPath,
-.capabilitiesPath, .usersPath)'`; the server refuses them as unknown fields).
-In the runs checked, Update required the object to carry
+`.config` edited, the view keys removed (the server refuses them as unknown
+fields) and every empty-string entry dropped:
+
+```sh
+c1i connectors get <connector-id> --app-id <app-id> \
+  | jq 'del(.expanded, .appPath, .capabilitiesPath, .usersPath)
+        | del(.config.configuration[]? | select(.stringValue == ""))' > conn.json
+```
+
+In the runs checked, `connectors get` returned a secret field with an empty
+stringValue (`"stringValue": ""`). That is not the stored secret, so sending it
+back would send `""` as the secret's value. The output does not mark which
+fields are secret, so the recipe drops every entry whose `stringValue` is
+`""`: omitted string fields were kept in the runs checked.
+Add back any field you set. **Since every update carries `config` (below), in
+the runs checked C1 reset every checkbox (true/false) field omitted from
+`.config.configuration` to `"false"`; omitted string and secret fields were
+kept.** Keep every checkbox field in the body. In the
+runs checked, Update required the object to carry
 `config` and `catalogId`, and a mask of `displayName` or `description` returned
 200 without changing either. `connectors delete` reads the connector first (an
 unknown id exits 4, `--dry-run` included) and refuses one that backs an MCP

@@ -17,9 +17,22 @@ server refuses those as unknown fields (400). This is how a connector made by
 "connectors create" gets its config:
 
   c1i connectors get <connector-id> --app-id <app-id> \
-    | jq 'del(.expanded, .appPath, .capabilitiesPath, .usersPath)' > conn.json
+    | jq 'del(.expanded, .appPath, .capabilitiesPath, .usersPath)
+          | del(.config.configuration[]? | select(.stringValue == ""))' > conn.json
   # edit .config in conn.json
   c1i connectors update <connector-id> --app-id <app-id> --body-file conn.json --update-mask config
+
+In the runs checked, "connectors get" returned a secret field with an empty
+stringValue ("stringValue": ""). That is not the stored secret, so sending it
+back would send "" as the secret's value. The output does not mark which
+fields are secret, so the recipe drops every entry whose stringValue is "":
+omitted string fields were kept in the runs checked. Add back any field you
+set.
+
+WARNING: since every update carries config (below), in the runs checked C1
+reset every checkbox (true/false) field omitted from .config.configuration to
+"false"; omitted string and secret fields were kept. Keep every checkbox field
+from "connectors get" in the body.
 
 In the runs checked, the server required the object to carry "config" (else
 400, "connector: config is required") and "catalogId" (else 500, "cannot

@@ -164,6 +164,52 @@ func TestConnectorsUpdateBody(t *testing.T) {
 	}
 }
 
+// Phrases shared by connectors update --help, README.md and agents.md.
+const (
+	connectorsUpdateRecipeFilter   = `del(.config.configuration[]? | select(.stringValue == ""))' > conn.json`
+	connectorsUpdateCheckboxPhrase = "checkbox (true/false) field omitted from"
+	connectorsUpdateSecretPhrase   = `returned a secret field with an empty stringValue`
+)
+
+// TestConnectorsUpdateHelpCheckboxWarning pins the checkbox-reset and
+// blank-secret warnings.
+func TestConnectorsUpdateHelpCheckboxWarning(t *testing.T) {
+	long := flatten(connectorsUpdateCmd.Long)
+	wantPhrases := []string{
+		connectorsUpdateCheckboxPhrase,
+		`"false"`,
+		"since every update carries config",
+		connectorsUpdateSecretPhrase,
+		`("stringValue": "")`,
+		// The filter runs inside the get pipeline that writes conn.json.
+		"| " + connectorsUpdateRecipeFilter,
+		"does not mark which fields are secret",
+		`would send "" as the secret's value`,
+	}
+	for _, phrase := range wantPhrases {
+		if !strings.Contains(long, phrase) {
+			t.Errorf("connectors update --help must contain %q\ngot:\n%s", phrase, connectorsUpdateCmd.Long)
+		}
+	}
+}
+
+// TestConnectorsUpdateRecipeDropsBlanksInDocs keeps README.md and agents.md on
+// the same filter and warnings as the help.
+func TestConnectorsUpdateRecipeDropsBlanksInDocs(t *testing.T) {
+	for _, doc := range []string{"../README.md", "agents.md"} {
+		text := flatten(readDocFile(t, doc))
+		for _, phrase := range []string{
+			connectorsUpdateRecipeFilter,
+			connectorsUpdateCheckboxPhrase,
+			connectorsUpdateSecretPhrase,
+		} {
+			if !strings.Contains(text, phrase) {
+				t.Errorf("%s must contain the connectors update phrase %q", doc, phrase)
+			}
+		}
+	}
+}
+
 func TestConnectorsCreateBody(t *testing.T) {
 	userOK := func(r *http.Request, _ int) mutReply {
 		if r.Method == http.MethodGet {
