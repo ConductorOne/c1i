@@ -28,11 +28,8 @@ triggers replaces the published triggers and increments currentVersion;
 isDraft and draftTriggers stay as they were. Each step needs stepName;
 durations are protobuf strings such as "5s"; see "c1i docs schema
 AutomationStep". Only one of --steps-file and --triggers-file can read
-stdin ("-"). A step naming evaluateExpressions
-or createRevokeTasks (either spelling) exits 2 before anything is sent (a
-JSON "null" value means unset, not a use): the server 400s both as no longer
-supported, the latter in favor of createRevokeTasksV2. The server accepts
---enabled on an automation with isDraft true, and leaves isDraft as it was.
+stdin ("-"). The server accepts --enabled on an automation with isDraft
+true, and leaves isDraft as it was.
 
 For draft steps and triggers, circuit breaker or other fields, pass an
 Automation object via --body-file plus an explicit --update-mask (both
@@ -41,6 +38,12 @@ sent verbatim, with "id" set to <automation-id>. Mask paths are camelCase,
 comma-separated; spaces around them are trimmed. An unknown camelCase path
 is a 400, "invalid update_mask"; a snake_case path is a 400,
 "FieldMask.paths contains invalid path" (both exit 2).
+
+A step naming evaluateExpressions or createRevokeTasks (either spelling) in
+automationSteps or draftAutomationSteps, from --steps-file or --body-file,
+exits 2 before anything is sent (a JSON "null" value means unset, not a
+use): the server 400s both as no longer supported, the latter in favor of
+createRevokeTasksV2.
 
 Prints the automation as pretty JSON, unwrapped like "automations get": the
 id is .id. The response's webhookCapabilityUrl and webhookHmacSecret stay
@@ -70,7 +73,8 @@ var automationUpdateSpec = &updateSpec{
 	scope: []string{"body-file", "update-mask"},
 }
 
-// applyAutomationFileFlag reads a JSON array file flag and sets it in obj under key.
+// applyAutomationFileFlag returns the mask path it set, so update can use it
+// as a hookUpdate; create ignores it.
 func applyAutomationFileFlag(flag, key string) func(cmd *cobra.Command, obj map[string]any) ([]string, error) {
 	return func(cmd *cobra.Command, obj map[string]any) ([]string, error) {
 		if !flagGiven(cmd, flag) {
