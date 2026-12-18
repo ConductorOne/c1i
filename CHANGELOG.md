@@ -8,6 +8,11 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `c1i api` accepts the path and method as positional arguments: `c1i api /api/v1/apps`
+  and `c1i api POST /api/v1/search/users` are equivalent to their `--path`/`--method`
+  flag forms (method defaults to GET, or POST when a body is set). Using both a
+  positional and its corresponding flag is a usage error (exit `2`); a positional
+  method may pair with `--path` (`c1i api POST --path /api/v1/search/users`).
 - Released binaries show an update notice after successful terminal commands
   when a newer stable release is available, with release notes and the right
   upgrade command for the install method, at most once per 24 hours (concurrent
