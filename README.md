@@ -1969,6 +1969,8 @@ Every paginated list below except `mcp gateway list-tools` also takes `--page-to
 
 ```sh
 # Servers (register, configure, and inspect MCP servers)
+# MCP servers are scoped to a single app; use 'c1i apps list' to find app IDs.
+# The C1 REST API has no tenant-wide server list or search endpoint.
 c1i mcp servers list               --app-id <id> [--page-size N] [--limit N]
 c1i mcp servers get                <connector-id> --app-id <id>
 c1i mcp servers search             --app-id <id> [--query <text>] [--tool-state approved|pending|disabled|removed] [--include-last-called-at] [--limit N]

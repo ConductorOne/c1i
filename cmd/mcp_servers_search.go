@@ -8,15 +8,18 @@ import (
 var mcpServersSearchCmd = &cobra.Command{
 	Use:   "search",
 	Short: "Search MCP servers within an app, with per-server tool counts (NDJSON output)",
-	Long: `Search the MCP servers registered under a single app (app_id required),
-returning each server plus, when --tool-state is given, a count of its tools
-in that state.
+	Long: `Search MCP servers registered under a single app.
 
-The server only computes a count when --tool-state is set; a filterless
-search leaves the count uncomputed rather than "all tools," so "tool_count"
-is omitted from the row instead of showing a 0 that would look identical to
-a server with no tools (verified live: a server with hundreds of tools in
-other states still returns 0 for a filterless search).
+MCP servers are always scoped to a single app: the C1 REST API has no
+tenant-wide search endpoint. Use 'c1i apps list' to enumerate app IDs, then
+pass one with --app-id.
+
+Each row includes the server view plus, when --tool-state is given, a count
+of its tools in that state. The server only computes a count when --tool-state
+is set; a filterless search leaves the count uncomputed rather than "all tools,"
+so "tool_count" is omitted from the row instead of showing a 0 that would look
+identical to a server with no tools (verified live: a server with hundreds of
+tools in other states still returns 0 for a filterless search).
 --include-last-called-at adds a "last_called_at" timestamp per row (one extra
 TSDB read each) so you can spot idle servers.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -67,7 +70,7 @@ type serverSearchHit struct {
 }
 
 func init() {
-	mcpServersSearchCmd.Flags().String("app-id", "", "Application ID")
+	mcpServersSearchCmd.Flags().String("app-id", "", "Application ID (run 'c1i apps list' to find IDs)")
 	mcpServersSearchCmd.Flags().String("query", "", "Fuzzy search on display_name")
 	mcpServersSearchCmd.Flags().String("tool-state", "", "Tool state to count: "+toolStateFlag.usage()+". Without it, tool_count is omitted (the server does not compute a count)")
 	// Picks which tools to count; it does not narrow the rows.

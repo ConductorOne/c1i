@@ -1057,6 +1057,9 @@ resource with `--resource-id` likewise means you drop
   when the server is unreachable (`reachable` is not `true`), after printing
   the same JSON, so check the exit code before reading `toolCount`.
   `--dry-run` previews the probe and sends nothing.
+- `mcp servers list` and `mcp servers search` both require `--app-id`: MCP
+  servers are scoped to a single app and the C1 REST API has no tenant-wide
+  list or search endpoint. Use `c1i apps list` to enumerate app IDs.
 - `mcp servers search` only includes `tool_count` when you pass
   `--tool-state`; the API doesn't compute a count without a state filter, so
   a filterless search omits the key rather than showing a 0 that would look

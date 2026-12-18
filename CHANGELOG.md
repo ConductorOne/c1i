@@ -18,6 +18,10 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- `mcp servers list` and `mcp servers search` help text now explains that MCP
+  servers are scoped to a single app (the C1 REST API has no tenant-wide list
+  or search endpoint), and directs users to `c1i apps list` to enumerate app
+  IDs. The `--app-id` flag description includes the same hint.
 - `c1i upgrade` verifies either the older cosign manifest bundle or a new
   Sigstore v0.3 message-signature bundle, without downloading detached signature
   and certificate files. The release-workflow identity checks remain unchanged.
