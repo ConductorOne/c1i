@@ -84,6 +84,15 @@ documented flows: boundary values (`""`, `" "`, `.`, `..`, `" .. "`, an unknown
 well-formed id, duplicates), garbage `C1I_*` env values, error paths, and
 partial apply on multi-step commands.
 
+### PR review
+
+`.github/workflows/pr-review.yaml` runs the org's shared LLM reviewer on
+same-repo PRs. It is advisory and never approves. Its c1i criteria are
+`.claude/skills/ci-review.md`, read from `main` at the PR's base, so they apply
+only to PRs targeting `main` and from the PR after the one that changes them.
+When you change a rule here that a reviewer could check against a diff,
+update the matching section there in the same PR.
+
 ### Releasing
 
 Pushing a tag runs `.github/workflows/release.yaml`, which calls the shared
