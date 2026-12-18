@@ -248,6 +248,18 @@ func TestAPIPositionalErrors(t *testing.T) {
 			notWant: "s3cret",
 		},
 		{
+			name:    "invisible-prefixed body positional is not echoed",
+			args:    []string{"api", "\ufeff{\"password\":\"s3cret\"}"},
+			wantErr: "looks like a request body",
+			notWant: "s3cret",
+		},
+		{
+			name:    "invisible-prefixed body in the PATH slot is not echoed",
+			args:    []string{"api", "POST", "\u200b{\"password\":\"s3cret\"}"},
+			wantErr: "looks like a request body",
+			notWant: "s3cret",
+		},
+		{
 			name:    "body before a path is not echoed",
 			args:    []string{"api", `{"password":"s3cret"}`, "/api/v1/x"},
 			wantErr: "looks like a request body",
@@ -297,6 +309,12 @@ func TestAPIPositionalErrors(t *testing.T) {
 			name:    "unknown positional argument",
 			args:    []string{"api", "notamethod"},
 			wantErr: "unexpected argument",
+		},
+		{
+			name:    "unicode lookalike method is not a method",
+			args:    []string{"api", "po\u017ft", "/api/v1/apps"},
+			wantErr: "unexpected argument",
+			notWant: "--method",
 		},
 		{
 			name:    "no path at all",

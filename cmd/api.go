@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/ConductorOne/c1i/internal/client"
 	"github.com/ConductorOne/c1i/internal/redact"
@@ -544,6 +545,9 @@ var httpMethodFlag = enumFlag{flag: "method", unknown: enumReject, values: []enu
 
 // isAPIMethod reports whether s names a value of httpMethodFlag.
 func isAPIMethod(s string) bool {
+	if !isASCII(s) {
+		return false
+	}
 	for _, v := range httpMethodFlag.values {
 		if strings.EqualFold(s, v.name) {
 			return true
@@ -562,9 +566,23 @@ func isOtherHTTPMethod(s string) bool {
 }
 
 // looksLikeJSONBody reports whether a positional is a JSON object or array.
+// Leading space, invisible and invalid bytes are skipped so a prefixed body
+// still takes the no-echo path; a body may hold a credential redact.URL
+// cannot mask.
 func looksLikeJSONBody(s string) bool {
-	t := strings.TrimLeftFunc(s, unicode.IsSpace)
-	return strings.HasPrefix(t, "{") || strings.HasPrefix(t, "[")
+	for i := 0; i < len(s); {
+		r, n := utf8.DecodeRuneInString(s[i:])
+		if r == utf8.RuneError && n == 1 {
+			i++
+			continue
+		}
+		i += n
+		if unicode.IsSpace(r) || !unicode.IsGraphic(r) {
+			continue
+		}
+		return r == '{' || r == '['
+	}
+	return false
 }
 
 // parseAPIPositionals extracts an optional METHOD and PATH from positional
