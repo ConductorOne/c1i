@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -223,6 +224,12 @@ func runMutationCLI(t *testing.T, srv *httptest.Server, retries int, out io.Writ
 // to build the real client.
 func runCLI(t *testing.T, stub func(), out io.Writer, args ...string) mutResult {
 	t.Helper()
+	return runCLICtx(t, context.Background(), stub, out, args...)
+}
+
+// runCLICtx is runCLI with ctx on every command, for a test that cancels the run.
+func runCLICtx(t *testing.T, ctx context.Context, stub func(), out io.Writer, args ...string) mutResult {
+	t.Helper()
 	resetCmdFlags(t, rootCmd)
 	leaf, _, err := rootCmd.Find(args)
 	if err != nil {
@@ -247,7 +254,7 @@ func runCLI(t *testing.T, stub func(), out io.Writer, args ...string) mutResult 
 		}
 	})
 	rootCmd.SetArgs(args)
-	ran, err := executeRootC()
+	ran, err := executeRootCtx(ctx)
 	if err != nil {
 		format, _ := rootCmd.PersistentFlags().GetString("error-format")
 		writeError(&stderr, err, format, ran)

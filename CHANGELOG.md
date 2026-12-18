@@ -23,8 +23,10 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   connectors; a row whose connector omits `appId` gets the listed app's id.
   An app whose connectors cannot be listed is reported to stderr (with an
   `app_id` field under `--error-format json`) and the listing continues, then
-  exits non-zero with the first failure's exit code; a 401, a stdout write
-  error or a canceled run stops at once. `--page-token` now requires
+  exits non-zero with the first failure's exit code; an app row without an id
+  counts as a failed app (exit 6). An authentication failure (a 401, or no
+  token), a stdout write error or a canceled run stops at once; a timed-out
+  request fails only its own app. `--page-token` now requires
   `--app-id` (exit 2 without it). `connectors debuggable` is a single
   tenant-wide endpoint covering only connectors the caller is authorized to
   manage, with different row fields.

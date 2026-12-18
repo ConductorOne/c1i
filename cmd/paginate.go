@@ -207,6 +207,7 @@ func (g *paginationCursorGuard) shapeError(cmd *cobra.Command, route string, row
 	if cmd != nil {
 		notice(cmd, noticeInfo, fmt.Sprintf(
 			"Warning: results from %s are INCOMPLETE: %s. Rows already printed are kept.", route, problem), nil)
+		return &warnedError{&nonJSONResponseError{fmt.Errorf("results from %s are INCOMPLETE: %s", route, problem)}}
 	}
 	return &nonJSONResponseError{fmt.Errorf("results from %s are INCOMPLETE: %s", route, problem)}
 }
@@ -257,9 +258,16 @@ func (g *paginationCursorGuard) warnStuck(cmd *cobra.Command, route string) erro
 		}
 		notice(cmd, noticeInfo, fmt.Sprintf(
 			"Warning: results from %s are INCOMPLETE: %s. Rows already printed are kept.", route, reason), nil)
+		return &warnedError{g.stuckError(route)}
 	}
 	return g.stuckError(route)
 }
+
+// warnedError marks an error whose INCOMPLETE warning is already on stderr, so
+// a caller reporting it again can skip its own notice.
+type warnedError struct{ error }
+
+func (e *warnedError) Unwrap() error { return e.error }
 
 // pageSpec describes one auto-paginated listing whose page items decode to T.
 // runPages is the only pagination loop; every list command, and the paged

@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -53,13 +52,18 @@ func (e *connectorsFanOutError) Error() string {
 func (e *connectorsFanOutError) Unwrap() error { return e.first }
 
 // fanOutStops reports whether err means later apps cannot succeed either.
-func fanOutStops(err error) bool {
+// Cancellation is read from the run's context: a per-attempt timeout also
+// matches context.DeadlineExceeded but fails only its own app.
+func fanOutStops(cmd *cobra.Command, err error) bool {
+	if cmd.Context().Err() != nil {
+		return true
+	}
 	var apiErr *client.APIError
 	if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusUnauthorized {
 		return true
 	}
 	var authErr *client.AuthError
-	return errors.As(err, &authErr) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+	return errors.As(err, &authErr)
 }
 
 var connectorsListCmd = &cobra.Command{
@@ -75,11 +79,12 @@ Without --app-id, c1i pages through every application the caller can list and
 lists each one's connectors in turn; app_id falls back to the app being listed
 when the connector omits it. An app whose connectors cannot be listed is
 reported on stderr and the listing continues with the remaining apps, then
-exits non-zero with the first failure's exit code. A 401, a stdout write
-error or a canceled run stops at once. --page-token requires --app-id.
+exits non-zero with the first failure's exit code. An app row without an id
+counts as a failed app (exit 6). An authentication failure (a 401, or no
+token could be obtained), a stdout write error or a canceled run stops at
+once. --page-token requires --app-id.
 
-"connectors debuggable" makes one paged call to a single tenant-wide endpoint
-instead. It covers only connectors the caller is authorized to manage, and its
+"connectors debuggable" instead pages one tenant-wide endpoint. It covers only connectors the caller is authorized to manage, and its
 rows carry appId, connectorId, displayName, catalogId, authored, syncStatus
 and lastCompletedAt.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -121,11 +126,23 @@ func listConnectorsAcrossApps(cmd *cobra.Command, c *client.Client) error {
 	if err != nil {
 		return err
 	}
+	var fanErr *connectorsFanOutError
+	fail := func(app string, err error) {
+		if fanErr == nil {
+			fanErr = &connectorsFanOutError{total: len(apps), firstApp: app, first: err}
+		}
+		fanErr.failed++
+	}
 	var ids []string
-	for _, app := range apps {
+	for i, app := range apps {
 		if app.ID != "" {
 			ids = append(ids, app.ID)
+			continue
 		}
+		// Its connectors cannot be listed, so the result would be silently short.
+		err := &nonJSONResponseError{fmt.Errorf("GET /api/v1/apps: app row %d has no id", i+1)}
+		notice(cmd, noticeInfo, fmt.Sprintf("Warning: connectors list: %v", err), nil)
+		fail("(no id)", err)
 	}
 
 	enc := newEmitter(cmd)
@@ -141,7 +158,6 @@ func listConnectorsAcrossApps(cmd *cobra.Command, c *client.Client) error {
 		return nil
 	}
 
-	var fanErr *connectorsFanOutError
 	// No --limit check here: runPages sends nothing once enc has met it.
 	for _, id := range ids {
 		if err := cmd.Context().Err(); err != nil {
@@ -167,15 +183,15 @@ func listConnectorsAcrossApps(cmd *cobra.Command, c *client.Client) error {
 		if err == nil {
 			continue
 		}
-		if sinkErr != nil || fanOutStops(err) {
+		if sinkErr != nil || fanOutStops(cmd, err) {
 			return err
 		}
-		notice(cmd, noticeInfo, fmt.Sprintf("Warning: connectors list --app-id %s: %v", id, err),
-			map[string]any{"app_id": id})
-		if fanErr == nil {
-			fanErr = &connectorsFanOutError{total: len(ids), firstApp: id, first: err}
+		var warned *warnedError
+		if !errors.As(err, &warned) {
+			notice(cmd, noticeInfo, fmt.Sprintf("Warning: connectors list --app-id %s: %v", id, err),
+				map[string]any{"app_id": id})
 		}
-		fanErr.failed++
+		fail(id, err)
 	}
 	if fanErr != nil {
 		return fanErr

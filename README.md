@@ -1663,6 +1663,13 @@ returned (pretty JSON): `sync-history` (recent runs and `.streak`; `--runs` max
 live). `debuggable` lists, as NDJSON across all apps, the connectors you may
 run them on. An unknown well-formed id exits `4`, a malformed one `2`.
 
+`connectors list` without `--app-id` pages through every application the
+caller can list and lists each one's connectors. A failed app (or an app row
+without an id) is reported on stderr and listing continues, then exits with
+the first failure's code; an authentication failure, a stdout write error or a
+canceled run stops at once. `--page-token` requires `--app-id`. `debuggable`
+is the tenant-wide alternative, limited to connectors you may manage.
+
 `connectors create` makes a connector with an empty config (the API's
 delegated create; a malformed catalog id is a 400 (exit 2), a well-formed id
 the catalog lacks can be a 500 (exit 6), and an MCP catalog id is a 400 — use

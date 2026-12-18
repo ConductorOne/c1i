@@ -1,12 +1,18 @@
 package cmd
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/ConductorOne/c1i/internal/client"
+	"github.com/spf13/cobra"
 )
 
 // TestConnectorRowDeletedAtIsNullNotEmptyString pins that deleted_at is
@@ -423,5 +429,119 @@ func TestConnectorsListWithAppIDUsesPerAppPath(t *testing.T) {
 	reqs := srv.requests()
 	if len(reqs) != 1 || reqs[0].rawPath != "/api/v1/apps/a1/connectors" {
 		t.Errorf("requests: %+v, want one GET /api/v1/apps/a1/connectors", reqs)
+	}
+}
+
+// TestConnectorsListFanOutIDlessAppFails pins that an app row without an id
+// fails the run (exit 6) instead of silently dropping that app's connectors.
+func TestConnectorsListFanOutIDlessAppFails(t *testing.T) {
+	t.Setenv("C1I_URL", mutTestURL)
+	clearViperOverrides(t, "fields")
+	srv := newMutServer(t, func(r *http.Request, _ int) mutReply {
+		switch r.URL.EscapedPath() {
+		case "/api/v1/apps":
+			return mutReply{body: `{"list":[{"id":"a1"},{"displayName":"no id"}]}`}
+		case "/api/v1/apps/a1/connectors":
+			return mutReply{body: `{"list":[{"connector":{"id":"c1","appId":"a1"}}]}`}
+		}
+		return mutReply{status: 404, body: `{}`}
+	})
+	r := runCLI(t, func() { stubListAndMut(t, srv.srv) }, nil, "connectors", "list")
+	if r.exit != exitServer {
+		t.Fatalf("exit %d (%v), want %d; stderr: %s", r.exit, r.err, exitServer, r.stderr)
+	}
+	if !strings.Contains(r.stderr, "has no id") || !strings.Contains(r.stderr, "1 of 2 apps failed") {
+		t.Errorf("stderr should name the id-less app and the failure count: %s", r.stderr)
+	}
+	if !strings.Contains(r.stdout, `"id":"c1"`) {
+		t.Errorf("expected c1 from a1: %s", r.stdout)
+	}
+}
+
+// deadlineRT fails requests to failPath with an error matching
+// context.DeadlineExceeded, as net/http's per-attempt Client.Timeout does.
+type deadlineRT struct {
+	failPath string
+	next     http.RoundTripper
+}
+
+func (d deadlineRT) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.URL.EscapedPath() == d.failPath {
+		return nil, fmt.Errorf("Client.Timeout exceeded while awaiting headers: %w", context.DeadlineExceeded)
+	}
+	return d.next.RoundTrip(r)
+}
+
+// TestConnectorsListFanOutContinuesPastPerAppTimeout pins that one app's
+// request timeout fails only that app; it is not a canceled run.
+func TestConnectorsListFanOutContinuesPastPerAppTimeout(t *testing.T) {
+	t.Setenv("C1I_URL", mutTestURL)
+	clearViperOverrides(t, "fields")
+	srv := connectorsListServer(t,
+		[]string{"a1", "a2"},
+		map[string]string{"a2": `{"list":[{"connector":{"id":"c2","appId":"a2"}}]}`})
+	stub := func() {
+		build := func(_ *cobra.Command, _ string) (*client.Client, error) {
+			hc := &http.Client{Transport: deadlineRT{failPath: "/api/v1/apps/a1/connectors", next: srv.srv.Client().Transport}}
+			return client.NewForTesting(srv.srv.URL, hc, client.WithMaxRetries(0)), nil
+		}
+		origC, origL := newClient, newListClient
+		newClient, newListClient = build, build
+		t.Cleanup(func() { newClient, newListClient = origC, origL })
+	}
+	r := runCLI(t, stub, nil, "connectors", "list")
+	if r.exit == 0 {
+		t.Fatalf("exit 0, want a failure; stderr: %s", r.stderr)
+	}
+	if !strings.Contains(r.stdout, `"id":"c2"`) {
+		t.Errorf("a2 not listed after a1 timed out: stdout %q, stderr %s", r.stdout, r.stderr)
+	}
+	if !strings.Contains(r.stderr, "1 of 2 apps failed") {
+		t.Errorf("stderr lacks failure count: %s", r.stderr)
+	}
+}
+
+// TestConnectorsListFanOutStopsOnCancel pins that canceling the run stops the
+// fan-out: no request goes to a later app.
+func TestConnectorsListFanOutStopsOnCancel(t *testing.T) {
+	t.Setenv("C1I_URL", mutTestURL)
+	clearViperOverrides(t, "fields")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	srv := newMutServer(t, func(r *http.Request, _ int) mutReply {
+		switch r.URL.EscapedPath() {
+		case "/api/v1/apps":
+			return mutReply{body: `{"list":[{"id":"a1"},{"id":"a2"}]}`}
+		case "/api/v1/apps/a1/connectors":
+			cancel()
+			return mutReply{body: `{"list":[{"connector":{"id":"c1","appId":"a1"}}]}`}
+		}
+		return mutReply{body: `{"list":[{"connector":{"id":"c2","appId":"a2"}}]}`}
+	})
+	r := runCLICtx(t, ctx, func() { stubListAndMut(t, srv.srv) }, nil, "connectors", "list")
+	if !errors.Is(r.err, context.Canceled) {
+		t.Errorf("err = %v, want context.Canceled", r.err)
+	}
+	for _, req := range srv.requests() {
+		if req.rawPath == "/api/v1/apps/a2/connectors" {
+			t.Errorf("fetched a2 after the run was canceled")
+		}
+	}
+}
+
+// TestConnectorsListFanOutWarnsOnceForStuckCursor pins one stderr warning for
+// an app whose pagination already reported itself INCOMPLETE.
+func TestConnectorsListFanOutWarnsOnceForStuckCursor(t *testing.T) {
+	t.Setenv("C1I_URL", mutTestURL)
+	clearViperOverrides(t, "fields")
+	srv := connectorsListServer(t,
+		[]string{"a1"},
+		map[string]string{"a1": `{"list":[{"connector":{"id":"c1","appId":"a1"}}],"nextPageToken":"same"}`})
+	r := runCLI(t, func() { stubListAndMut(t, srv.srv) }, nil, "connectors", "list")
+	if r.exit != exitServer {
+		t.Fatalf("exit %d (%v), want %d; stderr: %s", r.exit, r.err, exitServer, r.stderr)
+	}
+	if n := strings.Count(r.stderr, "Warning:"); n != 1 {
+		t.Errorf("got %d warnings, want 1: %s", n, r.stderr)
 	}
 }

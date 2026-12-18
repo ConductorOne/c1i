@@ -682,8 +682,9 @@ resource with `--resource-id` likewise means you drop
   object. Without `--app-id`, it pages through every application the caller
   can list; a connector that omits `appId` gets the listed app's id. A failed
   app is reported on stderr (`app_id` field in JSON mode) and listing
-  continues, then exits with the first failure's code; a 401, a stdout write
-  error or a canceled run stops at once. `--page-token` requires `--app-id`
+  continues, then exits with the first failure's code; an app row without an
+  id counts as a failed app (exit 6). An authentication failure (a 401, or no
+  token), a stdout write error or a canceled run stops at once. `--page-token` requires `--app-id`
   (exit 2 without it). `connectors debuggable` is one tenant-wide endpoint
   covering only connectors the caller is authorized to manage, with its own
   row fields (appId, connectorId, syncStatus, ...).
