@@ -520,7 +520,10 @@ shadow-mcp-occurrences search`, `role-mining suggestions search` and
 `page_size`; use `--page-token` (one page) and `--page-size`. The findings
 `search` commands also accept `list` as a hidden alias (`findings list`,
 `findings audits list`, `findings shadow-mcp-occurrences list`); the alias is
-hidden from the parent command list, and `search` remains canonical. The positional-id
+hidden from the parent command list, and `search` remains canonical.
+`findings search` and `findings audits search` also accept inline JSON via
+`--body '<json>'`, mutually exclusive with `--body-file`; the same owned-key
+rule applies. The positional-id
 keys are: `findingId`/`finding_id` (`findings state|assignee`),
 `suggestionId`/`suggestion_id` (`role-mining suggestions users`),
 `templateId`/`template_id` (`mcp classifiers templates add-rule|instantiate`),

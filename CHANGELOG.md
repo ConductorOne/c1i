@@ -8,6 +8,9 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `findings search` and `findings audits search` accept `--body '<json>'` as an
+  inline alternative to `--body-file`, mutually exclusive with it; the same
+  owned-key rule (paging keys refused) applies.
 - Released binaries show an update notice after successful terminal commands
   when a newer stable release is available, with release notes and the right
   upgrade command for the install method, at most once per 24 hours (concurrent
