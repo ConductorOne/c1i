@@ -680,11 +680,23 @@ resource with `--resource-id` likewise means you drop
 - `connectors create` reads the app first (unknown `4`, deleted `2`) and
   refuses a `--body-file` that sets `appId` (the path owns it). It makes a
   connector with an empty config; set it with
-  `connectors update <id> --app-id A --body-file <file> --update-mask config`,
-  the file being `connectors get` output with `.config` edited and `expanded`,
-  `appPath`, `capabilitiesPath`, `usersPath` deleted (else 400). Update ignored
-  a displayName/description mask in the runs checked. `connectors delete` refuses a connector backing an MCP
-  server (exit 2; use `mcp servers delete`, which also removes its toolsets).
+  `connectors update <id> --app-id A --body-file <file> --update-mask config`.
+  Build the file from `connectors get` output: strip the view keys (`expanded`,
+  `appPath`, `capabilitiesPath`, `usersPath`; else 400) and strip the redacted
+  secret values before editing:
+  `jq 'del(.expanded,.appPath,.capabilitiesPath,.usersPath) | if .config.configuration then .config.configuration |= with_entries(select(.value | . != null and if .stringValue != null then .stringValue != "" else .keyValues != null or .stringMap != null or .intValue != null end)) else . end'`
+  `connectors get` returns a stored secret string value as `stringValue` `""`
+  (redacted). An empty value sent for a secret string field deletes that
+  secret. c1i cannot tell secret fields from others, so whatever the mask it
+  refuses (exit 2, before any request) an empty `config.configuration` value:
+  a `null` entry, a `stringValue`/`string_value` of `""`, or an entry that sets
+  none of `stringValue`, `keyValues`, `stringMap` and `intValue` to a non-null
+  value (`null` counts as unset). `--allow-empty-secrets` sends such values
+  as-is. In the runs checked, an omitted string or secret field was kept; an
+  omitted checkbox field was reset to `false`.
+  Update ignored a displayName/description mask in the runs checked.
+  `connectors delete` refuses a connector backing an MCP server (exit 2; use
+  `mcp servers delete`, which also removes its toolsets).
   `connectors sync` only queues a sync; poll `connectors sync-status`, or pass
   `connectors sync --wait [--wait-timeout 15m]` to block until a sync started
   after the command ran reaches a terminal `.status`, then print the

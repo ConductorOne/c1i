@@ -164,6 +164,263 @@ func TestConnectorsUpdateBody(t *testing.T) {
 	}
 }
 
+func TestConnectorsUpdateConfigSecretGuard(t *testing.T) {
+	const okReply = `{"connectorView":{"connector":{"id":"cn1"}},"expanded":[]}`
+	// The shape connectors get returns for a redacted secret string value.
+	const emptySecret = `{"catalogId":"cat1","config":{"@type":"t","configuration":{"client-secret":{"stringValue":"","fileName":""}}}}`
+	for _, tc := range []struct {
+		name     string
+		body     string
+		mask     string
+		extra    []string
+		wantExit int
+		wantErr  []string
+		// wantSent, when set, is the configuration the POST must carry.
+		wantSent map[string]any
+	}{
+		{
+			name:     "empty secret fires guard",
+			body:     emptySecret,
+			mask:     "config",
+			wantExit: exitUsage,
+			wantErr:  []string{"client-secret"},
+		},
+		{
+			name:     "empty secret refused under dry-run",
+			body:     emptySecret,
+			mask:     "config",
+			extra:    []string{"--dry-run"},
+			wantExit: exitUsage,
+			wantErr:  []string{"client-secret"},
+		},
+		{
+			name:     "allow-empty-secrets sends the entry verbatim",
+			body:     emptySecret,
+			mask:     "config",
+			extra:    []string{"--allow-empty-secrets"},
+			wantExit: 0,
+			wantSent: map[string]any{"client-secret": map[string]any{"stringValue": "", "fileName": ""}},
+		},
+		{
+			name:     "empty secret refused whatever the mask",
+			body:     emptySecret,
+			mask:     "displayName",
+			wantExit: exitUsage,
+			wantErr:  []string{"client-secret"},
+		},
+		{
+			name:     "snake_case string_value is refused",
+			body:     `{"catalogId":"cat1","config":{"@type":"t","configuration":{"client-secret":{"string_value":""}}}}`,
+			mask:     "config",
+			wantExit: exitUsage,
+			wantErr:  []string{"client-secret"},
+		},
+		{
+			name:     "both spellings of stringValue is refused",
+			body:     `{"catalogId":"cat1","config":{"@type":"t","configuration":{"client-secret":{"stringValue":"x","string_value":"y"}}}}`,
+			mask:     "config",
+			wantExit: exitUsage,
+			wantErr:  []string{"stringValue", "string_value"},
+		},
+		{
+			name:     "empty stringValue with a null sibling is refused",
+			body:     `{"catalogId":"cat1","config":{"@type":"t","configuration":{"client-secret":{"stringValue":"","intValue":null}}}}`,
+			mask:     "config",
+			wantExit: exitUsage,
+			wantErr:  []string{"client-secret"},
+		},
+		{
+			name:     "empty stringValue beside a stored file name is refused",
+			body:     `{"catalogId":"cat1","config":{"@type":"t","configuration":{"client-secret":{"stringValue":"","fileName":"creds.json"}}}}`,
+			mask:     "config",
+			wantExit: exitUsage,
+			wantErr:  []string{"client-secret"},
+		},
+		{
+			name:     "null stringValue is refused",
+			body:     `{"catalogId":"cat1","config":{"@type":"t","configuration":{"client-secret":{"stringValue":null}}}}`,
+			mask:     "config",
+			wantExit: exitUsage,
+			wantErr:  []string{"client-secret"},
+		},
+		{
+			name:     "entry with no value arm is refused",
+			body:     `{"catalogId":"cat1","config":{"@type":"t","configuration":{"client-secret":{}}}}`,
+			mask:     "config",
+			wantExit: exitUsage,
+			wantErr:  []string{"client-secret"},
+		},
+		{
+			name:     "entry with only a file name is refused",
+			body:     `{"catalogId":"cat1","config":{"@type":"t","configuration":{"client-secret":{"fileName":"x"}}}}`,
+			mask:     "config",
+			wantExit: exitUsage,
+			wantErr:  []string{"client-secret"},
+		},
+		{
+			name:     "null entry is refused",
+			body:     `{"catalogId":"cat1","config":{"@type":"t","configuration":{"client-secret":null}}}`,
+			mask:     "config",
+			wantExit: exitUsage,
+			wantErr:  []string{"client-secret"},
+		},
+		{
+			name:     "null arms with no value are refused",
+			body:     `{"catalogId":"cat1","config":{"@type":"t","configuration":{"client-secret":{"key_values":null,"stringMap":null,"intValue":null}}}}`,
+			mask:     "config",
+			wantExit: exitUsage,
+			wantErr:  []string{"client-secret"},
+		},
+		{
+			name:     "keyValues value passes",
+			body:     `{"catalogId":"cat1","config":{"@type":"t","configuration":{"headers":{"keyValues":{"items":[{"key":"k","value":"v"}]}}}}}`,
+			mask:     "config",
+			wantExit: 0,
+			wantSent: map[string]any{"headers": map[string]any{"keyValues": map[string]any{"items": []any{map[string]any{"key": "k", "value": "v"}}}}},
+		},
+		{
+			// null counts as unset, so the keyValues arm carries the value.
+			name:     "null stringValue beside a keyValues value passes",
+			body:     `{"catalogId":"cat1","config":{"@type":"t","configuration":{"headers":{"stringValue":null,"keyValues":{"items":[{"key":"k","value":"v"}]}}}}}`,
+			mask:     "config",
+			wantExit: 0,
+			wantSent: map[string]any{"headers": map[string]any{"stringValue": nil, "keyValues": map[string]any{"items": []any{map[string]any{"key": "k", "value": "v"}}}}},
+		},
+		{
+			name:     "snake_case string_map value passes",
+			body:     `{"catalogId":"cat1","config":{"@type":"t","configuration":{"labels":{"string_map":{"items":{"a":"b"}}}}}}`,
+			mask:     "config",
+			wantExit: 0,
+			wantSent: map[string]any{"labels": map[string]any{"string_map": map[string]any{"items": map[string]any{"a": "b"}}}},
+		},
+		{
+			name:     "intValue zero passes",
+			body:     `{"catalogId":"cat1","config":{"@type":"t","configuration":{"port":{"intValue":{"value":"0"}}}}}`,
+			mask:     "config",
+			wantExit: 0,
+			wantSent: map[string]any{"port": map[string]any{"intValue": map[string]any{"value": "0"}}},
+		},
+		{
+			// protojson omits a zero int64, so get returns a stored 0 this way.
+			name:     "intValue zero as read back passes",
+			body:     `{"catalogId":"cat1","config":{"@type":"t","configuration":{"port":{"intValue":{}}}}}`,
+			mask:     "config",
+			wantExit: 0,
+			wantSent: map[string]any{"port": map[string]any{"intValue": map[string]any{}}},
+		},
+		{
+			name:     "non-empty string value passes",
+			body:     `{"catalogId":"cat1","config":{"@type":"t","configuration":{"client-id":{"stringValue":"abc"}}}}`,
+			mask:     "config",
+			wantExit: 0,
+			wantSent: map[string]any{"client-id": map[string]any{"stringValue": "abc"}},
+		},
+		{
+			name:     "checkbox value passes",
+			body:     `{"catalogId":"cat1","config":{"@type":"t","configuration":{"enabled":{"stringValue":"false"}}}}`,
+			mask:     "config",
+			wantExit: 0,
+			wantSent: map[string]any{"enabled": map[string]any{"stringValue": "false"}},
+		},
+		{
+			name:     "no configuration key",
+			body:     `{"catalogId":"cat1","config":{"@type":"t"}}`,
+			mask:     "config",
+			wantExit: 0,
+		},
+		{
+			name:     "null config",
+			body:     `{"catalogId":"cat1","config":null}`,
+			mask:     "config",
+			wantExit: 0,
+		},
+		{
+			name:     "multiple empty secrets all named in error",
+			body:     `{"catalogId":"cat1","config":{"@type":"t","configuration":{"a-secret":{"stringValue":""},"b-secret":{"stringValue":""}}}}`,
+			mask:     "config",
+			wantExit: exitUsage,
+			wantErr:  []string{"2 config.configuration", "a-secret", "b-secret"},
+		},
+		{
+			name:     "mixed: one empty one not",
+			body:     `{"catalogId":"cat1","config":{"@type":"t","configuration":{"a-secret":{"stringValue":""},"b-id":{"stringValue":"xyz"}}}}`,
+			mask:     "config",
+			wantExit: exitUsage,
+			wantErr:  []string{"1 config.configuration", "a-secret"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("C1I_URL", mutTestURL)
+			s := newMutServer(t, fixedReply(200, okReply))
+			file := writeTempFile(t, tc.body)
+			args := append([]string{"connectors", "update", "cn1", "--app-id", "a1",
+				"--body-file", file, "--update-mask", tc.mask}, tc.extra...)
+			r := runMutationCLI(t, s.srv, 0, nil, args...)
+			if r.exit != tc.wantExit {
+				t.Fatalf("exit %d (err %v), want %d", r.exit, r.err, tc.wantExit)
+			}
+			reqs := s.requests()
+			if tc.wantExit != 0 && len(reqs) != 0 {
+				t.Errorf("refused update sent %d request(s): %+v", len(reqs), reqs)
+			}
+			for _, want := range tc.wantErr {
+				if r.err == nil || !strings.Contains(r.err.Error(), want) {
+					t.Errorf("err %v, want it to mention %q", r.err, want)
+				}
+			}
+			if tc.wantExit != 0 {
+				return
+			}
+			if len(reqs) != 1 || reqs[0].method != http.MethodPost {
+				t.Fatalf("requests %+v, want one POST", reqs)
+			}
+			if tc.wantSent == nil {
+				return
+			}
+			var sent struct {
+				Connector struct {
+					Config struct {
+						Configuration map[string]any `json:"configuration"`
+					} `json:"config"`
+				} `json:"connector"`
+				UpdateMask string `json:"updateMask"`
+			}
+			if err := json.Unmarshal([]byte(reqs[0].body), &sent); err != nil {
+				t.Fatalf("POST body %q: %v", reqs[0].body, err)
+			}
+			if sent.UpdateMask != tc.mask {
+				t.Errorf("updateMask %q, want %q", sent.UpdateMask, tc.mask)
+			}
+			if !reflect.DeepEqual(sent.Connector.Config.Configuration, tc.wantSent) {
+				t.Errorf("configuration sent %v, want %v", sent.Connector.Config.Configuration, tc.wantSent)
+			}
+		})
+	}
+}
+
+// TestConnectorsUpdateDocsPinGuardAndRecipe keeps help, README and agents.md aligned.
+func TestConnectorsUpdateDocsPinGuardAndRecipe(t *testing.T) {
+	phrases := []string{
+		"--allow-empty-secrets",
+		"empty value sent for a secret string field deletes that secret",
+		"with_entries(select(.value",
+		"omitted checkbox field was reset to",
+	}
+	check := func(fn func(string) bool, where string) {
+		t.Helper()
+		for _, phrase := range phrases {
+			if !fn(phrase) {
+				t.Errorf("%s must contain %q", where, phrase)
+			}
+		}
+	}
+	check(func(p string) bool { return strings.Contains(flatten(connectorsUpdateCmd.Long), p) }, "connectors update --help")
+	for _, doc := range []string{"../README.md", "agents.md"} {
+		text := flatten(readDocFile(t, doc))
+		check(func(p string) bool { return strings.Contains(text, p) }, doc)
+	}
+}
+
 func TestConnectorsCreateBody(t *testing.T) {
 	userOK := func(r *http.Request, _ int) mutReply {
 		if r.Method == http.MethodGet {

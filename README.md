@@ -1635,7 +1635,7 @@ c1i connectors list --app-id <id> [--page-size N] [--page-token TOKEN] [--limit 
 c1i connectors get <connector-id> --app-id <id>
 c1i connectors create --app-id <id> --catalog-id <id> [--display-name NAME] [--description TEXT] [--user-id <id>]...
 c1i connectors create --app-id <id> --body-file <file>
-c1i connectors update <connector-id> --app-id <id> --body-file <file> --update-mask config [--justification TEXT]
+c1i connectors update <connector-id> --app-id <id> --body-file <file> --update-mask config [--justification TEXT] [--allow-empty-secrets]
 c1i connectors delete <connector-id> --app-id <id>
 c1i connectors sync <connector-id> --app-id <id> [--wait [--wait-timeout 15m]]
 c1i connectors sync-status <connector-id> --app-id <id>
@@ -1669,9 +1669,31 @@ the catalog lacks can be a 500 (exit 6), and an MCP catalog id is a 400 — use
 `mcp servers register`). c1i reads the app first: an unknown `--app-id` exits
 `4` and a deleted one `2`, and a `--body-file` must not set `appId`/`app_id`
 (the path owns it). Set the config with `connectors update --body-file <file>
---update-mask config`, where the file is a `connectors get` output with
-`.config` edited and the view keys removed (`jq 'del(.expanded, .appPath,
-.capabilitiesPath, .usersPath)'`; the server refuses them as unknown fields).
+--update-mask config`, where the file starts from `connectors get` output with
+the view keys and the redacted secret values removed before editing:
+
+```sh
+c1i connectors get <connector-id> --app-id <app-id> \
+  | jq 'del(.expanded, .appPath, .capabilitiesPath, .usersPath)
+        | if .config.configuration then .config.configuration |= with_entries(select(.value
+            | . != null and if .stringValue != null then .stringValue != ""
+              else .keyValues != null or .stringMap != null or .intValue != null end))
+          else . end' \
+  > conn.json
+# edit .config.configuration in conn.json
+c1i connectors update <connector-id> --app-id <app-id> --body-file conn.json --update-mask config
+```
+
+`connectors get` returns a stored secret string value as `stringValue` `""`
+(redacted). An empty value sent for a secret string field deletes that secret.
+c1i cannot tell secret fields from others, so whatever the mask `connectors
+update` refuses (exit `2`, before any request, `--dry-run` included) an empty
+`config.configuration` value: a `null` entry, a `stringValue` (or
+`string_value`) of `""`, or an entry that sets none of `stringValue`,
+`keyValues`, `stringMap` and `intValue` to a non-null value (`null` counts as
+unset). `--allow-empty-secrets` sends such values as-is. The `jq` step above
+drops them. In the runs checked, an omitted string or secret field was kept;
+an omitted checkbox field was reset to `false`.
 In the runs checked, Update required the object to carry
 `config` and `catalogId`, and a mask of `displayName` or `description` returned
 200 without changing either. `connectors delete` reads the connector first (an
