@@ -14,6 +14,7 @@ import (
 
 	"github.com/ConductorOne/c1i/internal/client"
 	"github.com/ConductorOne/c1i/internal/redact"
+	"github.com/ConductorOne/c1i/internal/transport"
 	"github.com/spf13/cobra"
 )
 
@@ -221,6 +222,7 @@ intended non-GET REST write.`,
 
 		// fetch sends the request for the page at token (through c, which may be a test fake, not the engine's client); paging rides the query
 		// string for GET/DELETE and the body for POST/PUT/PATCH.
+		sent := false
 		fetch := func(_ *client.Client, _ int, token string) ([]byte, error) {
 			reqPath, bodyBytes := path, rawBody
 			if paginate && token != "" && bodyObj == nil {
@@ -247,6 +249,7 @@ intended non-GET REST write.`,
 				}
 				return nil, fmt.Errorf("API error: %w", err)
 			}
+			sent = true
 			return data, nil
 		}
 
@@ -256,9 +259,12 @@ intended non-GET REST write.`,
 				return err
 			}
 			warnPartialResult(cmd, data, path)
+			if apiWrites(method, path) {
+				return appliedAfter(method+" "+redact.URL(path)+" succeeded", responseWriteFailed(writeObject(cmd, data)))
+			}
 			return writeObject(cmd, data)
 		}
-		return runPages(cmd, nil, pageSpec[json.RawMessage]{
+		err = runPages(cmd, nil, pageSpec[json.RawMessage]{
 			Route: method + " " + redact.URL(path),
 			Fetch: fetch,
 			Parse: apiPageParser(listKey),
@@ -273,7 +279,32 @@ intended non-GET REST write.`,
 			Enc:   newEmitter(cmd),
 			Limit: limit,
 		})
+		// Once any request succeeded, a write landed: every later failure is applied.
+		if apiWrites(method, path) && sent {
+			return appliedAfter(method+" "+redact.URL(path)+" succeeded", responseWriteFailed(err))
+		}
+		return err
 	},
+}
+
+// responseWriteFailed words a failed stdout write after a write as
+// sendMutation does; any other error is returned as is.
+func responseWriteFailed(err error) error {
+	inner := err
+	if bp, ok := err.(*brokenPipeError); ok {
+		inner = bp.err
+	}
+	if oe, ok := inner.(*outputWriteError); ok {
+		return fmt.Errorf("writing its response failed: %w", oe.err)
+	}
+	return err
+}
+
+// apiWrites reports whether an api request may change state: any method but
+// GET, except a POST to a read-only route.
+func apiWrites(method, path string) bool {
+	route, _, _ := strings.Cut(path, "?")
+	return method != "GET" && (method != "POST" || !transport.ReadOnlyPOST(route))
 }
 
 func init() {

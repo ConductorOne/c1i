@@ -255,6 +255,7 @@ func init() {
 	// without --app-id/--type/--display-name; RunE enforces them otherwise.
 	annotateRequired(mcpServersRegisterCmd, "app-id", "type", "display-name")
 	markMutating(mcpServersRegisterCmd)
+	markPreviewFlag(mcpServersRegisterCmd, "print-config-template")
 	markUserRefChecked(mcpServersRegisterCmd, "user-id")
 	mcpServersCmd.AddCommand(mcpServersRegisterCmd)
 }

@@ -171,6 +171,7 @@ func Run() int {
 	rootCmd.InitDefaultCompletionCmd()
 	rootCmd.InitDefaultHelpCmd()
 	attachSubcommandGuards(rootCmd)
+	wrapCompletionOutput(rootCmd)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -182,11 +183,20 @@ func Run() int {
 	notifier := startUpdateNotifier(ctx, os.Args[1:])
 	ran, err := rootCmd.ExecuteContextC(ctx)
 	notifier.finish(ran, err == nil)
+	return finishRun(os.Stderr, viper.GetString("error_format"), ran, err)
+}
+
+// finishRun reports err from the command that ran and returns the exit code.
+// A reader that closed stdout early on a read-only command reports nothing.
+func finishRun(stderr io.Writer, format string, ran *cobra.Command, err error) int {
 	if err == nil {
 		return exitOK
 	}
-	writeError(os.Stderr, err, viper.GetString("error_format"), ran)
-	return exitCode(err)
+	ec := runExitCode(ran, err)
+	if ec != exitOK {
+		writeError(stderr, err, format, ran)
+	}
+	return ec
 }
 
 // attachSubcommandGuards walks the whole command tree once (at Run()) and
@@ -237,6 +247,34 @@ func attachSubcommandGuards(c *cobra.Command) {
 	}
 }
 
+// completionOutputWrapped marks a completion subcommand whose RunE already
+// goes through wrapOutputErr, so a repeat call does not wrap it twice.
+const completionOutputWrapped = "c1i/completion-output-wrapped"
+
+// wrapCompletionOutput routes the completion scripts' write errors through
+// wrapOutputErr: cobra returns the raw EPIPE, which would otherwise exit 1 on
+// a closed pipe instead of 0 like every other read-only command.
+func wrapCompletionOutput(root *cobra.Command) {
+	for _, c := range root.Commands() {
+		if c.Name() != "completion" {
+			continue
+		}
+		for _, sub := range c.Commands() {
+			if sub.RunE == nil || sub.Annotations[completionOutputWrapped] != "" {
+				continue
+			}
+			runE := sub.RunE
+			sub.RunE = func(cmd *cobra.Command, args []string) error {
+				return wrapOutputErr(runE(cmd, args))
+			}
+			if sub.Annotations == nil {
+				sub.Annotations = map[string]string{}
+			}
+			sub.Annotations[completionOutputWrapped] = "true"
+		}
+	}
+}
+
 // appliedState is a mutation error's `applied`: whether the change reached
 // the server. It renders as false, true or "unknown".
 type appliedState int
@@ -277,6 +315,19 @@ type mutationError struct {
 
 func (e *mutationError) Error() string { return e.err.Error() }
 func (e *mutationError) Unwrap() error { return e.err }
+
+// appliedAfter marks err, a failure after a command outside the mutation
+// helpers changed state, as applied; what names the change. An error that
+// already carries an applied state keeps it.
+func appliedAfter(what string, err error) error {
+	if err == nil {
+		return nil
+	}
+	if me := (*mutationError)(nil); errors.As(err, &me) {
+		return err
+	}
+	return &mutationError{err: fmt.Errorf("%s but %w", what, err), applied: appliedTrue}
+}
 
 // exitCode classifies err into a stable process exit code.
 func exitCode(err error) int {
@@ -376,7 +427,44 @@ func exitCode(err error) int {
 	if isCobraUsageError(err) {
 		return exitUsage
 	}
+	// Last, so any other failure joined with the closed pipe keeps its code.
+	if onlyBrokenPipe(err) {
+		return exitOK
+	}
 	return exitError
+}
+
+// onlyBrokenPipe reports whether every branch of err ends in a
+// brokenPipeError. A mutationError qualifies only as a bare applied: false
+// (a dry-run preview); runExitCode still exits 1 unless nothing was sent.
+func onlyBrokenPipe(err error) bool {
+	switch e := err.(type) {
+	case *brokenPipeError:
+		return true
+	case *mutationError:
+		return e.applied == appliedFalse && e.exit == 0 && len(e.steps) == 0 && e.batch == nil && onlyBrokenPipe(e.err)
+	case interface{ Unwrap() []error }:
+		errs := e.Unwrap()
+		for _, x := range errs {
+			if !onlyBrokenPipe(x) {
+				return false
+			}
+		}
+		return len(errs) > 0
+	case interface{ Unwrap() error }:
+		return onlyBrokenPipe(e.Unwrap())
+	}
+	return false
+}
+
+// runExitCode is exitCode for the command that ran: a closed pipe exits 0
+// only on a command that changes no state, or a preview of one.
+func runExitCode(ran *cobra.Command, err error) int {
+	ec := exitCode(err)
+	if ec == exitOK && err != nil && changesState(ran) && !previewOnly(ran) {
+		return exitError
+	}
+	return ec
 }
 
 // isCobraUsageError matches the usage failures cobra returns as plain errors
@@ -405,13 +493,17 @@ func isCobraUsageError(err error) bool {
 // writeError renders err to w. With format=="json" it emits one JSON object
 // ({error, and for API errors status/method/path/body}); otherwise the familiar
 // "Error: <msg>" text line. ran is the command that ran: a mutating one's
-// errors carry `applied`, false unless the helper's error says otherwise.
+// errors carry `applied`, false unless the helper's error says otherwise; any
+// other command's carry it only from a mutationError (a write after an auth or
+// upgrade change).
 func writeError(w io.Writer, err error, format string, ran *cobra.Command) {
 	if f, _ := errorFormatFlag.parse(format); f == "json" {
 		obj := errorObject(err)
-		if isMutating(ran) {
+		me := (*mutationError)(nil)
+		hasMutationErr := errors.As(err, &me)
+		if isMutating(ran) || hasMutationErr {
 			obj["applied"] = appliedFalse
-			if me := (*mutationError)(nil); errors.As(err, &me) {
+			if hasMutationErr {
 				obj["applied"] = me.applied
 				if me.steps != nil {
 					obj["steps"] = me.steps

@@ -1299,15 +1299,33 @@ func TestAPIPaginateHeldFlushWriteErrorIsReturned(t *testing.T) {
 	}
 }
 
-// failAfterWriter accepts ok writes, then fails like a full disk.
-type failAfterWriter struct{ ok int }
+// failAfterWriter accepts ok writes (or, with phrase set, every write before
+// the first containing phrase), then fails every write with err, by default
+// like a full disk. Accepted bytes are kept.
+type failAfterWriter struct {
+	bytes.Buffer
+	ok     int
+	phrase string
+	err    error
+	failed bool
+}
 
 func (w *failAfterWriter) Write(p []byte) (int, error) {
-	if w.ok == 0 {
+	if !w.failed {
+		if w.phrase != "" {
+			w.failed = strings.Contains(string(p), w.phrase)
+		} else {
+			w.failed = w.ok == 0
+			w.ok--
+		}
+	}
+	if w.failed {
+		if w.err != nil {
+			return 0, w.err
+		}
 		return 0, errStdoutFull
 	}
-	w.ok--
-	return len(p), nil
+	return w.Buffer.Write(p)
 }
 
 // runAPIHeldPageThenFail runs `api --paginate` over a page, the same page
@@ -1462,6 +1480,54 @@ func TestAPINullBodyIsUsageError(t *testing.T) {
 			err := executeRoot()
 			if exitCode(err) != exitUsage || !strings.Contains(fmt.Sprint(err), "JSON object") {
 				t.Fatalf("err = %v (exit %d), want exit %d naming a JSON object", err, exitCode(err), exitUsage)
+			}
+		})
+	}
+}
+
+// A paginated write's first request lands, so any later failure, not only a
+// closed pipe, reports applied: true, as the non-paginated path does.
+func TestAPIPaginatedWriteFailureReportsApplied(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		second   bool // serve a next page whose fetch fails
+		out      io.Writer
+		requests int
+		msg      string
+	}{
+		{"full disk", false, &failAfterWriter{}, 1, "PATCH /api/v1/things/1 succeeded but writing its response failed: "},
+		{"later page fails", true, &bytes.Buffer{}, 2, "PATCH /api/v1/things/1 succeeded but "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var requests int
+			srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests++
+				w.Header().Set("Content-Type", "application/json")
+				if requests > 1 {
+					// The stub client ignores status, so fail the page by shape.
+					_, _ = fmt.Fprint(w, `not json`)
+					return
+				}
+				next := ""
+				if tc.second {
+					next = "p2"
+				}
+				_, _ = fmt.Fprintf(w, `{"list":[{"id":"t1"}],"nextPageToken":%q}`, next)
+			}))
+			defer srv.Close()
+			stubNewAPIClient(t, srv)
+			t.Setenv("C1I_URL", srv.URL)
+
+			r := runCLI(t, nil, tc.out, "--error-format", "json", "api",
+				"--path", "/api/v1/things/1", "--method", "PATCH", "--body", `{}`, "--paginate")
+			if requests != tc.requests {
+				t.Fatalf("made %d requests, want %d (exit %d, err %v)", requests, tc.requests, r.exit, r.err)
+			}
+			if r.exit == exitOK || !strings.Contains(r.stderr, `"applied":true`) {
+				t.Errorf("exit = %d stderr = %q, want a failure with applied: true", r.exit, r.stderr)
+			}
+			if !strings.Contains(r.stderr, tc.msg) {
+				t.Errorf("stderr = %q, want it to contain %q", r.stderr, tc.msg)
 			}
 		})
 	}

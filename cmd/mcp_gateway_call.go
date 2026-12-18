@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -76,16 +77,20 @@ the raw MCP result is never projected (extract with jq).
 // isError. Only after that do we look at isError to decide the process exit
 // code, by returning a *toolExecutionError (-> exit 7) rather than nil.
 func renderCallResult(cmd *cobra.Command, toolName string, result json.RawMessage) error {
-	if err := writeRawObject(cmd, result); err != nil {
-		return err
+	// The tool's verdict holds even when stdout is gone, so exit 7 wins.
+	werr := writeRawObject(cmd, result)
+	if werr != nil {
+		// The tool ran; whether it changed anything is unknown.
+		werr = &mutationError{err: fmt.Errorf("tool %q ran but %w", toolName, werr), applied: appliedUnknown}
 	}
+	var toolErr error
 	switch classifyIsError(result) {
 	case isErrorTrue:
-		return newToolExecutionError(toolName, "reported an error (isError: true)", result)
+		toolErr = newToolExecutionError(toolName, "reported an error (isError: true)", result)
 	case isErrorMalformed:
-		return newToolExecutionError(toolName, "returned a non-boolean isError value; MCP defines isError as a boolean, so this is a non-conformant server response — treating it as an error", result)
+		toolErr = newToolExecutionError(toolName, "returned a non-boolean isError value; MCP defines isError as a boolean, so this is a non-conformant server response — treating it as an error", result)
 	}
-	return nil
+	return errors.Join(werr, toolErr)
 }
 
 // newToolExecutionError builds the exit-7 diagnostic. When the result carries
@@ -199,5 +204,7 @@ func classifyIsError(result json.RawMessage) isErrorVerdict {
 func init() {
 	mcpGatewayCallCmd.Flags().String("args", "", "Tool arguments as a JSON object (e.g. '{\"id\":\"abc\"}')")
 	allowEmpty(mcpGatewayCallCmd, emptyIsOmitted, "args")
+	// A tool call cannot be known to be read-only.
+	markChangesState(mcpGatewayCallCmd)
 	mcpGatewayCmd.AddCommand(mcpGatewayCallCmd)
 }

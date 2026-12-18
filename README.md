@@ -819,8 +819,23 @@ branch on without parsing text:
 | `8` | a system beyond C1, or the MCP protocol layer, failed — an upstream connector was unreachable or errored, the gateway itself was unreachable (DNS failure, refused connection), `mcp servers test-connection` reported an EXTERNAL server unreachable (its JSON is still printed), or the gateway returned another protocol-level JSON-RPC error (`invalid params`, `-32602`, is exit `2`) |
 
 Exit `1` with `writing output:` means stdout failed (e.g. a full disk). On a
-mutation the message is `<METHOD> <path> succeeded but writing its response
-failed`: the change was applied, so verify before retrying a mutation.
+mutation or an `api` write the message is
+`<METHOD> <path> succeeded but writing its response failed`: the change was
+applied, so verify before retrying a mutation. On Unix, a reader that closes
+stdout early (`head`, `jq`, a pager) is exit `0` with no error on stderr for
+a read-only command; a command that changes state (any mutation, `auth
+login`, `auth rotate`, `auth logout`, `upgrade`, `mcp gateway call`) exits
+`1` instead. A preview sends nothing, so a mutation's or `upgrade`'s
+`--dry-run`, `upgrade --check` and `mcp servers register
+--print-config-template` exit `0`. `api` decides by request: a method other
+than GET, except a POST to a read-only route such as a search, exits `1` once
+sent (its `--dry-run` exits `0`). A tool that
+reported `isError` still exits `7`. A write that fails after the change (a
+mutation's or `api` write's request, `--paginate` included, `auth
+login`/`auth rotate` storing the new credential, `auth logout` removing or
+revoking it, `upgrade` replacing the binary) reports `applied: true` with
+`--error-format json`; after `mcp gateway call` it is `applied: "unknown"`,
+since the tool ran but may not have written.
 
 `6` and `8` are both "something remote broke," but they call for different
 responses. `6` means C1 itself is failing, so retrying later is reasonable and

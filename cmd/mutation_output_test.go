@@ -85,6 +85,27 @@ var nonMutatingOutputModes = map[string]string{
 	"cmd/mcp_servers_register_template.go:printConfigTemplate": "--print-config-template prints a config skeleton and sends nothing",
 }
 
+// nonMutatingOutputModeCommands names the command each nonMutatingOutputModes
+// entry runs under.
+var nonMutatingOutputModeCommands = map[string]*cobra.Command{
+	"cmd/mcp_servers_register_template.go:printConfigTemplate": mcpServersRegisterCmd,
+}
+
+// A mode that sends nothing must be the command's preview flag, or a closed
+// stdout on that read-only output exits 1.
+func TestNonMutatingOutputModesHavePreviewFlags(t *testing.T) {
+	for key := range nonMutatingOutputModes {
+		c, ok := nonMutatingOutputModeCommands[key]
+		if !ok {
+			t.Errorf("nonMutatingOutputModes entry %s: name its command in nonMutatingOutputModeCommands", key)
+			continue
+		}
+		if c.Annotations[previewFlagAnnotation] == "" {
+			t.Errorf("%s: %s has no markPreviewFlag", key, c.CommandPath())
+		}
+	}
+}
+
 // ---- source index ----
 
 type srcIndex struct {

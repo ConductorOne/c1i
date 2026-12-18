@@ -219,7 +219,7 @@ installing nothing.
 			return fmt.Errorf("installing into %s: %w", installDir, err)
 		}
 		if _, err := fmt.Fprintf(out, "Upgraded c1i %s -> %s.\n", current, target); err != nil {
-			return wrapOutputErr(err)
+			return appliedAfter("c1i was upgraded", wrapOutputErr(err))
 		}
 		return nil
 	},
@@ -242,6 +242,8 @@ func init() {
 	upgradeCmd.Flags().String("channel", "stable", "Release channel: stable, latest, or preview")
 	_ = upgradeCmd.RegisterFlagCompletionFunc("channel", cobra.FixedCompletions([]string{"stable", "latest", "preview"}, cobra.ShellCompDirectiveNoFileComp))
 	upgradeCmd.Flags().BoolP("yes", "y", false, "Skip the confirmation prompt")
+	markChangesState(upgradeCmd)
+	markPreviewFlag(upgradeCmd, "check")
 	rootCmd.AddCommand(upgradeCmd)
 }
 
@@ -333,8 +335,9 @@ func isReleaseVersion(v string) bool {
 	return ok
 }
 
-// upgradeProgress prints a step that precedes the result; a dead stdout
-// still fails the run at the result line, so its error is not needed here.
+// upgradeProgress prints a step that precedes the result and ignores its
+// error: with --yes, a closed stdout fails the run only at the result line,
+// after the binary is replaced (exit 1, applied: true).
 func upgradeProgress(out io.Writer, format string, args ...any) {
 	_, _ = fmt.Fprintf(out, format, args...)
 }

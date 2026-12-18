@@ -486,15 +486,31 @@ func (e *emitter) write(v any) error {
 	return nil
 }
 
-// wrapOutputErr wraps a failed stdout write (ENOSPC, EIO, ...). It exits 1
-// (generic): a local I/O failure is neither C1's fault nor a usage error.
-// On Unix, EPIPE never gets here (Go's SIGPIPE default kills the process
-// first); on Windows a closed pipe is an ordinary error and exits 1.
+// brokenPipeError marks a write that failed because the reader closed the
+// pipe before c1i finished (EPIPE on Unix with SIGPIPE ignored). It exits 0
+// only alone and on a command that changes no state (runExitCode).
+type brokenPipeError struct{ err error }
+
+func (e *brokenPipeError) Error() string { return e.err.Error() }
+func (e *brokenPipeError) Unwrap() error { return e.err }
+
+// outputWriteError is a failed stdout write, typed so a caller can reword it.
+type outputWriteError struct{ err error }
+
+func (e *outputWriteError) Error() string { return "writing output: " + e.err.Error() }
+func (e *outputWriteError) Unwrap() error { return e.err }
+
+// wrapOutputErr wraps a failed stdout write (ENOSPC, EIO, EPIPE, ...). It
+// exits 1, except a closed pipe on a read-only command (runExitCode).
 func wrapOutputErr(err error) error {
 	if err == nil {
 		return nil
 	}
-	return fmt.Errorf("writing output: %w", err)
+	wrapped := &outputWriteError{err}
+	if isBrokenPipeError(err) {
+		return &brokenPipeError{wrapped}
+	}
+	return wrapped
 }
 
 // Written reports how many rows Encode has actually written to stdout so

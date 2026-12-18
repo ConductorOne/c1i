@@ -126,5 +126,5 @@ func printConfigTemplate(cmd *cobra.Command) error {
 		serverType, authLabel, serverType, flagName), nil)
 	// Not mutation output: this mode sends nothing (nonMutatingOutputModes).
 	_, err = cmd.OutOrStdout().Write(buf.Bytes())
-	return err
+	return wrapOutputErr(err)
 }

@@ -113,6 +113,18 @@ func TestExitCode(t *testing.T) {
 		{"cobra required flag", errors.New(`required flag(s) "app-id" not set`), exitUsage},
 		{"cobra arg count", errors.New("accepts 1 arg(s), received 2"), exitUsage},
 		{"cobra unknown flag", errors.New("unknown flag: --nope"), exitUsage},
+		// A closed pipe alone is a normal early exit (runExitCode overrides
+		// it for commands that change state).
+		{"broken pipe read-only", &brokenPipeError{errors.New("x")}, exitOK},
+		{"broken pipe wrapped", fmt.Errorf("list failed: %w", &brokenPipeError{errors.New("x")}), exitOK},
+		{"broken pipe twice", errors.Join(&brokenPipeError{errors.New("x")}, &brokenPipeError{errors.New("y")}), exitOK},
+		// Its change was applied.
+		{"broken pipe in mutation", &mutationError{err: &brokenPipeError{errors.New("x")}, applied: appliedTrue}, exitError},
+		// Any other failure joined with it keeps its own code.
+		{"broken pipe joined with api 500", errors.Join(&client.APIError{StatusCode: 500}, &brokenPipeError{errors.New("x")}), exitServer},
+		{"broken pipe joined with usage", errors.Join(&usageError{errors.New("bad flag")}, &brokenPipeError{errors.New("x")}), exitUsage},
+		{"broken pipe joined with generic", errors.Join(errors.New("boom"), &brokenPipeError{errors.New("x")}), exitError},
+		{"broken pipe joined with stuck cursor", errors.Join(&stuckPaginationCursorError{}, &brokenPipeError{errors.New("x")}), exitServer},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -200,6 +212,27 @@ func TestWriteErrorJSON(t *testing.T) {
 	body, ok := got["body"].(map[string]any)
 	if !ok || body["message"] != "not found" {
 		t.Errorf("body not embedded as JSON object: %#v", got["body"])
+	}
+}
+
+// An auth command reports `applied` only for a failure after its change.
+func TestWriteErrorJSONAppliedOnAuthCommands(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want any
+	}{
+		{&mutationError{err: errors.New("the previous credential was revoked but writing output: x"), applied: appliedTrue}, true},
+		{errors.New("boom"), nil},
+	} {
+		var buf bytes.Buffer
+		writeError(&buf, tc.err, "json", authRotateCmd)
+		var got map[string]any
+		if err := json.Unmarshal(buf.Bytes(), &got); err != nil {
+			t.Fatalf("output is not JSON: %v (%s)", err, buf.String())
+		}
+		if got["applied"] != tc.want {
+			t.Errorf("%v: applied = %v, want %v", tc.err, got["applied"], tc.want)
+		}
 	}
 }
 

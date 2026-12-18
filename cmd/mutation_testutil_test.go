@@ -248,11 +248,9 @@ func runCLI(t *testing.T, stub func(), out io.Writer, args ...string) mutResult 
 	})
 	rootCmd.SetArgs(args)
 	ran, err := executeRootC()
-	if err != nil {
-		format, _ := rootCmd.PersistentFlags().GetString("error-format")
-		writeError(&stderr, err, format, ran)
-	}
-	return mutResult{stdout: stdout.String(), stderr: stderr.String(), exit: exitCode(err), err: err}
+	format, _ := rootCmd.PersistentFlags().GetString("error-format")
+	exit := finishRun(&stderr, format, ran, err)
+	return mutResult{stdout: stdout.String(), stderr: stderr.String(), exit: exit, err: err}
 }
 
 // closedPortServer returns a server whose URL refuses connections

@@ -130,9 +130,13 @@ longer found.`,
 			return joinLeftover(loginErr, leftover)
 		}
 
-		noteEnvCredentials(cmd)
+		if err := noteEnvCredentials(cmd); err != nil {
+			return joinLeftover(appliedAfter(loginStored, err), leftover)
+		}
 		if source != URLSourceConfig && isTerminal() {
-			offerSaveURL(cmd, in, baseURL)
+			if err := offerSaveURL(cmd, in, baseURL); err != nil {
+				return joinLeftover(appliedAfter(loginStored, err), leftover)
+			}
 		}
 
 		// The login stored its credential; a helper it couldn't delete still
@@ -150,6 +154,7 @@ func init() {
 	authLoginCmd.Flags().String("expires", defaultCredentialExpiry, "Lifetime of the browser-login credential (720h, 30d, or none); default 30 days")
 	authLoginCmd.Flags().Bool("no-expiry", false, "Create the browser-login credential without an expiry (not recommended)")
 	authLoginCmd.Flags().Bool("keep-previous", false, "Keep the previous personal client c1i created instead of revoking it after a browser login")
+	markChangesState(authLoginCmd)
 	authCmd.AddCommand(authLoginCmd)
 }
 
@@ -188,28 +193,31 @@ func promptForURL(cmd *cobra.Command, in *lineReader) (string, error) {
 }
 
 // offerSaveURL asks to save baseURL as the default. EOF or Ctrl-C declines:
-// the login has already succeeded.
-func offerSaveURL(cmd *cobra.Command, in *lineReader, baseURL string) {
+// the login has already succeeded. The error is a failed stdout write.
+func offerSaveURL(cmd *cobra.Command, in *lineReader, baseURL string) error {
 	out := cmd.OutOrStdout()
-	_, _ = fmt.Fprintf(out, "Save %s as default URL in ~/.c1i.yaml? [Y/n] ", baseURL)
+	if _, err := fmt.Fprintf(out, "Save %s as default URL in ~/.c1i.yaml? [Y/n] ", baseURL); err != nil {
+		return wrapOutputErr(err)
+	}
 
 	line, err := in.readLine(cmd.Context())
 	if err != nil {
-		_, _ = fmt.Fprintln(out)
-		return
+		_, werr := fmt.Fprintln(out)
+		return wrapOutputErr(werr)
 	}
 
 	answer := strings.TrimSpace(strings.ToLower(line))
 	if answer != "" && answer != "y" && answer != "yes" {
-		return
+		return nil
 	}
 
 	if err := config.SaveToConfigFile("url", baseURL); err != nil {
-		_, _ = fmt.Fprintf(out, "Warning: the URL was not saved: %v\n", err)
-		return
+		_, werr := fmt.Fprintf(out, "Warning: the URL was not saved: %v\n", err)
+		return wrapOutputErr(werr)
 	}
 
-	_, _ = fmt.Fprintf(out, "URL saved to ~/.c1i.yaml\n")
+	_, err = fmt.Fprintf(out, "URL saved to ~/.c1i.yaml\n")
+	return wrapOutputErr(err)
 }
 
 // warnPartialEnvCredentials says why commands that need credentials exit 2 while exactly one
@@ -221,11 +229,21 @@ func warnPartialEnvCredentials(cmd *cobra.Command) {
 }
 
 // noteEnvCredentials warns that env credentials override the stored login.
-func noteEnvCredentials(cmd *cobra.Command) {
+func noteEnvCredentials(cmd *cobra.Command) error {
 	if keychain.EnvCredentialsSet() {
-		_, _ = fmt.Fprintln(cmd.OutOrStdout(), "Note: C1I_CLIENT_ID/C1I_CLIENT_SECRET are set in your environment and take precedence over this login; unset them to use it.")
+		_, err := fmt.Fprintln(cmd.OutOrStdout(), "Note: C1I_CLIENT_ID/C1I_CLIENT_SECRET are set in your environment and take precedence over this login; unset them to use it.")
+		return wrapOutputErr(err)
 	}
+	return nil
 }
+
+// loginStored names what a write failing after a login's store leaves
+// applied.
+const loginStored = "the new credential was stored"
+
+// previousClientRevoked names what a write failing after the previous
+// client's revoke leaves applied.
+const previousClientRevoked = "the previous credential was revoked"
 
 // joinLeftover adds a helper credential login couldn't delete to its error.
 func joinLeftover(err, leftover error) error {
@@ -257,14 +275,18 @@ func browserLogin(cmd *cobra.Command, in *lineReader, baseURL string, scope logi
 	}
 	keyringOnly := havePreviousIdentity && previousIdentity.backend == keychain.BackendKeyring && !previousIdentity.unreadable
 	leftover, grant, err := loginWithBrowser(cmd, in, baseURL, scope, expires, keyringOnly)
-	if err == nil && havePreviousIdentity && previousIdentity.clientSecret != "" {
+	// A grant with an error means the credential is stored but reporting it
+	// failed; the previous client is still replaced.
+	stored := err == nil || grant.deviceToken != ""
+	if stored && havePreviousIdentity && previousIdentity.clientSecret != "" {
 		client.ClearCachedTokenFor(baseURL, previousIdentity.clientID, previousIdentity.clientSecret)
 	}
 	switch {
 	case previous == "":
-	case err == nil:
-		revokeLeftover := replacePrevious(cmd, baseURL, grant, previousIdentity, havePreviousIdentity, previous, keepPrevious)
+	case stored:
+		revokeLeftover, revokeOutErr := replacePrevious(cmd, baseURL, grant, previousIdentity, havePreviousIdentity, previous, keepPrevious)
 		leftover = errors.Join(leftover, revokeLeftover)
+		err = errors.Join(err, revokeOutErr)
 	case storedClientID(baseURL) == "":
 		// The store failed after the previous credential became unreachable.
 		err = fmt.Errorf("%w; your previous credential (client id %s) is no longer stored here but is still active in C1.ai", err, printable(previous))
@@ -275,31 +297,31 @@ func browserLogin(cmd *cobra.Command, in *lineReader, baseURL string, scope logi
 // replacePrevious revokes the c1i-managed personal client a browser login
 // replaced. Anything else (provided, legacy, --keep-previous, or the client
 // C1I_CLIENT_ID uses) stays active with a note, and a failed revoke only warns:
-// the new login already succeeded.
-func replacePrevious(cmd *cobra.Command, baseURL string, grant browserGrant, prev storedIdentity, havePrev bool, previousID string, keep bool) (leftover error) {
+// the new login already succeeded. outErr is a stdout write that failed after
+// the new credential was stored; it is always applied.
+func replacePrevious(cmd *cobra.Command, baseURL string, grant browserGrant, prev storedIdentity, havePrev bool, previousID string, keep bool) (leftover, outErr error) {
 	out := cmd.OutOrStdout()
 	if keep || rotateSkipReason(prev, havePrev) != "" || prev.clientID == storedClientID(baseURL) {
-		_, _ = fmt.Fprintf(out, "Your previous credential (client id %s) is still active in C1.ai.\n", printable(previousID))
-		return nil
+		_, werr := fmt.Fprintf(out, "Your previous credential (client id %s) is still active in C1.ai.\n", printable(previousID))
+		return nil, appliedAfter(loginStored, wrapOutputErr(werr))
 	}
 	if uses, err := envUsesPrevious(cmd, prev); uses {
-		return err
+		return nil, appliedAfter(loginStored, err)
 	}
 	outcome, leftover, err := revokePreviousClient(cmd, baseURL, grant.deviceToken, prev)
 	if err != nil {
 		notice(cmd, noticeInfo, fmt.Sprintf("Warning: the previous credential (client id %s, personal client %s) was not revoked (%v); delete it under personal clients in C1.ai", printable(prev.clientID), printable(prev.meta.ID), err), nil)
-		return leftover
+		return leftover, nil
 	}
 	switch outcome {
 	case previousAlreadyRevoked:
-		_ = notePreviousAlreadyRevoked(cmd, prev)
-		return leftover
+		return leftover, appliedAfter(loginStored, notePreviousAlreadyRevoked(cmd, prev))
 	case previousNotVisible:
 		notice(cmd, noticeInfo, "Warning: "+previousNotVisibleText(prev), nil)
-		return leftover
+		return leftover, nil
 	}
-	_, _ = fmt.Fprintf(out, "Revoked the previous C1 personal client %s.\n", printable(prev.meta.ID))
-	return leftover
+	_, werr := fmt.Fprintf(out, "Revoked the previous C1 personal client %s.\n", printable(prev.meta.ID))
+	return leftover, appliedAfter(previousClientRevoked, wrapOutputErr(werr))
 }
 
 // browserGrant is what a successful browser login leaves for revoking the
@@ -320,13 +342,14 @@ func loginWithBrowser(cmd *cobra.Command, in *lineReader, baseURL string, scope 
 		return nil, browserGrant{}, err
 	}
 
-	_, _ = fmt.Fprintf(out, "Opening browser to authenticate...\n\n")
-	_, _ = fmt.Fprintf(out, "If your browser does not open, visit:\n  %s\n\n", escapeControl(code.VerificationURI))
-	_, _ = fmt.Fprintf(out, "Verify this code matches: %s\n\n", escapeControl(code.UserCode))
-
+	// The user must see the code before anything is created.
+	if _, err := fmt.Fprintf(out, "Opening browser to authenticate...\n\nIf your browser does not open, visit:\n  %s\n\nVerify this code matches: %s\n\n", escapeControl(code.VerificationURI), escapeControl(code.UserCode)); err != nil {
+		return nil, browserGrant{}, wrapOutputErr(err)
+	}
 	_ = openBrowser(code.VerificationURI)
-
-	_, _ = fmt.Fprintf(out, "Waiting for approval...\n")
+	if _, err := fmt.Fprintf(out, "Waiting for approval...\n"); err != nil {
+		return nil, browserGrant{}, wrapOutputErr(err)
+	}
 
 	deviceToken, err := login.PollForToken(ctx, baseURL, code, opts...)
 	if err != nil {
@@ -363,14 +386,19 @@ func loginWithBrowser(cmd *cobra.Command, in *lineReader, baseURL string, scope 
 	if err != nil {
 		return leftover, browserGrant{}, err
 	}
-	if err := keepNewCredential(cmd, baseURL, deviceToken, opts, creds, ids, expires, keyringOnly); err != nil {
+	outErr, err := keepNewCredential(cmd, baseURL, deviceToken, opts, creds, ids, expires, keyringOnly)
+	if err != nil {
 		return leftover, browserGrant{}, err
 	}
-	reportScope(cmd, creds.ScopedRoles, named)
-	if err := reportCredentialExpiry(cmd, creds, expires); err != nil {
-		return leftover, browserGrant{}, err
+	// From here the credential is stored: a returned error carries the grant.
+	grant = browserGrant{deviceToken: deviceToken}
+	if outErr == nil {
+		outErr = reportScope(cmd, creds.ScopedRoles, named)
 	}
-	return leftover, browserGrant{deviceToken: deviceToken}, nil
+	if outErr == nil {
+		outErr = reportCredentialExpiry(cmd, creds, expires)
+	}
+	return leftover, grant, appliedAfter(loginStored, outErr)
 }
 
 // reportCredentialExpiry makes the issued credential's lifetime visible at the
@@ -393,8 +421,9 @@ func reportCredentialExpiry(cmd *cobra.Command, creds *login.Credentials, reques
 }
 
 // keepNewCredential checks a just-created credential and stores it. If either
-// fails, the credential is deleted so nothing unwanted is left behind.
-func keepNewCredential(cmd *cobra.Command, baseURL, accessToken string, opts []transport.Option, creds *login.Credentials, requested []string, expires string, keyringOnly bool) error {
+// fails, the credential is deleted so nothing unwanted is left behind. outErr
+// is a write that failed after the store; the credential is kept.
+func keepNewCredential(cmd *cobra.Command, baseURL, accessToken string, opts []transport.Option, creds *login.Credentials, requested []string, expires string, keyringOnly bool) (outErr, err error) {
 	c, introspect, problem := verifyCredential(cmd, baseURL, creds.ClientID, creds.ClientSecret)
 	switch {
 	case !scopeWithin(requested, creds.ScopedRoles):
@@ -404,17 +433,17 @@ func keepNewCredential(cmd *cobra.Command, baseURL, accessToken string, opts []t
 	}
 	backend := keychain.Backend("")
 	if problem == nil {
-		backend, problem = storeCredential(cmd, baseURL, creds.ClientID, creds.ClientSecret, keyringOnly)
+		backend, outErr, problem = storeCredential(cmd, baseURL, creds.ClientID, creds.ClientSecret, keyringOnly)
 	}
 	if problem == nil {
 		rememberCredential(cmd, baseURL, creds, keychain.MetaKindPersonalClient, backend, expires)
-		return nil
+		return outErr, nil
 	}
 	if errors.Is(problem, context.Canceled) {
 		notice(cmd, noticeInfo, fmt.Sprintf("Deleting the new credential (%s)...", printable(creds.ID)), nil)
 	}
 	outcome, leftover := discardCredential(cmd, baseURL, accessToken, opts, c, creds)
-	return joinLeftover(fmt.Errorf("%w; %s", problem, outcome), leftover)
+	return nil, joinLeftover(fmt.Errorf("%w; %s", problem, outcome), leftover)
 }
 
 // discardCredential deletes a credential login won't keep, using c when it
@@ -447,7 +476,7 @@ func loginWithCredentials(cmd *cobra.Command, baseURL, clientID, clientSecret st
 		return err
 	}
 	keyringOnly := havePrevious && previousIdentity.backend == keychain.BackendKeyring && !previousIdentity.unreadable
-	backend, err := storeCredential(cmd, baseURL, clientID, clientSecret, keyringOnly)
+	backend, outErr, err := storeCredential(cmd, baseURL, clientID, clientSecret, keyringOnly)
 	if err != nil {
 		return err
 	}
@@ -485,7 +514,7 @@ func loginWithCredentials(cmd *cobra.Command, baseURL, clientID, clientSecret st
 	default:
 		rememberCredential(cmd, baseURL, &login.Credentials{ClientID: clientID}, keychain.MetaKindProvided, backend)
 	}
-	return nil
+	return outErr
 }
 
 // verifyCredential proves credentials work before they replace a stored one,
@@ -502,29 +531,31 @@ func verifyCredential(cmd *cobra.Command, baseURL, clientID, clientSecret string
 	return c, introspect, nil
 }
 
-func storeCredential(cmd *cobra.Command, baseURL, clientID, clientSecret string, keyringOnly bool) (keychain.Backend, error) {
+// storeCredential stores the credential and says where. outErr is a failed
+// confirmation write after the store, so it is always applied.
+func storeCredential(cmd *cobra.Command, baseURL, clientID, clientSecret string, keyringOnly bool) (backend keychain.Backend, outErr, err error) {
 	service := config.KeychainService(baseURL)
 	store := keychain.Store
 	if keyringOnly {
 		store = keychain.StoreKeyringOnly
 	}
-	backend, err := store(service, clientID, clientSecret)
+	backend, err = store(service, clientID, clientSecret)
 	if errors.Is(err, keychain.ErrKeyringRequired) {
-		return "", fmt.Errorf("failed to store credentials: the previous credential is in the OS keyring, which is unavailable now (%w); c1i will not store the new one in a file the keyring copy would shadow, so retry when the keyring is available", err)
+		return "", nil, fmt.Errorf("failed to store credentials: the previous credential is in the OS keyring, which is unavailable now (%w); c1i will not store the new one in a file the keyring copy would shadow, so retry when the keyring is available", err)
 	}
 	if err != nil {
-		return "", fmt.Errorf("failed to store credentials: %w", err)
+		return "", nil, fmt.Errorf("failed to store credentials: %w", err)
 	}
 
 	out := cmd.OutOrStdout()
+	var werr error
 	if backend == keychain.BackendFile {
 		path, _ := keychain.FilePath(service)
-		_, _ = fmt.Fprintf(out, "Credentials verified and saved for %s.\n", baseURL)
-		_, _ = fmt.Fprintf(out, "No OS keyring available — stored as a 0600 file at %s\n", path)
+		_, werr = fmt.Fprintf(out, "Credentials verified and saved for %s.\nNo OS keyring available — stored as a 0600 file at %s\n", baseURL, path)
 	} else {
-		_, _ = fmt.Fprintf(out, "Credentials verified and stored in the %s for %s.\n", keyringName(), baseURL)
+		_, werr = fmt.Fprintf(out, "Credentials verified and stored in the %s for %s.\n", keyringName(), baseURL)
 	}
-	return backend, nil
+	return backend, appliedAfter(loginStored, wrapOutputErr(werr)), nil
 }
 
 // openBrowser is a var so tests can drive the device flow without launching one.

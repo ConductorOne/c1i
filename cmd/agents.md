@@ -463,7 +463,20 @@ Exit 1 with `writing output:` means stdout failed (e.g. a full disk). On a
 write the message is
 `<METHOD> <path> succeeded but writing its response failed` and `applied` is
 `true`: the change landed, so verify before retrying a mutation. A batch (`mcp tools approve`) can exit non-zero after applying
-some ids; its summary's `notAttempted` lists the ids never sent.
+some ids; its summary's `notAttempted` lists the ids never sent. On Unix, a
+reader that closes stdout early (`head`, `jq`) is exit 0 with no error on
+stderr for a read-only command; a command that changes state (any mutation,
+`auth login`, `auth rotate`, `auth logout`, `upgrade`, `mcp gateway call`)
+exits 1 instead. A preview sends nothing, so a mutation's or `upgrade`'s
+`--dry-run`, `upgrade --check` and `mcp servers register
+--print-config-template` exit 0. `api` decides by request: a
+method other than GET, except a POST to a read-only route such as a search,
+exits 1 once sent (its `--dry-run` exits 0). A tool that reported `isError`
+still exits 7. A write that fails after the change (a mutation's or `api`
+write's request, `--paginate` included, `auth login`/`auth rotate` storing the
+new credential, `auth logout` removing or revoking it, `upgrade` replacing the
+binary) reports `applied: true` with `--error-format json`; after `mcp gateway
+call` it is `applied: "unknown"`, since the tool ran but may not have written.
 
 Branch on the exit code, not stderr text. An empty id argument is a usage error
 (`c1i users get ""` exits 2 without sending anything) — worth knowing if you

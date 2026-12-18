@@ -465,11 +465,12 @@ func credentialName(ids []string, named []menuRole) string {
 }
 
 // reportScope states the new credential's scope as the server returned it.
-func reportScope(cmd *cobra.Command, granted []string, named []menuRole) {
+// The error is a failed stdout write.
+func reportScope(cmd *cobra.Command, granted []string, named []menuRole) error {
 	out := cmd.OutOrStdout()
 	if len(granted) == 0 {
-		_, _ = fmt.Fprintf(out, "Credential has all of your roles.\n")
-		return
+		_, err := fmt.Fprintf(out, "Credential has all of your roles.\n")
+		return wrapOutputErr(err)
 	}
 	byID := map[string]roleListItem{}
 	for _, r := range named {
@@ -483,7 +484,8 @@ func reportScope(cmd *cobra.Command, granted []string, named []menuRole) {
 			labels[i] = printable(id)
 		}
 	}
-	_, _ = fmt.Fprintf(out, "Credential scoped to: %s\n", strings.Join(labels, "; "))
+	_, err := fmt.Fprintf(out, "Credential scoped to: %s\n", strings.Join(labels, "; "))
+	return wrapOutputErr(err)
 }
 
 // scopeWithin reports whether C1 kept the credential within what was asked:

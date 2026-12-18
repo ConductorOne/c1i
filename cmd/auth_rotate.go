@@ -24,7 +24,7 @@ previous credential stays active until the new one is stored, and a failed
 revoke leaves it active and exits non-zero.
 
 --dry-run is rejected (exit 2): a rotation cannot be previewed.`,
-	RunE: func(cmd *cobra.Command, args []string) error {
+	RunE: func(cmd *cobra.Command, args []string) (rerr error) {
 		if dryRunActive() {
 			return &usageError{fmt.Errorf("--dry-run is unsupported for auth rotate: it cannot preview creating and revoking credentials")}
 		}
@@ -43,7 +43,8 @@ revoke leaves it active and exits non-zero.
 			return &usageError{fmt.Errorf("url is required: set --url flag, C1I_URL env var, or url in ~/.c1i.yaml")}
 		}
 		warnPartialEnvCredentials(cmd)
-		noteEnvCredentials(cmd)
+		// Nothing has changed yet; the device-flow prompt fails a closed pipe.
+		_ = noteEnvCredentials(cmd)
 		if refused, err := keychain.FileCredentialRefused(); err != nil {
 			return err
 		} else if refused {
@@ -82,7 +83,13 @@ revoke leaves it active and exits non-zero.
 		keyringOnly := havePrevious && previous.backend == keychain.BackendKeyring && !previous.unreadable
 		leftover, grant, err := loginWithBrowser(cmd, in, baseURL, scope, expires, keyringOnly)
 		if err != nil {
-			return joinLeftover(err, leftover)
+			if grant.deviceToken == "" {
+				return joinLeftover(err, leftover)
+			}
+			// The new credential is stored but reporting it failed: finish
+			// the rotation, then report both.
+			reportErr := err
+			defer func() { rerr = errors.Join(reportErr, rerr) }()
 		}
 		if havePrevious {
 			client.ClearCachedTokenFor(baseURL, previous.clientID, previous.clientSecret)
@@ -93,7 +100,7 @@ revoke leaves it active and exits non-zero.
 				return leftover
 			}
 			if _, err := fmt.Fprintln(cmd.OutOrStdout(), "No previous credential was stored; nothing to revoke."); err != nil {
-				return wrapOutputErr(err)
+				return joinLeftover(appliedAfter(loginStored, wrapOutputErr(err)), leftover)
 			}
 			return leftover
 		}
@@ -103,7 +110,7 @@ revoke leaves it active and exits non-zero.
 		}
 
 		if uses, err := envUsesPrevious(cmd, previous); uses {
-			return joinLeftover(err, leftover)
+			return joinLeftover(appliedAfter(loginStored, err), leftover)
 		}
 
 		outcome, revokeLeftover, revokeErr := revokePreviousClient(cmd, baseURL, grant.deviceToken, previous)
@@ -115,13 +122,13 @@ revoke leaves it active and exits non-zero.
 		}
 		switch outcome {
 		case previousAlreadyRevoked:
-			return joinLeftover(notePreviousAlreadyRevoked(cmd, previous), leftover)
+			return joinLeftover(appliedAfter(loginStored, notePreviousAlreadyRevoked(cmd, previous)), leftover)
 		case previousNotVisible:
 			// The old client may still be live, so the rotation is not done.
 			return joinLeftover(fmt.Errorf("the new credential is stored, but %s", previousNotVisibleText(previous)), leftover)
 		}
 		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Revoked the previous C1 personal client %s.\n", printable(previous.meta.ID)); err != nil {
-			return wrapOutputErr(err)
+			return joinLeftover(appliedAfter(previousClientRevoked, wrapOutputErr(err)), leftover)
 		}
 		return leftover
 	},
@@ -205,5 +212,6 @@ func init() {
 	addRepeatableStringFlag(authRotateCmd, "scoped-role", "Restrict the new credential to a role, by name (e.g. basic-user) or ID (repeatable)")
 	authRotateCmd.Flags().String("expires", defaultCredentialExpiry, "Lifetime of the new credential (720h, 30d, or none); default 30 days")
 	authRotateCmd.Flags().Bool("no-expiry", false, "Create the new credential without an expiry (not recommended)")
+	markChangesState(authRotateCmd)
 	authCmd.AddCommand(authRotateCmd)
 }
