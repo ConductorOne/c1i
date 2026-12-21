@@ -23,6 +23,8 @@ required").
 --steps-file is a JSON array sent as automationSteps; --triggers-file a JSON
 array sent as triggers. Each sets its path in the update mask automatically
 and can be combined with --display-name, --description, and --enabled.
+An empty array ([]) is sent and masked like any other, a request to
+replace the published steps or triggers with none; no client check stops it.
 Neither adds draftAutomationSteps or draftTriggers to the mask. Masking
 triggers replaces the published triggers and increments currentVersion;
 isDraft and draftTriggers stay as they were. Each step needs stepName;
@@ -71,23 +73,6 @@ var automationUpdateSpec = &updateSpec{
 	},
 	alt:   "--body-file with --update-mask",
 	scope: []string{"body-file", "update-mask"},
-}
-
-// applyAutomationFileFlag returns the mask path it set, so update can use it
-// as a hookUpdate; create ignores it.
-func applyAutomationFileFlag(flag, key string) func(cmd *cobra.Command, obj map[string]any) ([]string, error) {
-	return func(cmd *cobra.Command, obj map[string]any) ([]string, error) {
-		if !flagGiven(cmd, flag) {
-			return nil, nil
-		}
-		path := mustGetString(cmd, flag)
-		arr, err := readJSONFile[[]any](cmd, flag, path)
-		if err != nil {
-			return nil, err
-		}
-		obj[key] = arr
-		return []string{key}, nil
-	}
 }
 
 func buildAutomationUpdateBody(cmd *cobra.Command, id string) (map[string]any, error) {

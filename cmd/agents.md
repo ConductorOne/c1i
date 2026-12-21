@@ -1135,7 +1135,9 @@ resource with `--resource-id` likewise means you drop
   with `isDraft: true`, and `isDraft` stays `true`. `--steps-file` and
   `--triggers-file` are JSON arrays sent as `automationSteps` and `triggers`;
   each adds its path to the update mask automatically and can be combined with
-  `--display-name`, `--description`, and `--enabled`; neither adds
+  `--display-name`, `--description`, and `--enabled`; an empty array (`[]`)
+  is sent and masked like any other, a request to replace the published
+  steps or triggers with none, and no client check stops it; neither adds
   `draftAutomationSteps` or `draftTriggers` to the mask (for those, use
   `--body-file` with `--update-mask`). `--body-file` with `--update-mask
   triggers` replaces the published `triggers` and increments

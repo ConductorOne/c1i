@@ -151,6 +151,33 @@ func TestAutomationsUpdateEmptyFileFlagIsNotExclusiveWithBodyFile(t *testing.T) 
 	}
 }
 
+// The help documents that [] is sent and masked, not dropped or refused.
+func TestAutomationsUpdateEmptyArrayIsSentAndMasked(t *testing.T) {
+	for flag, key := range map[string]string{"steps-file": "automationSteps", "triggers-file": "triggers"} {
+		t.Run(flag, func(t *testing.T) {
+			var got map[string]any
+			srv := automationsUpdateServer(t, "/api/v1/automations/a1", &got)
+
+			resetCmdFlags(t, automationsUpdateCmd)
+			stubCatalogClient(t, srv)
+			withCatalogDryRun(t, false)
+			t.Setenv("C1I_URL", "https://example.invalid")
+			_ = automationsUpdateCmd.Flags().Set(flag, writeTempJSON(t, "arr.json", `[]`))
+
+			if _, err := runAutomationsUpdate(t, "a1"); err != nil {
+				t.Fatalf("RunE: %v", err)
+			}
+			want := map[string]any{
+				"automation": map[string]any{"id": "a1", key: []any{}},
+				"updateMask": key,
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("body = %#v\nwant %#v", got, want)
+			}
+		})
+	}
+}
+
 func TestAutomationsUpdateBodyFileAcceptsIdEqualToPositional(t *testing.T) {
 	var got map[string]any
 	srv := automationsUpdateServer(t, "/api/v1/automations/a1", &got)

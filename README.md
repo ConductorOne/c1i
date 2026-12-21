@@ -1804,7 +1804,9 @@ Each `automations list` row includes `function_ids` (every distinct function the
 `--enabled=false` disables; a blank `--display-name` is refused).
 `--steps-file` and `--triggers-file` are JSON arrays sent as `automationSteps`
 and `triggers`; each adds its path to the update mask automatically and can be
-combined with `--display-name`, `--description`, and `--enabled`. Neither
+combined with `--display-name`, `--description`, and `--enabled`. An empty
+array (`[]`) is sent and masked like any other, a request to replace the
+published steps or triggers with none; no client check stops it. Neither
 adds `draftAutomationSteps` or `draftTriggers` to the mask. Masking `triggers`
 replaces the published triggers and increments `currentVersion`;
 `draftTriggers` and `isDraft` are left as they were. For draft
