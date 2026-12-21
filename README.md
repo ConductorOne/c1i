@@ -1752,7 +1752,8 @@ command printed (`.commit.id`) to `functions update <function-id>
 --publish-commit`. `functions update` without `--display-name` first reads the
 function to resend its current name, which the server validates on every
 update; a `--update-mask` that names `displayName` with no value in the object
-exits `2` rather than resending it. Other fields go through `--body-file` with
+exits `2` rather than resending it. A mask that names `useSpn` exits `2`:
+it is read-only and cannot be updated. Other fields go through `--body-file` with
 a camelCase `--update-mask`.
 `functions delete` is a soft delete: `functions get` still returns the function
 with `deletedAt` set, and a second delete exits `4`. The API refuses a function

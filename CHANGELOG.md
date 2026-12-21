@@ -38,6 +38,12 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   or use the method in the README's Installation section. Updating now avoids
   this manual reinstall.
 
+### Fixed
+
+- `functions update --body-file ... --update-mask useSpn` now exits `2` with
+  `useSpn is read-only and cannot be updated` instead of sending the request
+  and exiting `6` from a server error.
+
 ## [0.13.0] - 2026-12-08
 
 ### Upgrading from 0.12.0

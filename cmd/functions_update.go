@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/ConductorOne/c1i/internal/client"
 	"github.com/spf13/cobra"
@@ -34,6 +35,7 @@ mutually exclusive with --display-name, --description and --publish-commit;
 Mask paths are camelCase: "published_commit_id" is a 400, "invalid path".
 A mask that names displayName with no displayName in the object exits 2
 (c1i would otherwise resend the current name, a silent no-op).
+A mask that names useSpn exits 2: it is read-only and cannot be updated.
 Secret values come back as "".
 
 Prints the function, unwrapped like "functions get", with the pushed commit
@@ -90,6 +92,9 @@ func buildFunctionUpdateBody(cmd *cobra.Command, id string) (map[string]any, str
 	var function map[string]any
 	switch {
 	case usingBody:
+		if err := refuseFunctionReadOnlyMask(mask); err != nil {
+			return nil, "", err
+		}
 		bodyFile, _ := f.GetString("body-file")
 		if function, err = readJSONFile[map[string]any](cmd, "body-file", bodyFile); err != nil {
 			return nil, "", err
@@ -148,6 +153,17 @@ func functionDisplayNamePreRead(id string) mutationOpt {
 		function["displayName"] = got.Function.DisplayName
 		return nil, nil
 	}})
+}
+
+// refuseFunctionReadOnlyMask rejects a mask naming useSpn, which
+// UpdateFunction never sets.
+func refuseFunctionReadOnlyMask(mask string) error {
+	for _, path := range strings.Split(mask, ",") {
+		if foldMaskName(path) == foldMaskName("useSpn") {
+			return &usageError{fmt.Errorf("--update-mask names %s: useSpn is read-only and cannot be updated", path)}
+		}
+	}
+	return nil
 }
 
 func init() {
