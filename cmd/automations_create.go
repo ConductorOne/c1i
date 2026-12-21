@@ -93,13 +93,11 @@ func buildAutomationCreateBody(cmd *cobra.Command) (map[string]any, error) {
 		enabled, _ := cmd.Flags().GetBool("enabled")
 		body["enabled"] = enabled
 	}
-	for _, apply := range []func(*cobra.Command, map[string]any) ([]string, error){
-		applyAutomationFileFlag("steps-file", "automationSteps"),
-		applyAutomationFileFlag("triggers-file", "triggers"),
-	} {
-		if _, err := apply(cmd, body); err != nil {
-			return nil, err
-		}
+	if _, err := applyAutomationFileFlag("steps-file", "automationSteps")(cmd, body); err != nil {
+		return nil, err
+	}
+	if _, err := applyAutomationFileFlag("triggers-file", "triggers")(cmd, body); err != nil {
+		return nil, err
 	}
 	if err := refuseDeprecatedAutomationSteps(body); err != nil {
 		return nil, err
