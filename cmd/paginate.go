@@ -98,9 +98,10 @@ type paginationCursorGuard struct {
 	empty        int
 	idle         int
 	pages        int
-	maxPages     int    // 0 = no idle or empty-page cap
-	compositeIDs bool   // see withCompositeIDs
-	stopReason   string // the cap that ended the run; "" for a repeat
+	maxPages     int            // 0 = no idle or empty-page cap
+	compositeIDs bool           // see withCompositeIDs
+	stopReason   string         // the cap that ended the run; "" for a repeat
+	noticeFields map[string]any // extra JSON fields on its INCOMPLETE warning
 }
 
 func newPaginationCursorGuard() *paginationCursorGuard {
@@ -206,7 +207,7 @@ func (g *paginationCursorGuard) shapeError(cmd *cobra.Command, route string, row
 	}
 	if cmd != nil {
 		notice(cmd, noticeInfo, fmt.Sprintf(
-			"Warning: results from %s are INCOMPLETE: %s. Rows already printed are kept.", route, problem), nil)
+			"Warning: results from %s are INCOMPLETE: %s. Rows already printed are kept.", route, problem), g.noticeFields)
 		return &warnedError{&nonJSONResponseError{fmt.Errorf("results from %s are INCOMPLETE: %s", route, problem)}}
 	}
 	return &nonJSONResponseError{fmt.Errorf("results from %s are INCOMPLETE: %s", route, problem)}
@@ -257,7 +258,7 @@ func (g *paginationCursorGuard) warnStuck(cmd *cobra.Command, route string) erro
 			reason = g.stopReason
 		}
 		notice(cmd, noticeInfo, fmt.Sprintf(
-			"Warning: results from %s are INCOMPLETE: %s. Rows already printed are kept.", route, reason), nil)
+			"Warning: results from %s are INCOMPLETE: %s. Rows already printed are kept.", route, reason), g.noticeFields)
 		return &warnedError{g.stuckError(route)}
 	}
 	return g.stuckError(route)
@@ -302,6 +303,9 @@ type pageSpec[T any] struct {
 	// a new one or the list ends, instead of dropping it: a raw passthrough
 	// prints an isolated repeat, while a stuck run errors out first.
 	HoldStale bool
+	// NoticeFields are added to the INCOMPLETE warning under
+	// --error-format json (e.g. the app a fan-out is listing).
+	NoticeFields map[string]any
 }
 
 // pageFetch requests one page of up to size items.
@@ -362,6 +366,7 @@ func runPages[T any](cmd *cobra.Command, c *client.Client, s pageSpec[T]) error 
 	if s.Composite {
 		guard.withCompositeIDs()
 	}
+	guard.noticeFields = s.NoticeFields
 	written := func() int {
 		if s.Enc == nil {
 			return 0

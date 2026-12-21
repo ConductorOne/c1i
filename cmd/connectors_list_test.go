@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/ConductorOne/c1i/internal/client"
+	"github.com/ConductorOne/c1i/internal/tokensource"
 	"github.com/spf13/cobra"
 )
 
@@ -458,18 +459,32 @@ func TestConnectorsListFanOutIDlessAppFails(t *testing.T) {
 	}
 }
 
-// deadlineRT fails requests to failPath with an error matching
-// context.DeadlineExceeded, as net/http's per-attempt Client.Timeout does.
-type deadlineRT struct {
+// failPathRT fails requests to failPath with err and passes the rest to next.
+type failPathRT struct {
 	failPath string
+	err      error
 	next     http.RoundTripper
 }
 
-func (d deadlineRT) RoundTrip(r *http.Request) (*http.Response, error) {
-	if r.URL.EscapedPath() == d.failPath {
-		return nil, fmt.Errorf("Client.Timeout exceeded while awaiting headers: %w", context.DeadlineExceeded)
+func (f failPathRT) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.URL.EscapedPath() == f.failPath {
+		return nil, f.err
 	}
-	return d.next.RoundTrip(r)
+	return f.next.RoundTrip(r)
+}
+
+// stubFailPath points newClient and newListClient at srv, failing requests to
+// failPath with err and never retrying.
+func stubFailPath(t *testing.T, srv *httptest.Server, failPath string, err error) func() {
+	return func() {
+		build := func(_ *cobra.Command, _ string) (*client.Client, error) {
+			hc := &http.Client{Transport: failPathRT{failPath: failPath, err: err, next: srv.Client().Transport}}
+			return client.NewForTesting(srv.URL, hc, client.WithMaxRetries(0)), nil
+		}
+		origC, origL := newClient, newListClient
+		newClient, newListClient = build, build
+		t.Cleanup(func() { newClient, newListClient = origC, origL })
+	}
 }
 
 // TestConnectorsListFanOutContinuesPastPerAppTimeout pins that one app's
@@ -480,16 +495,9 @@ func TestConnectorsListFanOutContinuesPastPerAppTimeout(t *testing.T) {
 	srv := connectorsListServer(t,
 		[]string{"a1", "a2"},
 		map[string]string{"a2": `{"list":[{"connector":{"id":"c2","appId":"a2"}}]}`})
-	stub := func() {
-		build := func(_ *cobra.Command, _ string) (*client.Client, error) {
-			hc := &http.Client{Transport: deadlineRT{failPath: "/api/v1/apps/a1/connectors", next: srv.srv.Client().Transport}}
-			return client.NewForTesting(srv.srv.URL, hc, client.WithMaxRetries(0)), nil
-		}
-		origC, origL := newClient, newListClient
-		newClient, newListClient = build, build
-		t.Cleanup(func() { newClient, newListClient = origC, origL })
-	}
-	r := runCLI(t, stub, nil, "connectors", "list")
+	// Matches context.DeadlineExceeded, as net/http's Client.Timeout does.
+	timeout := fmt.Errorf("Client.Timeout exceeded while awaiting headers: %w", context.DeadlineExceeded)
+	r := runCLI(t, stubFailPath(t, srv.srv, "/api/v1/apps/a1/connectors", timeout), nil, "connectors", "list")
 	if r.exit == 0 {
 		t.Fatalf("exit 0, want a failure; stderr: %s", r.stderr)
 	}
@@ -543,5 +551,93 @@ func TestConnectorsListFanOutWarnsOnceForStuckCursor(t *testing.T) {
 	}
 	if n := strings.Count(r.stderr, "Warning:"); n != 1 {
 		t.Errorf("got %d warnings, want 1: %s", n, r.stderr)
+	}
+}
+
+// TestConnectorsListFanOutStopsOnAuthError pins that a per-app call failing
+// to obtain a token (*client.AuthError) ends the fan-out with exit 3.
+func TestConnectorsListFanOutStopsOnAuthError(t *testing.T) {
+	t.Setenv("C1I_URL", mutTestURL)
+	clearViperOverrides(t, "fields")
+	srv := connectorsListServer(t, []string{"a1", "a2"}, nil)
+	tokErr := fmt.Errorf("oauth2: %w", &tokensource.TokenError{StatusCode: 401})
+	r := runCLI(t, stubFailPath(t, srv.srv, "/api/v1/apps/a1/connectors", tokErr), nil, "connectors", "list")
+	var authErr *client.AuthError
+	if !errors.As(r.err, &authErr) {
+		t.Errorf("err = %v, want a *client.AuthError", r.err)
+	}
+	if r.exit != exitAuth {
+		t.Fatalf("exit %d (%v), want %d; stderr: %s", r.exit, r.err, exitAuth, r.stderr)
+	}
+	for _, req := range srv.requests() {
+		if req.rawPath == "/api/v1/apps/a2/connectors" {
+			t.Errorf("fetched a2 after an authentication failure")
+		}
+	}
+}
+
+// pagedShapeErrorServer serves one app whose connectors page 1 is valid with
+// a next page and page 2 has rows without the id c1i reads.
+func pagedShapeErrorServer(t *testing.T) *mutServer {
+	return newMutServer(t, func(r *http.Request, _ int) mutReply {
+		switch r.URL.EscapedPath() {
+		case "/api/v1/apps":
+			return mutReply{body: `{"list":[{"id":"a1"}]}`}
+		case "/api/v1/apps/a1/connectors":
+			if r.URL.Query().Get("page_token") == "" {
+				return mutReply{body: `{"list":[{"connector":{"id":"c1","appId":"a1"}}],"nextPageToken":"p2"}`}
+			}
+			return mutReply{body: `{"list":[{"x":{"id":"c2"}}]}`}
+		}
+		return mutReply{status: 404, body: `{}`}
+	})
+}
+
+// TestConnectorsListFanOutWarnsOnceForShapeError pins one stderr warning for
+// a later-page shape error, which pagination already reports as INCOMPLETE.
+func TestConnectorsListFanOutWarnsOnceForShapeError(t *testing.T) {
+	t.Setenv("C1I_URL", mutTestURL)
+	clearViperOverrides(t, "fields")
+	srv := pagedShapeErrorServer(t)
+	r := runCLI(t, func() { stubListAndMut(t, srv.srv) }, nil, "connectors", "list")
+	if r.exit != exitServer {
+		t.Fatalf("exit %d (%v), want %d; stderr: %s", r.exit, r.err, exitServer, r.stderr)
+	}
+	if n := strings.Count(r.stderr, "Warning:"); n != 1 {
+		t.Errorf("got %d warnings, want 1: %s", n, r.stderr)
+	}
+}
+
+// TestConnectorsListFanOutWarnedNoticeCarriesAppID pins app_id on the JSON
+// notice for failures pagination itself reports (stuck cursor, later-page
+// shape error), where the fan-out prints no notice of its own.
+func TestConnectorsListFanOutWarnedNoticeCarriesAppID(t *testing.T) {
+	cases := map[string]func(t *testing.T) *mutServer{
+		"stuck cursor": func(t *testing.T) *mutServer {
+			return connectorsListServer(t, []string{"a1"},
+				map[string]string{"a1": `{"list":[{"connector":{"id":"c1","appId":"a1"}}],"nextPageToken":"same"}`})
+		},
+		"shape error": pagedShapeErrorServer,
+	}
+	for name, mk := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("C1I_URL", mutTestURL)
+			clearViperOverrides(t, "fields", "error_format")
+			srv := mk(t)
+			r := runCLI(t, func() { stubListAndMut(t, srv.srv) }, nil, "connectors", "list", "--error-format", "json")
+			if r.exit != exitServer {
+				t.Fatalf("exit %d (%v), want %d; stderr: %s", r.exit, r.err, exitServer, r.stderr)
+			}
+			var found bool
+			for _, line := range strings.Split(strings.TrimSpace(r.stderr), "\n") {
+				var obj map[string]any
+				if json.Unmarshal([]byte(line), &obj) == nil && obj["notice"] != nil && obj["app_id"] == "a1" {
+					found = true
+				}
+			}
+			if !found {
+				t.Errorf("no notice with app_id field on stderr: %s", r.stderr)
+			}
+		})
 	}
 }

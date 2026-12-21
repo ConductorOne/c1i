@@ -84,9 +84,10 @@ counts as a failed app (exit 6). An authentication failure (a 401, or no
 token could be obtained), a stdout write error or a canceled run stops at
 once. --page-token requires --app-id.
 
-"connectors debuggable" instead pages one tenant-wide endpoint. It covers only connectors the caller is authorized to manage, and its
-rows carry appId, connectorId, displayName, catalogId, authored, syncStatus
-and lastCompletedAt.`,
+"connectors debuggable" instead pages one tenant-wide endpoint. It covers
+only connectors the caller is authorized to manage, and its rows carry appId,
+connectorId, displayName, catalogId, authored, syncStatus and
+lastCompletedAt.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		appID, _ := cmd.Flags().GetString("app-id")
 
@@ -175,10 +176,11 @@ func listConnectorsAcrossApps(cmd *cobra.Command, c *client.Client) error {
 				}
 				return []any{connectorRow(it)}
 			},
-			Sink:     sink,
-			Enc:      enc,
-			Limit:    limit,
-			PageSize: pageSize,
+			Sink:         sink,
+			Enc:          enc,
+			Limit:        limit,
+			PageSize:     pageSize,
+			NoticeFields: map[string]any{"app_id": id},
 		})
 		if err == nil {
 			continue
