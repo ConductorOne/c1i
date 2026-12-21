@@ -874,7 +874,8 @@ resource with `--resource-id` likewise means you drop
   not published, so `functions invoke` keeps running the old commit until you
   pass the printed `.commit.id` to `functions update --publish-commit`. A
   `--update-mask` naming `displayName` with no value in the object exits `2`
-  instead of resending the current name.
+  instead of resending the current name. A mask naming `useSpn` exits `2`:
+  it is read-only and cannot be updated.
 - `functions invocations list <function-id>` is newest first and a busy
   function can have tens of thousands of invocations: pass `--limit`.
 - `functions usage` filters automations client-side by

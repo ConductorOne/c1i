@@ -290,6 +290,38 @@ func TestFunctionsInvokeWaitPollsThroughNonFinalStatuses(t *testing.T) {
 	}
 }
 
+// A --update-mask naming useSpn or use_spn is refused before any request,
+// including on --dry-run.
+func TestFunctionsUpdateRefusesReadOnlyMask(t *testing.T) {
+	t.Setenv("C1I_URL", mutTestURL)
+	for _, tc := range []struct {
+		name string
+		mask string
+	}{
+		{"useSpn", "useSpn"},
+		{"use_spn", "use_spn"},
+		{"useSpn with other fields", "useSpn,outboundNetworkAllowlist"},
+	} {
+		for _, dry := range []bool{false, true} {
+			tc, dry := tc, dry
+			t.Run(tc.name+map[bool]string{false: "/send", true: "/dry-run"}[dry], func(t *testing.T) {
+				s := newMutServer(t, fixedReply(200, `{}`))
+				args := []string{"functions", "update", "fn-1", "--body-file", writeTempFile(t, `{"description":"d"}`), "--update-mask", tc.mask}
+				if dry {
+					args = append(args, "--dry-run")
+				}
+				r := runMutationCLI(t, s.srv, 0, nil, args...)
+				if r.exit != exitUsage || !strings.Contains(r.stderr, "useSpn is read-only") {
+					t.Errorf("dry=%v mask=%q: exit %d stderr %q", dry, tc.mask, r.exit, r.stderr)
+				}
+				if len(s.requests()) != 0 {
+					t.Errorf("dry=%v mask=%q: sent %d request(s), want none", dry, tc.mask, len(s.requests()))
+				}
+			})
+		}
+	}
+}
+
 // A --update-mask naming displayName with no value in the object is refused:
 // the fill would resend the current name and change nothing at exit 0.
 func TestFunctionsUpdateRefusesMaskedDisplayNameWithoutValue(t *testing.T) {
