@@ -92,6 +92,9 @@ func buildFunctionUpdateBody(cmd *cobra.Command, id string) (map[string]any, str
 	var function map[string]any
 	switch {
 	case usingBody:
+		if err := refuseFunctionReadOnlyMask(mask); err != nil {
+			return nil, "", err
+		}
 		bodyFile, _ := f.GetString("body-file")
 		if function, err = readJSONFile[map[string]any](cmd, "body-file", bodyFile); err != nil {
 			return nil, "", err
@@ -104,11 +107,6 @@ func buildFunctionUpdateBody(cmd *cobra.Command, id string) (map[string]any, str
 	default:
 		function = map[string]any{}
 		if mask, err = functionUpdateSpec.buildUpdateMask(cmd, function); err != nil {
-			return nil, "", err
-		}
-	}
-	if mask != "" {
-		if err := refuseFunctionReadOnlyMask(mask); err != nil {
 			return nil, "", err
 		}
 	}
@@ -157,12 +155,12 @@ func functionDisplayNamePreRead(id string) mutationOpt {
 	}})
 }
 
-// refuseFunctionReadOnlyMask rejects --update-mask paths that name useSpn,
-// which UpdateFunction never allows; it is set at function creation.
+// refuseFunctionReadOnlyMask rejects a mask naming useSpn, which
+// UpdateFunction never sets.
 func refuseFunctionReadOnlyMask(mask string) error {
 	for _, path := range strings.Split(mask, ",") {
 		if foldMaskName(path) == foldMaskName("useSpn") {
-			return &usageError{fmt.Errorf("--update-mask names %s: useSpn is read-only; it is set at function creation and cannot be updated", path)}
+			return &usageError{fmt.Errorf("--update-mask names %s: useSpn is read-only and cannot be updated", path)}
 		}
 	}
 	return nil

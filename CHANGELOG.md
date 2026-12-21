@@ -16,12 +16,6 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `CI`, `C1I_NO_UPDATE_NOTIFIER`, or `NO_UPDATE_NOTIFIER` disables both the
   check and the notice when set.
 
-### Fixed
-
-- `functions update --body-file ... --update-mask useSpn` now exits `2` with
-  `useSpn is read-only; it is set at function creation and cannot be updated`
-  instead of sending the request and exiting `6` from a server error.
-
 ### Changed
 
 - `c1i upgrade` verifies either the older cosign manifest bundle or a new
@@ -43,6 +37,12 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   from https://dist.conductorone.com/ConductorOne/c1i and replace the binary,
   or use the method in the README's Installation section. Updating now avoids
   this manual reinstall.
+
+### Fixed
+
+- `functions update --body-file ... --update-mask useSpn` now exits `2` with
+  `useSpn is read-only and cannot be updated` instead of sending the request
+  and exiting `6` from a server error.
 
 ## [0.13.0] - 2026-12-08
 
