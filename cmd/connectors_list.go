@@ -51,7 +51,8 @@ func (e *connectorsFanOutError) Error() string {
 
 func (e *connectorsFanOutError) Unwrap() error { return e.first }
 
-// fanOutStops reports whether err means later apps cannot succeed either.
+// fanOutStops reports whether err means later apps cannot succeed either: a
+// 401, a token failure, a 429 that outlasted its retries, or cancellation.
 // Cancellation is read from the run's context: a per-attempt timeout also
 // matches context.DeadlineExceeded but fails only its own app.
 func fanOutStops(cmd *cobra.Command, err error) bool {
@@ -59,7 +60,8 @@ func fanOutStops(cmd *cobra.Command, err error) bool {
 		return true
 	}
 	var apiErr *client.APIError
-	if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusUnauthorized {
+	if errors.As(err, &apiErr) &&
+		(apiErr.StatusCode == http.StatusUnauthorized || apiErr.StatusCode == http.StatusTooManyRequests) {
 		return true
 	}
 	var authErr *client.AuthError
@@ -80,14 +82,15 @@ lists each one's connectors in turn; app_id falls back to the app being listed
 when the connector omits it. An app whose connectors cannot be listed is
 reported on stderr and the listing continues with the remaining apps, then
 exits non-zero with the first failure's exit code. An app row without an id
-counts as a failed app (exit 6). An authentication failure (a 401, or no
-token could be obtained), a stdout write error or a canceled run stops at
-once. --page-token requires --app-id.
+fails the run (exit 6): it is reported and counted as a failed app when other
+rows on its apps page have ids, but an apps page where no row has an id stops
+the run before any connectors are listed. An authentication failure (a 401,
+or no token could be obtained), a rate limit (a 429 after retries), a stdout
+write error or a canceled run stops at once. --page-token requires --app-id.
 
 "connectors debuggable" instead pages one tenant-wide endpoint. It covers
-only connectors the caller is authorized to manage, and its rows carry appId,
-connectorId, displayName, catalogId, authored, syncStatus and
-lastCompletedAt.`,
+only connectors the caller is authorized to manage, with its own row shape;
+see "connectors debuggable --help".`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		appID, _ := cmd.Flags().GetString("app-id")
 
@@ -142,7 +145,8 @@ func listConnectorsAcrossApps(cmd *cobra.Command, c *client.Client) error {
 		}
 		// Its connectors cannot be listed, so the result would be silently short.
 		err := &nonJSONResponseError{fmt.Errorf("GET /api/v1/apps: app row %d has no id", i+1)}
-		notice(cmd, noticeInfo, fmt.Sprintf("Warning: connectors list: %v", err), nil)
+		notice(cmd, noticeInfo, fmt.Sprintf("Warning: connectors list: %v", err),
+			map[string]any{"app_id": nil})
 		fail("(no id)", err)
 	}
 

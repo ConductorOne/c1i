@@ -459,26 +459,17 @@ func TestConnectorsListFanOutIDlessAppFails(t *testing.T) {
 	}
 }
 
-// failPathRT fails requests to failPath with err and passes the rest to next.
-type failPathRT struct {
-	failPath string
-	err      error
-	next     http.RoundTripper
-}
-
-func (f failPathRT) RoundTrip(r *http.Request) (*http.Response, error) {
-	if r.URL.EscapedPath() == f.failPath {
-		return nil, f.err
-	}
-	return f.next.RoundTrip(r)
-}
-
 // stubFailPath points newClient and newListClient at srv, failing requests to
 // failPath with err and never retrying.
 func stubFailPath(t *testing.T, srv *httptest.Server, failPath string, err error) func() {
 	return func() {
 		build := func(_ *cobra.Command, _ string) (*client.Client, error) {
-			hc := &http.Client{Transport: failPathRT{failPath: failPath, err: err, next: srv.Client().Transport}}
+			hc := &http.Client{Transport: stubRoundTripper(func(r *http.Request) (*http.Response, error) {
+				if r.URL.EscapedPath() == failPath {
+					return nil, err
+				}
+				return srv.Client().Transport.RoundTrip(r)
+			})}
 			return client.NewForTesting(srv.URL, hc, client.WithMaxRetries(0)), nil
 		}
 		origC, origL := newClient, newListClient
@@ -639,5 +630,75 @@ func TestConnectorsListFanOutWarnedNoticeCarriesAppID(t *testing.T) {
 				t.Errorf("no notice with app_id field on stderr: %s", r.stderr)
 			}
 		})
+	}
+}
+
+// TestConnectorsListFanOutStopsOn429 pins that a 429 outlasting its retries
+// ends the fan-out: later apps would be rate-limited too.
+func TestConnectorsListFanOutStopsOn429(t *testing.T) {
+	t.Setenv("C1I_URL", mutTestURL)
+	clearViperOverrides(t, "fields")
+	srv := newMutServer(t, func(r *http.Request, _ int) mutReply {
+		if r.URL.EscapedPath() == "/api/v1/apps" {
+			return mutReply{body: `{"list":[{"id":"a1"},{"id":"a2"},{"id":"a3"}]}`}
+		}
+		return mutReply{status: 429, body: `{"message":"rate limited"}`}
+	})
+	r := runCLI(t, func() { stubListAndMut(t, srv.srv) }, nil, "connectors", "list")
+	if r.exit != exitRateLimited {
+		t.Fatalf("exit %d (%v), want %d", r.exit, r.err, exitRateLimited)
+	}
+	if reqs := srv.requests(); len(reqs) != 2 {
+		t.Errorf("requests: %+v, want apps list plus one per-app call", reqs)
+	}
+}
+
+// TestConnectorsListFanOutAllIDlessAppsPageStops pins the documented case of
+// an apps page where no row has an id: exit 6 before any connectors request.
+func TestConnectorsListFanOutAllIDlessAppsPageStops(t *testing.T) {
+	t.Setenv("C1I_URL", mutTestURL)
+	clearViperOverrides(t, "fields")
+	srv := newMutServer(t, func(r *http.Request, _ int) mutReply {
+		if r.URL.EscapedPath() == "/api/v1/apps" {
+			return mutReply{body: `{"list":[{"displayName":"x"}]}`}
+		}
+		return mutReply{body: `{"list":[]}`}
+	})
+	r := runCLI(t, func() { stubListAndMut(t, srv.srv) }, nil, "connectors", "list")
+	if r.exit != exitServer {
+		t.Fatalf("exit %d (%v), want %d; stderr: %s", r.exit, r.err, exitServer, r.stderr)
+	}
+	for _, req := range srv.requests() {
+		if req.rawPath != "/api/v1/apps" {
+			t.Errorf("unexpected request %s after an id-less apps page", req.rawPath)
+		}
+	}
+}
+
+// TestConnectorsListFanOutIDlessNoticeHasNullAppID pins an app_id key (null)
+// on the id-less app's JSON notice, so every per-app notice has the key.
+func TestConnectorsListFanOutIDlessNoticeHasNullAppID(t *testing.T) {
+	t.Setenv("C1I_URL", mutTestURL)
+	clearViperOverrides(t, "fields", "error_format")
+	srv := newMutServer(t, func(r *http.Request, _ int) mutReply {
+		if r.URL.EscapedPath() == "/api/v1/apps" {
+			return mutReply{body: `{"list":[{"id":"a1"},{"displayName":"no id"}]}`}
+		}
+		return mutReply{body: `{"list":[]}`}
+	})
+	r := runCLI(t, func() { stubListAndMut(t, srv.srv) }, nil, "connectors", "list", "--error-format", "json")
+	var found bool
+	for _, line := range strings.Split(strings.TrimSpace(r.stderr), "\n") {
+		var obj map[string]any
+		if json.Unmarshal([]byte(line), &obj) != nil {
+			continue
+		}
+		text, _ := obj["notice"].(string)
+		if v, ok := obj["app_id"]; ok && v == nil && strings.Contains(text, "has no id") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("no id-less notice with a null app_id key: %s", r.stderr)
 	}
 }

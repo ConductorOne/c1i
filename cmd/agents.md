@@ -681,14 +681,16 @@ resource with `--resource-id` likewise means you drop
   display_name, status and deleted_at; use `connectors get` for the full
   object. Without `--app-id`, it pages through every application the caller
   can list; a connector that omits `appId` gets the listed app's id. A failed
-  app is reported on stderr (`app_id` field in JSON mode) and listing
-  continues, then exits with the first failure's code; an app row without an
-  id counts as a failed app (exit 6). An authentication failure (a 401, or no
-  token), a stdout write error or a canceled run stops at once.
+  app is reported on stderr (`app_id` field in JSON mode, null for an app
+  row without an id) and listing continues, then exits with the first
+  failure's code. An app row without an id fails the run (exit 6): it counts
+  as one failed app when other rows on its apps page have ids, but an apps
+  page where no row has an id stops the run before any connectors are
+  listed. An authentication failure (a 401, or no token), a rate limit (a
+  429 after retries), a stdout write error or a canceled run stops at once.
   `--page-token` requires `--app-id` (exit 2 without it).
   `connectors debuggable` is one tenant-wide endpoint covering only
-  connectors the caller is authorized to manage, with its own row fields
-  (appId, connectorId, syncStatus, ...).
+  connectors the caller is authorized to manage, with its own row shape.
 - `connectors create` reads the app first (unknown `4`, deleted `2`) and
   refuses a `--body-file` that sets `appId` (the path owns it). It makes a
   connector with an empty config; set it with

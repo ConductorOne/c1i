@@ -1664,10 +1664,13 @@ live). `debuggable` lists, as NDJSON across all apps, the connectors you may
 run them on. An unknown well-formed id exits `4`, a malformed one `2`.
 
 `connectors list` without `--app-id` pages through every application the
-caller can list and lists each one's connectors. A failed app (or an app row
-without an id) is reported on stderr and listing continues, then exits with
-the first failure's code; an authentication failure, a stdout write error or a
-canceled run stops at once. `--page-token` requires `--app-id`. `debuggable`
+caller can list and lists each one's connectors. A failed app is reported on
+stderr and listing continues, then exits with the first failure's code; an
+authentication failure, a rate limit (`429` after retries), a stdout write
+error or a canceled run stops at once. An app row without an id fails the run
+(exit `6`): it counts as one failed app when other rows on its apps page have
+ids, but an apps page where no row has an id stops the run before any
+connectors are listed. `--page-token` requires `--app-id`. `debuggable`
 is the tenant-wide alternative, limited to connectors you may manage.
 
 `connectors create` makes a connector with an empty config (the API's
