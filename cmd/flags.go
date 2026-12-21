@@ -647,7 +647,7 @@ func bodyFileMask(cmd *cobra.Command, exclusive ...string) (mask string, usingBo
 		return "", false, nil
 	}
 	for _, name := range exclusive {
-		if f.Changed(name) {
+		if flagGiven(cmd, name) {
 			return "", true, &usageError{fmt.Errorf("--body-file is mutually exclusive with --%s", strings.Join(exclusive, "/--"))}
 		}
 	}

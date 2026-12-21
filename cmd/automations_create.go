@@ -93,17 +93,11 @@ func buildAutomationCreateBody(cmd *cobra.Command) (map[string]any, error) {
 		enabled, _ := cmd.Flags().GetBool("enabled")
 		body["enabled"] = enabled
 	}
-	for _, fk := range [][2]string{{"steps-file", "automationSteps"}, {"triggers-file", "triggers"}} {
-		flag, key := fk[0], fk[1]
-		path := mustGetString(cmd, flag)
-		if path == "" {
-			continue
-		}
-		arr, err := readJSONFile[[]any](cmd, flag, path)
-		if err != nil {
-			return nil, err
-		}
-		body[key] = arr
+	if _, err := applyAutomationFileFlag("steps-file", "automationSteps")(cmd, body); err != nil {
+		return nil, err
+	}
+	if _, err := applyAutomationFileFlag("triggers-file", "triggers")(cmd, body); err != nil {
+		return nil, err
 	}
 	if err := refuseDeprecatedAutomationSteps(body); err != nil {
 		return nil, err

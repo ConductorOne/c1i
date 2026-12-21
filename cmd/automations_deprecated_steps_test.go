@@ -61,6 +61,24 @@ func TestAutomationsRefuseDeprecatedSteps(t *testing.T) {
 				"--update-mask", "automationSteps"},
 			[]string{"automationSteps[1]", "evaluateExpressions"},
 		},
+		{
+			"update --steps-file evaluateExpressions",
+			[]string{"automations", "update", "a-1",
+				"--steps-file", writeTempFile(t, `[{"evaluateExpressions":{}}]`)},
+			[]string{"automationSteps[0]", "evaluateExpressions", "no longer accepted"},
+		},
+		{
+			"update --steps-file createRevokeTasks",
+			[]string{"automations", "update", "a-1",
+				"--steps-file", writeTempFile(t, `[{"createRevokeTasks":{}}]`)},
+			[]string{"automationSteps[0]", "createRevokeTasks", "createRevokeTasksV2"},
+		},
+		{
+			"update --steps-file snake_case create_revoke_tasks",
+			[]string{"automations", "update", "a-1",
+				"--steps-file", writeTempFile(t, `[{"create_revoke_tasks":{}}]`)},
+			[]string{"automationSteps[0]", "create_revoke_tasks", "createRevokeTasksV2"},
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -159,6 +177,12 @@ func TestAutomationsAllowNullDeprecatedArms(t *testing.T) {
 			[]string{"automations", "update", "a-1",
 				"--body-file", writeTempFile(t, `{"draft_automation_steps":[{"evaluateExpressions":null}]}`),
 				"--update-mask", "draftAutomationSteps"},
+			`"evaluateExpressions":null`,
+		},
+		{
+			"update --steps-file camelCase null",
+			[]string{"automations", "update", "a-1",
+				"--steps-file", writeTempFile(t, `[{"waitForDuration":{"duration":"1s"}},{"evaluateExpressions":null}]`)},
 			`"evaluateExpressions":null`,
 		},
 	} {

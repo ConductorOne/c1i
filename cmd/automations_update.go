@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"errors"
 	"net/http"
 
 	"github.com/ConductorOne/c1i/internal/client"
@@ -10,7 +11,7 @@ import (
 var automationsUpdateCmd = &cobra.Command{
 	Use:   "update <automation-id>",
 	Short: "Update an automation (pretty JSON)",
-	Long: `Update an automation's display name, description, or enabled state.
+	Long: `Update an automation's display name, description, enabled state, steps or triggers.
 
 The API requires {"automation": {...}, "updateMask": "..."}; this command
 builds it. The mask is derived exactly from the flags you pass: an explicit
@@ -18,23 +19,33 @@ builds it. The mask is derived exactly from the flags you pass: an explicit
 left alone. A blank --display-name (empty, whitespace or invisible-only)
 exits 2, nothing sent (the server answers "" with a 500, "display_name is
 required").
-Updating these fields leaves steps and triggers unchanged. The server
-accepts --enabled on an automation with isDraft true, and leaves isDraft as
-it was.
 
-For anything else (triggers, steps, draft fields, circuit breaker), pass an
+--steps-file is a JSON array sent as automationSteps; --triggers-file a JSON
+array sent as triggers. Each sets its path in the update mask automatically
+and can be combined with --display-name, --description, and --enabled.
+An empty array ([]) is sent and masked like any other, a request to
+replace the published steps or triggers with none; no client check stops it.
+Neither adds draftAutomationSteps or draftTriggers to the mask. Masking
+triggers replaces the published triggers and increments currentVersion;
+isDraft and draftTriggers stay as they were. Each step needs stepName;
+durations are protobuf strings such as "5s"; see "c1i docs schema
+AutomationStep". Only one of --steps-file and --triggers-file can read
+stdin ("-"). The server accepts --enabled on an automation with isDraft
+true, and leaves isDraft as it was.
+
+For draft steps and triggers, circuit breaker or other fields, pass an
 Automation object via --body-file plus an explicit --update-mask (both
 required together, mutually exclusive with the flags above). The object is
 sent verbatim, with "id" set to <automation-id>. Mask paths are camelCase,
-comma-separated; spaces around them are trimmed. Masking "triggers" replaces
-the published triggers and increments currentVersion; isDraft and
-draftTriggers stay as they were. An unknown camelCase path is a 400,
-"invalid update_mask"; a snake_case path is a 400, "FieldMask.paths contains
-invalid path" (both exit 2). A step naming evaluateExpressions or
-createRevokeTasks (either spelling) in automationSteps or
-draftAutomationSteps exits 2 before anything is sent (a JSON "null" value
-means unset, not a use): the server 400s both as no longer supported, the
-latter in favor of createRevokeTasksV2.
+comma-separated; spaces around them are trimmed. An unknown camelCase path
+is a 400, "invalid update_mask"; a snake_case path is a 400,
+"FieldMask.paths contains invalid path" (both exit 2).
+
+A step naming evaluateExpressions or createRevokeTasks (either spelling) in
+automationSteps or draftAutomationSteps, from --steps-file or --body-file,
+exits 2 before anything is sent (a JSON "null" value means unset, not a
+use): the server 400s both as no longer supported, the latter in favor of
+createRevokeTasksV2.
 
 Prints the automation as pretty JSON, unwrapped like "automations get": the
 id is .id. The response's webhookCapabilityUrl and webhookHmacSecret stay
@@ -57,12 +68,18 @@ var automationUpdateSpec = &updateSpec{
 		strUpdate("display-name", "displayName"),
 		strUpdate("description", "description"),
 		boolUpdate("enabled", "enabled"),
+		hookUpdate([]string{"steps-file"}, applyAutomationFileFlag("steps-file", "automationSteps")),
+		hookUpdate([]string{"triggers-file"}, applyAutomationFileFlag("triggers-file", "triggers")),
 	},
 	alt:   "--body-file with --update-mask",
 	scope: []string{"body-file", "update-mask"},
 }
 
 func buildAutomationUpdateBody(cmd *cobra.Command, id string) (map[string]any, error) {
+	if mustGetString(cmd, "steps-file") == "-" && mustGetString(cmd, "triggers-file") == "-" {
+		return nil, errors.New(`only one of --steps-file and --triggers-file can read stdin ("-")`)
+	}
+
 	f := cmd.Flags()
 	mask, usingBody, err := bodyFileMask(cmd, automationUpdateSpec.flagNames()...)
 	if err != nil {
@@ -98,6 +115,9 @@ func init() {
 	f.String("description", "", `New description; "" is sent as an empty value (omit to leave unchanged)`)
 	allowEmpty(automationsUpdateCmd, emptyIsSent, "description")
 	f.Bool("enabled", false, "Enable (--enabled) or disable (--enabled=false) the automation (omit to leave unchanged)")
+	f.String("steps-file", "", "JSON array of AutomationStep objects, sent as automationSteps; adds automationSteps to the mask (each needs stepName; durations are protobuf strings such as 5s, not 2h; file, or \"-\" for stdin)")
+	f.String("triggers-file", "", "JSON array of AutomationTrigger objects, sent as triggers; adds triggers to the mask (file, or \"-\" for stdin)")
+	allowEmpty(automationsUpdateCmd, emptyIsOmitted, "steps-file", "triggers-file")
 	f.String("body-file", "", "Automation JSON object, sent verbatim (file, or \"-\" for stdin); requires --update-mask; mutually exclusive with the flags above")
 	f.String("update-mask", "", bodyFileMaskUsage)
 	setBlankHint(automationsUpdateCmd, "update-mask", updateMaskBlankHint)
