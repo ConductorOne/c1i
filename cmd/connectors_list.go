@@ -130,21 +130,30 @@ func listConnectorsAcrossApps(cmd *cobra.Command, c *client.Client) error {
 	if err != nil {
 		return err
 	}
-	var fanErr *connectorsFanOutError
-	fail := func(app string, err error) {
-		if fanErr == nil {
-			fanErr = &connectorsFanOutError{total: len(apps), firstApp: app, first: err}
-		}
-		fanErr.failed++
-	}
+	// The pager keeps a whole page when any id on it is new, so an app id can
+	// repeat across pages; list each app once.
 	var ids []string
+	var idless []error
+	seen := map[string]bool{}
 	for i, app := range apps {
 		if app.ID != "" {
-			ids = append(ids, app.ID)
+			if !seen[app.ID] {
+				seen[app.ID] = true
+				ids = append(ids, app.ID)
+			}
 			continue
 		}
 		// Its connectors cannot be listed, so the result would be silently short.
-		err := &nonJSONResponseError{fmt.Errorf("GET /api/v1/apps: app row %d has no id", i+1)}
+		idless = append(idless, &nonJSONResponseError{fmt.Errorf("GET /api/v1/apps: app row %d has no id", i+1)})
+	}
+	var fanErr *connectorsFanOutError
+	fail := func(app string, err error) {
+		if fanErr == nil {
+			fanErr = &connectorsFanOutError{total: len(ids) + len(idless), firstApp: app, first: err}
+		}
+		fanErr.failed++
+	}
+	for _, err := range idless {
 		notice(cmd, noticeInfo, fmt.Sprintf("Warning: connectors list: %v", err),
 			map[string]any{"app_id": nil})
 		fail("(no id)", err)

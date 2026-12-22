@@ -1666,8 +1666,8 @@ run them on. An unknown well-formed id exits `4`, a malformed one `2`.
 `connectors list` without `--app-id` pages through every application the
 caller can list and lists each one's connectors. A failed app is reported on
 stderr and listing continues, then exits with the first failure's code; an
-authentication failure, a rate limit (`429` after retries), a stdout write
-error or a canceled run stops at once. An app row without an id fails the run
+authentication failure (a `401`, or no token could be obtained), a rate limit
+(`429` after retries), a stdout write error or a canceled run stops at once. An app row without an id fails the run
 (exit `6`): it counts as one failed app when other rows on its apps page have
 ids, but an apps page where no row has an id stops the run before any
 connectors are listed. `--page-token` requires `--app-id`. `debuggable`

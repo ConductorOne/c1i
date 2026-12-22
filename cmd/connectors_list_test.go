@@ -309,6 +309,46 @@ func TestConnectorsListFanOutPagesAppsList(t *testing.T) {
 	}
 }
 
+// TestConnectorsListFanOutDedupesRepeatedAppID pins that an app id returned on
+// two apps pages is listed once, so its connectors are not printed twice.
+func TestConnectorsListFanOutDedupesRepeatedAppID(t *testing.T) {
+	t.Setenv("C1I_URL", mutTestURL)
+	clearViperOverrides(t, "fields")
+	srv := newMutServer(t, func(r *http.Request, _ int) mutReply {
+		switch r.URL.EscapedPath() {
+		case "/api/v1/apps":
+			if r.URL.Query().Get("page_token") == "p2" {
+				return mutReply{body: `{"list":[{"id":"a1"},{"id":"a2"}]}`}
+			}
+			return mutReply{body: `{"list":[{"id":"a1"}],"nextPageToken":"p2"}`}
+		case "/api/v1/apps/a1/connectors":
+			return mutReply{body: `{"list":[{"connector":{"id":"c1","appId":"a1"}}]}`}
+		case "/api/v1/apps/a2/connectors":
+			return mutReply{status: 500, body: `{"message":"internal error"}`}
+		}
+		return mutReply{status: 404, body: `{}`}
+	})
+	r := runCLI(t, func() { stubListAndMut(t, srv.srv) }, nil, "connectors", "list")
+	if r.exit != exitServer {
+		t.Fatalf("exit %d (%v), want %d", r.exit, r.err, exitServer)
+	}
+	if n := strings.Count(r.stdout, `"id":"c1"`); n != 1 {
+		t.Errorf("c1 row printed %d times, want 1: %s", n, r.stdout)
+	}
+	var a1Calls int
+	for _, req := range srv.requests() {
+		if req.rawPath == "/api/v1/apps/a1/connectors" {
+			a1Calls++
+		}
+	}
+	if a1Calls != 1 {
+		t.Errorf("a1 connectors requested %d times, want 1", a1Calls)
+	}
+	if !strings.Contains(r.stderr, "1 of 2 apps failed") {
+		t.Errorf("failure count should count distinct apps: %s", r.stderr)
+	}
+}
+
 // TestConnectorsListFanOutAppsListFailure pins that a failed apps list exits
 // with its class and fans out over nothing.
 func TestConnectorsListFanOutAppsListFailure(t *testing.T) {
