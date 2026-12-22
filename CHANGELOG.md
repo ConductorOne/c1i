@@ -18,6 +18,12 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- `connectors list` no longer requires `--app-id`: without it, c1i lists
+  every app's connectors (one request per app), reports each failed app on
+  stderr and exits with the first failure's code once all apps are done. A
+  401, a failed token request or a rate limit stops at once; other failures,
+  including a 403 on one app, are reported and the listing continues.
+  `--page-token` still needs `--app-id`.
 - `c1i upgrade` verifies either the older cosign manifest bundle or a new
   Sigstore v0.3 message-signature bundle, without downloading detached signature
   and certificate files. The release-workflow identity checks remain unchanged.

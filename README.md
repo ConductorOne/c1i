@@ -1631,7 +1631,7 @@ stderr (`Resolved policy step: <id>`), never in the document.
 ### Connectors
 
 ```sh
-c1i connectors list --app-id <id> [--page-size N] [--page-token TOKEN] [--limit N]
+c1i connectors list [--app-id <id>] [--page-size N] [--page-token TOKEN] [--limit N]
 c1i connectors get <connector-id> --app-id <id>
 c1i connectors create --app-id <id> --catalog-id <id> [--display-name NAME] [--description TEXT] [--user-id <id>]...
 c1i connectors create --app-id <id> --body-file <file>
@@ -1662,6 +1662,16 @@ returned (pretty JSON): `sync-history` (recent runs and `.streak`; `--runs` max
 `sync-history`; the draft-test form takes `--body-file` and was not exercised
 live). `debuggable` lists, as NDJSON across all apps, the connectors you may
 run them on. An unknown well-formed id exits `4`, a malformed one `2`.
+
+`connectors list` without `--app-id` pages through every application the
+caller can list and lists each one's connectors. A failed app is reported on
+stderr and listing continues, then exits with the first failure's code; an
+authentication failure (a `401`, or no token could be obtained), a rate limit
+(`429` after retries), a stdout write error or a canceled run stops at once. An app row without an id fails the run
+(exit `6`): it counts as one failed app when other rows on its apps page have
+ids, but an apps page where no row has an id stops the run before any
+connectors are listed. `--page-token` requires `--app-id`. `debuggable`
+is the tenant-wide alternative, limited to connectors you may manage.
 
 `connectors create` makes a connector with an empty config (the API's
 delegated create; a malformed catalog id is a 400 (exit 2), a well-formed id
